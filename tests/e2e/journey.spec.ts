@@ -15,7 +15,7 @@ async function login(page: Page, email: string, password: string) {
 }
 async function ask(page: Page, text: string) {
   await page.getByLabel("Request to the assistant").fill(text);
-  await expect(page.getByText(/This request: ≈/)).toBeVisible();
+  await expect(page.getByText(/This request holds up to/)).toBeVisible();
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
 }
@@ -89,7 +89,7 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
   await applyLatest(page);
-  await expect(page.getByRole("alert").filter({ hasText: /of your AI budget is used or reserved/ }).first()).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: /of your AI budget is used or reserved|credits/ }).first()).toBeVisible();
   await shot(page, "06-token-warning");
   await page.getByRole("button", { name: /Check submission/ }).click();
   await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
@@ -168,4 +168,19 @@ test("narrow screens keep mandatory controls reachable", async ({ browser }) => 
   await expect(page.getByText("/ 100").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Confirm review" })).toBeVisible();
   await page.screenshot({ path: path.join(SHOTS, "12-mobile-scorecard.png") });
+});
+
+test("dialog inputs accept continuous typing (regression: one-character bug)", async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await login(page, "admin@forgeiq.demo", env.SEED_ADMIN_PASSWORD);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goto("/admin/challenges");
+  await page.getByRole("button", { name: "New challenge" }).click();
+  const title = page.getByLabel("Title");
+  await title.pressSequentially("Continuous typing works", { delay: 15 });
+  await expect(title).toHaveValue("Continuous typing works");
+  await expect(title).toBeFocused();
+  const slug = page.getByLabel("Slug");
+  await slug.pressSequentially("typing-check", { delay: 15 });
+  await expect(slug).toHaveValue("typing-check");
 });

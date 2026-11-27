@@ -8,7 +8,7 @@ import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { DiffView } from "@/components/diff-view";
 import { useMe } from "@/components/shell";
-import { MeterBar, TokenPanel } from "@/components/token-meter";
+import { creditTip, MeterBar, pct, TokenPanel } from "@/components/token-meter";
 import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spinner, Tabs } from "@/components/ui";
 
 const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai.failed", "ai.rejected", "budget.updated", "budget.warning", "budget.exception",
@@ -167,7 +167,7 @@ export default function Workspace() {
     } finally { setSending(false); }
   };
   const saveDraft = async () => {
-    try { await api(`/sessions/${id}/drafts`, { body: { text: prompt } }); setPrompt(""); setPreview(null); qc.invalidateQueries({ queryKey: ["messages", id] }); setNotice({ tone: "ok", text: "Saved as “Draft, not sent”. It uses no tokens and is visible to evaluators as evidence of your revised instructions." }); }
+    try { await api(`/sessions/${id}/drafts`, { body: { text: prompt } }); setPrompt(""); setPreview(null); qc.invalidateQueries({ queryKey: ["messages", id] }); setNotice({ tone: "ok", text: "Saved as “Draft, not sent”. It uses no credits and is visible to evaluators as evidence of your revised instructions." }); }
     catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
   };
   const runTests = async (kind: "PUBLIC" | "CHECK") => {
@@ -227,8 +227,8 @@ export default function Workspace() {
         <span className={clsx("flex items-center gap-1 text-xs", saveState === "saved" ? "text-slate-400" : saveState === "saving" ? "text-slate-300" : "text-amber-300")} aria-live="polite">
           <SaveIcon className={clsx("h-3.5 w-3.5", saveState === "saving" && "animate-spin")} aria-hidden />{saveText} · rev {revRef.current}
         </span>
-        <div className="w-40" title={`${fmt(b.consumed)} used · ${fmt(b.reserved)} reserved · ${fmt(b.available)} available`}>
-          <div className="mb-0.5 flex justify-between text-[11px] text-slate-400"><span>AI tokens</span><span className="text-slate-200">{fmt(b.available)} left{b.reserved ? ` · ${fmt(b.reserved)} reserved` : ""}</span></div>
+        <div className="w-40" title={creditTip(b)}>
+          <div className="mb-0.5 flex justify-between text-[11px] text-slate-400"><span>AI credits</span><span className="text-slate-200">{pct(b.available, b.budget)}% left</span></div>
           <MeterBar b={b} compact />
         </div>
         <span className={clsx("flex items-center gap-1 text-xs", conn === "live" ? "text-teal-300" : conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
@@ -284,7 +284,7 @@ export default function Workspace() {
                   ))}
                 </ul>
               </div>
-              <p className="text-xs text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. Token usage is reported separately and does not change the score.</p>
+              <p className="text-xs text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. AI credit usage is reported separately and does not change the score.</p>
             </div>
           </aside>
         )}
@@ -356,7 +356,7 @@ export default function Workspace() {
           <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
             <div className="border-b border-slate-700 p-3"><TokenPanel b={b} /></div>
             <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm" aria-live="polite">
-              {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for; token figures are estimates.</Alert>}
+              {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for; credit figures are estimates.</Alert>}
               {!mq.data?.length && !stream && <p className="text-slate-400">Describe what you need. The task statement, your current code and the latest public test feedback are attached automatically — you do not need to paste them.</p>}
               {(mq.data || []).map((m) => m.role === "candidate" ? (
                 <div key={m.id} className="ml-6 rounded-lg bg-teal-900/60 p-2.5">
@@ -392,16 +392,16 @@ export default function Workspace() {
                 className="w-full resize-none rounded-md border border-slate-600 bg-slate-900 p-2 text-sm text-slate-100 placeholder:text-slate-500" />
               {preview && !preview.error && preview.input_estimate !== undefined && (
                 <div className="mt-1 text-xs text-slate-400">
-                  <div>This request: ≈{fmt(preview.input_estimate)} input + up to {fmt(preview.max_output)} output → reserves {fmt(preview.would_reserve)} of {fmt(preview.available)} available.{" "}
+                  <div>This request holds up to {pct(preview.would_reserve, b.budget)}% of your credits ({pct(preview.available, b.budget)}% remaining); only what is actually used is consumed.{" "}
                     <button className="underline" onClick={() => setShowCtx((v) => !v)} aria-expanded={showCtx}>{showCtx ? "Hide" : "Show"} context</button></div>
-                  {!preview.fits && <div className="mt-1 text-amber-300">Not enough AI budget for this request. Shorten it, or continue by editing and running tests.</div>}
+                  {!preview.fits && <div className="mt-1 text-amber-300">Not enough AI credits for this request. Shorten it, or continue by editing and running tests.</div>}
                   {showCtx && (
                     <div className="mt-2 rounded border border-slate-600 bg-slate-900 p-2">
                       <div className="font-semibold text-slate-200">Sent with this request</div>
                       <ul className="ml-4 list-disc">{preview.included.map((x: string) => <li key={x}>{x}</li>)}</ul>
                       {preview.omitted.length > 0 && <><div className="mt-1 font-semibold text-slate-200">Left out</div><ul className="ml-4 list-disc">{preview.omitted.map((x: string) => <li key={x}>{x}</li>)}</ul></>}
                       <div className="mt-2 font-semibold text-slate-200">Context comparison (input estimate)</div>
-                      <div>Full history: {fmt(preview.comparison.full_history_input_estimate)} · Optimised: {fmt(preview.comparison.optimized_input_estimate)} · Avoided: {fmt(preview.comparison.estimated_input_avoided)} ({preview.comparison.estimated_reduction_percent}%)</div>
+                      <div>Sending the full conversation would cost {pct(preview.comparison.full_history_input_estimate, b.budget)}% of credits; the optimised context costs {pct(preview.comparison.optimized_input_estimate, b.budget)}% ({preview.comparison.estimated_reduction_percent}% smaller).</div>
                       <div className="text-slate-500">{preview.comparison.label} Counted with: {preview.counting_method}.</div>
                     </div>
                   )}
@@ -411,9 +411,9 @@ export default function Workspace() {
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button variant="primary" size="sm" busy={sending} onClick={send}
                   disabled={!active || !prompt.trim() || !!s.active_request_id || preview?.fits === false || !!b.ai_blocked_reason}
-                  reason={!active ? "Session is not active" : s.active_request_id ? "The assistant is still answering" : preview?.fits === false ? "Not enough AI budget" : b.ai_blocked_reason || "Type a request first"}>
+                  reason={!active ? "Session is not active" : s.active_request_id ? "The assistant is still answering" : preview?.fits === false ? "Not enough AI credits" : b.ai_blocked_reason || "Type a request first"}>
                   <Send className="h-3.5 w-3.5" aria-hidden />Send</Button>
-                <Button size="sm" variant="ghost" className="!text-slate-300 hover:!bg-slate-700" disabled={!active || !prompt.trim()} reason="Type the revised request first" onClick={saveDraft} title="Record a revised request as evidence without spending tokens">Save as draft (not sent)</Button>
+                <Button size="sm" variant="ghost" className="!text-slate-300 hover:!bg-slate-700" disabled={!active || !prompt.trim()} reason="Type the revised request first" onClick={saveDraft} title="Record a revised request as evidence without spending credits">Save as draft (not sent)</Button>
                 <span className="ml-auto text-[11px] text-slate-500">Ctrl/⌘+Enter to send</span>
               </div>
             </div>

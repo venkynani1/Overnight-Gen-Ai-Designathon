@@ -52,13 +52,18 @@ export function Alert({ tone = "info", title, children, className }: { tone?: "i
 export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
+  // Keep the latest onClose in a ref so the effect below depends ONLY on `open`. Previously the effect also depended on
+  // `onClose` (a new function on every parent render), so each keystroke re-ran it and moved focus to the dialog container.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", k);
-    ref.current?.focus();
+    const first = ref.current?.querySelector<HTMLElement>("input, textarea, select, button:not([aria-label='Close dialog'])");
+    (first ?? ref.current)?.focus();
     return () => window.removeEventListener("keydown", k);
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
