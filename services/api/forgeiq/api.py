@@ -56,6 +56,30 @@ def health(db=Depends(get_db)):
     return {"ok": True, "time": utcnow().isoformat()}
 
 
+@app.post("/api/setup")
+def setup(request: Request):
+    """One-time hosted bootstrap (schema + demo seed). Disabled unless SETUP_TOKEN is configured. Idempotent."""
+    import hmac
+    import io
+    from contextlib import redirect_stdout
+    s = get_settings()
+    if not s.setup_token or not hmac.compare_digest(request.headers.get("x-setup-token", "").encode(), s.setup_token.encode()):
+        raise DomainError(404, "not_found", "Not found.")
+    from .db import Base, engine
+    from .seed import seed_core, seed_synthetic
+    buf = io.StringIO()
+    Base.metadata.create_all(engine())
+    step = request.query_params.get("step", "all")
+    with redirect_stdout(buf), session_scope() as db:
+        from sqlalchemy import select as _sel
+        org = db.execute(_sel(m.Organization).where(m.Organization.name == "ForgeIQ Demo Org")).scalar_one_or_none()
+        if step in ("all", "core") or org is None:
+            org = seed_core(db, validate=request.query_params.get("validate", "1") == "1", only=request.query_params.get("only"))
+        if step in ("all", "synthetic"):
+            seed_synthetic(db, org)
+    return {"ok": True, "log": buf.getvalue().splitlines(), "runner": get_runner().validate()}
+
+
 # ============================================================ auth
 
 class LoginIn(BaseModel):

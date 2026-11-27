@@ -130,6 +130,81 @@ class Judge0Runner:
         return ExecResult(status, out, err, int(float(d.get("time") or 0) * 1000))
 
 
+SANDBOX_CMD = (
+    "ulimit -t {cpu}; ulimit -v {mem_kb}; ulimit -u 64; ulimit -f 512; ulimit -c 0; "
+    "exec unshare --net -- setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs "
+    "timeout -s KILL {wall} python3 -I -B /tmp/fq/main.py"
+)
+
+
+class VercelSandboxRunner:
+    """Managed execution service: each suite run gets a fresh, non-persistent Vercel Sandbox (Firecracker microVM)
+    that is destroyed afterwards. Inside it every program additionally runs in an empty network namespace as
+    uid 65534 with CPU/memory/process/file limits and a wall-clock kill. Authenticates with the deployment's
+    OIDC token; no long-lived credentials are stored."""
+    name = "vercel-sandbox"
+    _cache: dict = {"at": 0.0, "report": None}
+
+    def _box(self):
+        from datetime import timedelta
+
+        from vercel.sandbox import sync as sandbox
+        return sandbox.create_sandbox(persistent=False, execution_time_limit=timedelta(minutes=5))
+
+    def run_many(self, source: str, stdins: list[str]) -> list[ExecResult]:
+        cap = LIMITS["output_kb"] * 1024
+        cmd = SANDBOX_CMD.format(cpu=LIMITS["cpu_s"], mem_kb=LIMITS["memory_mb"] * 1024, wall=LIMITS["wall_s"])
+        out: list[ExecResult] = []
+        try:
+            with self._box() as box:
+                box.run_command("mkdir", ["-p", "/tmp/fq"], check=True, capture_output=True)
+                box.fs.write_text("/tmp/fq/main.py", source)
+                box.run_command("chmod", ["-R", "a+rX", "/tmp/fq"], check=True, capture_output=True)
+                for stdin in stdins:
+                    t0 = time.monotonic()
+                    r = box.run_command("bash", ["-c", cmd], sudo=True, input=stdin.encode(), kill_after=LIMITS["wall_s"] + 6,
+                                        capture_output=True)
+                    so, se = (r.stdout or b"").decode("utf-8", "replace"), (r.stderr or b"").decode("utf-8", "replace")
+                    rc = r.returncode
+                    if rc != 0 and se.lstrip().startswith(("unshare:", "setpriv:", "bash:", "timeout:")):
+                        raise RunnerUnavailable(f"sandbox setup failed: {se[:200]}")
+                    status = ("OK" if rc == 0 else "TIMEOUT" if rc in (124, 137, 152, -9, -24) else
+                              "OUTPUT_LIMIT" if rc in (153, -25) else "RUNTIME_ERROR")
+                    if len(so) > cap or len(se) > cap:
+                        status, so, se = "OUTPUT_LIMIT", so[:cap], se[:cap]
+                    out.append(ExecResult(status, so, se, int((time.monotonic() - t0) * 1000)))
+        except RunnerUnavailable:
+            raise
+        except Exception as e:
+            raise RunnerUnavailable(f"{type(e).__name__}: {str(e)[:300]}") from e
+        return out
+
+    def execute(self, source: str, stdin: str) -> ExecResult:
+        return self.run_many(source, [stdin])[0]
+
+    def validate(self) -> dict:
+        c = VercelSandboxRunner._cache
+        if c["report"] and c["report"].get("ready") and time.time() - c["at"] < 900:
+            return c["report"]
+        probe = ("import os, socket, sys, platform\n"
+                 "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=1); net = 'OPEN'\nexcept OSError:\n    net = 'BLOCKED'\n"
+                 "mode = sys.stdin.read().strip()\n"
+                 "if mode == 'loop':\n    while True: pass\n"
+                 "print(os.getuid(), net, platform.python_version())\n")
+        try:
+            info, loop = self.run_many(probe, ["info", "loop"])
+            uid, net, ver = (info.stdout.split() + ["?", "?", "?"])[:3]
+            checks = {"executes": info.status == "OK", "non_root": uid == "65534", "no_network": net == "BLOCKED",
+                      "time_limit": loop.status == "TIMEOUT", "fresh_microvm_per_run": True}
+            rep = {"ready": all(checks.values()), "kind": self.name, "checks": checks, "runtime_label": f"Python {ver}",
+                   "isolation": "vercel-sandbox microVM + netns + uid 65534 + rlimits",
+                   "detail": {} if all(checks.values()) else {"info": info.stdout[:200] + info.stderr[:200], "loop": loop.status}}
+        except RunnerUnavailable as e:
+            rep = {"ready": False, "kind": self.name, "reason": str(e)}
+        c["report"], c["at"] = rep, time.time()
+        return rep
+
+
 _override = None
 
 
@@ -142,6 +217,8 @@ def get_runner():
     if _override is not None:
         return _override
     s = get_settings()
+    if s.runner_kind == "vercel":
+        return VercelSandboxRunner()
     if s.runner_kind == "judge0":
         return Judge0Runner(s.runner_url, s.runner_auth_token, s.judge0_language_id)
     return ForgeRunner(s.runner_url, s.runner_auth_token)
@@ -158,11 +235,25 @@ def strict_equal(a, b) -> bool:
     return a == b
 
 
+def run_batch(runner, code: str, pairs: list[tuple]) -> list[dict]:
+    """Run several (input, expected) tests. Runners with `run_many` execute them as separate processes inside
+    one fresh sandbox; others get one sandbox call per test. Expected values never leave the backend."""
+    if not hasattr(runner, "run_many"):
+        return [run_one(runner, code, i, e) for i, e in pairs]
+    marker = f"<<FQ:{secrets.token_hex(8)}>>"
+    results = runner.run_many(code + WRAPPER.replace("__MARK__", marker), [json.dumps(i) for i, _ in pairs])
+    return [_judge(res, marker, e) for res, (_, e) in zip(results, pairs)]
+
+
 def run_one(runner, code: str, test_input, expected) -> dict:
     """Execute one test. Only the candidate code, public wrapper and THIS input reach the sandbox.
     The expected value never leaves the trusted backend."""
     marker = f"<<FQ:{secrets.token_hex(8)}>>"
     res = runner.execute(code + WRAPPER.replace("__MARK__", marker), json.dumps(test_input))
+    return _judge(res, marker, expected)
+
+
+def _judge(res: ExecResult, marker: str, expected) -> dict:
     user_out, actual, outcome = res.stdout, None, None
     if res.status == "OK":
         idx = res.stdout.rfind("\n" + marker)

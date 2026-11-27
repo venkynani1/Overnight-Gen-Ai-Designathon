@@ -15,7 +15,7 @@ from .config import get_settings
 from .db import session_scope
 from .events import emit, integrity
 from .providers import ProviderConfigError, ProviderRejected, extract_code, get_provider
-from .runner import RunnerUnavailable, get_runner, run_one
+from .runner import RunnerUnavailable, get_runner, run_batch, run_one
 
 log = logging.getLogger("forgeiq.tasks")
 celery_app = Celery("forgeiq", broker=get_settings().redis_url)
@@ -35,6 +35,15 @@ def enqueue(name: str, *args):
 def run_suite(code: str, tests: list[m.TestCase]) -> list[dict]:
     """Run each test separately (one input per sandbox execution). Bounded retries on infra errors only."""
     runner = get_runner()
+    if hasattr(runner, "run_many"):
+        for attempt in range(INFRA_RETRIES):
+            try:
+                out = run_batch(runner, code, [(t.input, t.expected) for t in tests])
+                return [{"test": t, **r} for t, r in zip(tests, out)]
+            except RunnerUnavailable:
+                if attempt == INFRA_RETRIES - 1:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
     results = []
     for t in tests:
         for attempt in range(INFRA_RETRIES):

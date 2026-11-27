@@ -21,7 +21,8 @@ from .auth import hash_password
 from .config import get_settings
 from .db import Base, engine, session_scope
 
-FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "fixtures"
+_HERE = pathlib.Path(__file__).resolve()
+FIXTURES = next((p for p in (_HERE.parents[1] / "fixtures", _HERE.parents[3] / "fixtures") if p.exists()), _HERE.parents[1] / "fixtures")
 DEMO_ORG = "ForgeIQ Demo Org"
 DEFAULT_RUBRIC = json.loads((FIXTURES / "challenges" / "payment-settlement.json").read_text())["rubric"] \
     if (FIXTURES / "challenges" / "payment-settlement.json").exists() else {}
@@ -59,7 +60,7 @@ def load_challenge(db, org: m.Organization, path: pathlib.Path, validate: bool =
     return cv
 
 
-def seed_core(db, validate: bool = True) -> m.Organization:
+def seed_core(db, validate: bool = True, only: str | None = None) -> m.Organization:
     s = get_settings()
     org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one_or_none()
     if org is None:
@@ -76,7 +77,8 @@ def seed_core(db, validate: bool = True) -> m.Organization:
             db.add(m.User(org_id=org.id, email=email, display_name=name, role=role, password_hash=hash_password(pw)))
     db.flush()
     for path in sorted((FIXTURES / "challenges").glob("*.json")):
-        load_challenge(db, org, path, validate)
+        if only is None or path.stem == only:   # hosted setup can load one challenge per request to stay inside time limits
+            load_challenge(db, org, path, validate)
     return org
 
 

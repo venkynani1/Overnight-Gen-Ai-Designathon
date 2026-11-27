@@ -1,0 +1,660 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "inventory-reservation",
+ "title": "Inventory Reservation",
+ "difficulty": "medium",
+ "language": "python",
+ "statement_md": "# Inventory Reservation\n\nImplement `solve(payload)`. `payload` has `stock` (object mapping SKU string \u2192 non-negative integer quantity) and `order` (list of lines `{\"sku\": <str>, \"qty\": <positive int>}`; 0 to 1,000 lines).\n\n**Rules**\n1. A SKU may appear on several order lines; its required quantity is the sum of those lines.\n2. The order is accepted only if, for every SKU on the order, required quantity \u2264 stock (a SKU missing from `stock` has 0). Exactly enough stock is sufficient.\n3. All-or-nothing: if accepted, return stock with every required quantity deducted. If rejected, return the **original stock unchanged** \u2014 never partially deducted.\n4. Do not add SKUs to the stock that were not already there. Keep SKUs whose remaining quantity is 0.\n\n**Output** `{\"accepted\": <bool>, \"remaining_stock\": {<sku>: <int>, ...}}`\n\n**Example** Input `{\"stock\":{\"A\":5,\"B\":2},\"order\":[{\"sku\":\"A\",\"qty\":3},{\"sku\":\"B\",\"qty\":3}]}` \u2192 Output `{\"accepted\":false,\"remaining_stock\":{\"A\":5,\"B\":2}}`\n\nInputs always satisfy this schema. Only the returned JSON is assessed.\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the challenge statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": true
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "prepared_variant"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 8,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Concise but complete: objective, key constraints and a verification reference."
+    },
+    {
+     "prompt": "write the code",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, constraints or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "all-or-nothing / no partial deduction",
+     "pattern": "all[- ]or[- ]nothing|partial|atomic|unchanged|original stock"
+    },
+    {
+     "label": "duplicate SKU aggregation",
+     "pattern": "duplicat|aggregate|sum|same sku|repeated|several lines"
+    },
+    {
+     "label": "exact stock boundary",
+     "pattern": "exact|<=|equal|enough"
+    },
+    {
+     "label": "unknown SKU",
+     "pattern": "unknown|missing|not in stock"
+    },
+    {
+     "label": "empty order",
+     "pattern": "empty"
+    },
+    {
+     "label": "zero-quantity SKUs kept",
+     "pattern": "zero|\\b0\\b"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "accepted|remaining_stock"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example: later shortage, stock unchanged",
+   "input": {
+    "stock": {
+     "A": 5,
+     "B": 2
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 3
+     },
+     {
+      "sku": "B",
+      "qty": 3
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": false,
+    "remaining_stock": {
+     "A": 5,
+     "B": 2
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "Simple accepted order",
+   "input": {
+    "stock": {
+     "A": 5,
+     "B": 2
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 2
+     },
+     {
+      "sku": "B",
+      "qty": 1
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 3,
+     "B": 1
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "Empty order is accepted",
+   "input": {
+    "stock": {
+     "A": 1
+    },
+    "order": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 1
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Exactly enough stock",
+   "input": {
+    "stock": {
+     "A": 4
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 4
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 0
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Duplicate lines aggregate to a shortage",
+   "input": {
+    "stock": {
+     "A": 5,
+     "B": 9
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 3
+     },
+     {
+      "sku": "B",
+      "qty": 1
+     },
+     {
+      "sku": "A",
+      "qty": 3
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": false,
+    "remaining_stock": {
+     "A": 5,
+     "B": 9
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Duplicate lines aggregate within stock",
+   "input": {
+    "stock": {
+     "A": 6,
+     "B": 9
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 3
+     },
+     {
+      "sku": "B",
+      "qty": 1
+     },
+     {
+      "sku": "A",
+      "qty": 3
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 0,
+     "B": 8
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Unknown SKU rejects",
+   "input": {
+    "stock": {
+     "A": 6
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 1
+     },
+     {
+      "sku": "Q",
+      "qty": 1
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": false,
+    "remaining_stock": {
+     "A": 6
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "Shortage on the last of several lines",
+   "input": {
+    "stock": {
+     "A": 3,
+     "B": 3,
+     "C": 3
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 3
+     },
+     {
+      "sku": "B",
+      "qty": 2
+     },
+     {
+      "sku": "C",
+      "qty": 4
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": false,
+    "remaining_stock": {
+     "A": 3,
+     "B": 3,
+     "C": 3
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "Empty stock and empty order",
+   "input": {
+    "stock": {},
+    "order": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {}
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H7",
+   "name": "Untouched SKUs are preserved",
+   "input": {
+    "stock": {
+     "A": 2,
+     "B": 7,
+     "C": 0
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 0,
+     "B": 7,
+     "C": 0
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Exactly enough stock is accepted",
+   "input": {
+    "stock": {
+     "A": 4,
+     "B": 1
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 4
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 0,
+     "B": 1
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Later shortage leaves stock unchanged",
+   "input": {
+    "stock": {
+     "A": 5,
+     "B": 2
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 1
+     },
+     {
+      "sku": "B",
+      "qty": 5
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "accepted": false,
+    "remaining_stock": {
+     "A": 5,
+     "B": 2
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Plain accepted order",
+   "input": {
+    "stock": {
+     "A": 9,
+     "B": 9
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 2
+     },
+     {
+      "sku": "B",
+      "qty": 3
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 7,
+     "B": 6
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "First line short",
+   "input": {
+    "stock": {
+     "A": 1,
+     "B": 9
+    },
+    "order": [
+     {
+      "sku": "A",
+      "qty": 5
+     },
+     {
+      "sku": "B",
+      "qty": 1
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "accepted": false,
+    "remaining_stock": {
+     "A": 1,
+     "B": 9
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D5",
+   "name": "Empty order",
+   "input": {
+    "stock": {
+     "A": 1
+    },
+    "order": []
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "accepted": true,
+    "remaining_stock": {
+     "A": 1
+    }
+   }
+  }
+ ],
+ "reference_code": "def solve(payload):\n    stock = dict(payload[\"stock\"])\n    need = {}\n    for line in payload[\"order\"]:\n        need[line[\"sku\"]] = need.get(line[\"sku\"], 0) + line[\"qty\"]\n    for sku, qty in need.items():\n        if stock.get(sku, 0) < qty:\n            return {\"accepted\": False, \"remaining_stock\": dict(payload[\"stock\"])}\n    for sku, qty in need.items():\n        stock[sku] -= qty\n    return {\"accepted\": True, \"remaining_stock\": stock}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Lt",
+    "to": "LtE",
+    "involves": [
+     "stock",
+     "qty",
+     "need"
+    ]
+   },
+   "description_private": "Shortage test available < required becomes <=, rejecting exactly-enough stock."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "stock",
+     "qty",
+     "need"
+    ]
+   },
+   "description_private": "Shortage test required > available becomes >=."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "def solve(payload):\n    stock = dict(payload[\"stock\"])\n    need = {}\n    for line in payload[\"order\"]:\n        need[line[\"sku\"]] = need.get(line[\"sku\"], 0) + line[\"qty\"]\n    for sku, qty in need.items():\n        if stock.get(sku, 0) < qty:\n            return {\"accepted\": False, \"remaining_stock\": stock}\n        stock[sku] -= qty\n    return {\"accepted\": True, \"remaining_stock\": stock}\n",
+   "description_private": "Prepared debug variant: deducts while checking and returns partially deducted stock after a later shortage."
+  }
+ ]
+}

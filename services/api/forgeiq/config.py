@@ -1,4 +1,6 @@
+import os
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -28,6 +30,7 @@ class Settings(BaseSettings):
     runner_auth_token: str = ""
     judge0_language_id: int = 0
 
+    setup_token: str = ""          # enables POST /api/setup (one-time schema + seed on hosted deployments)
     tasks_eager: bool = False
     check_quota: int = 20
     public_run_quota: int = 60
@@ -37,6 +40,22 @@ class Settings(BaseSettings):
     seed_evaluator_password: str = ""
 
 
+def _normalise_pg(url: str) -> str:
+    """Accept provider-style URLs (postgres://...?sslmode=require&supa=...) and keep only libpq-safe options."""
+    parts = urlsplit(url)
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k in ("sslmode", "connect_timeout")])
+    return urlunsplit(("postgresql+psycopg", parts.netloc, parts.path, query, ""))
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    s = Settings()
+    if "DATABASE_URL" not in os.environ and not os.path.exists(".env"):
+        hosted = os.environ.get("POSTGRES_URL") or os.environ.get("POSTGRES_URL_NON_POOLING")
+        if hosted:  # e.g. the Vercel Supabase integration
+            s.database_url = _normalise_pg(hosted)
+    return s
+
+
+def serverless() -> bool:
+    return bool(os.environ.get("VERCEL"))
