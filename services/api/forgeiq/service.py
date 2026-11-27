@@ -137,6 +137,35 @@ def prompt_usage(db, sess: m.Session) -> dict:
     return {"limit": sess.prompt_limit, "used": used, "pending": reserved, "remaining": max(0, sess.prompt_limit - used - reserved)}
 
 
+def token_intel(db, sess: m.Session) -> dict:
+    """ADVISORY token analytics. The hard allowance is the prompt count; nothing here blocks, charges or scores."""
+    es = db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == sess.id, m.TokenLedger.entry_type == "SETTLE",
+                                                m.TokenLedger.purpose == "WORKSPACE").order_by(m.TokenLedger.created_at)).scalars().all()
+    per, cum = [], 0
+    for i, e in enumerate(es, 1):
+        inp = e.uncached_input_tokens + e.cache_write_input_tokens + e.cache_read_input_tokens
+        cum += e.processed_tokens
+        per.append({"n": i, "input": inp, "output": e.output_tokens, "processed": e.processed_tokens, "cumulative": cum,
+                    "estimated": e.usage_source != "provider_final"})
+    total_in, total_out = sum(p["input"] for p in per), sum(p["output"] for p in per)
+    target = sess.token_target
+    progress = round(100 * cum / target, 1) if target else None
+    notes = []
+    if target and cum > target:
+        notes.append("You are past the advisory token target. This does not block you, cost extra prompts or change your score.")
+    elif target and cum > 0.8 * target:
+        notes.append("You are close to the advisory token target. It is guidance only.")
+    if len(per) >= 3 and per[-1]["output"] > 1.5 * (sum(p["output"] for p in per[:-1]) / (len(per) - 1)):
+        notes.append("The last answer was much longer than earlier ones. Consider requesting a focused change instead of regenerating the entire solution.")
+    return {"input_tokens": total_in, "output_tokens": total_out, "processed_tokens": cum, "per_request": per,
+            "advisory_target": target, "advisory_progress_percent": progress, "advisory_notes": notes,
+            "figures_are_estimates": any(p["estimated"] for p in per),
+            "guidance": ["The current code is already available to the assistant.",
+                         "Refer to the relevant public test failure rather than repeating the full problem statement.",
+                         "Consider requesting a focused change instead of regenerating the entire solution."],
+            "label": "Advisory only. The token target never blocks prompting, never uses extra prompts and never reduces marks."}
+
+
 def budget_view(db, sess: m.Session) -> dict:
     bal = ledger.balance(db, sess.id, sess.token_budget)
     reqs = db.execute(select(m.ModelRequest).where(m.ModelRequest.session_id == sess.id,
@@ -348,6 +377,8 @@ def run_view(db, run: m.ExecutionRun, private: bool = False) -> dict:
 # ------------------------------------------------------------------ stage / submit
 
 def start_debug(db, sess: m.Session):
+    if sess.stage == "DEBUG" or sess.status == "TRANSITIONING":
+        return False   # Submit BUILD already moved the session on; this call is a harmless repeat
     require_active(db, sess)
     if sess.stage != "BUILD" or not sess.build_frozen_snapshot_id:
         raise DomainError(409, "build_incomplete", "The debug round opens after a submission check passes every build test.")

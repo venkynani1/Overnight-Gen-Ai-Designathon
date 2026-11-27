@@ -56,7 +56,7 @@ class Lifecycle(str, enum.Enum):
 
 
 class Mode(str, enum.Enum):
-    LIVE = "LIVE"; SYNTHETIC = "SYNTHETIC"; REPLAY = "REPLAY"
+    LIVE = "LIVE"; SYNTHETIC = "SYNTHETIC"; REPLAY = "REPLAY"; TEST = "TEST"
 
 
 class DebugState(str, enum.Enum):
@@ -227,6 +227,7 @@ class Assessment(Base):
     invite_valid_hours: Mapped[int] = mapped_column(Integer, default=72, server_default="72")
     archived_at: Mapped[datetime | None] = ts()
     prompt_limit: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
+    token_target: Mapped[int | None] = mapped_column(Integer)   # ADVISORY only: never blocks, never scores
     languages: Mapped[list] = mapped_column(J, default=lambda: ["python"], server_default='["python"]')
     created_by: Mapped[str | None] = fk("users.id")
     created_at: Mapped[datetime] = ts(default=now)
@@ -265,6 +266,7 @@ class Session(Base):
     proctoring: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
     consent_at: Mapped[datetime | None] = ts()
     prompt_limit: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
+    token_target: Mapped[int | None] = mapped_column(Integer)   # ADVISORY only: never blocks, never scores
     language: Mapped[str] = mapped_column(String(20), default="python", server_default="python")
     identity_name: Mapped[str | None] = mapped_column(String(200))
     identity_photo: Mapped[str | None] = mapped_column(Text)  # small JPEG data URL captured with consent; staff-only
@@ -359,6 +361,8 @@ class ModelRequest(Base):
     session_id: Mapped[str] = fk("sessions.id", index=True)
     idempotency_key: Mapped[str] = mapped_column(String(80))
     payload_hash: Mapped[str | None] = mapped_column(String(64))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    response_mode: Mapped[str | None] = mapped_column(String(20))     # FULL_REPLACEMENT | PATCH
     purpose: Mapped[str] = mapped_column(String(20), default="WORKSPACE")
     provider: Mapped[str] = mapped_column(String(40))
     model: Mapped[str] = mapped_column(String(100))
@@ -407,6 +411,14 @@ class TokenLedger(Base):
     reconciliation_status: Mapped[str] = mapped_column(String(24), default="n/a")
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = ts(default=now)
+
+
+class OrgSettings(Base):
+    """Editable administrator assumptions (cost model, pricing profiles). Planning data, never measured usage."""
+    __tablename__ = "org_settings"
+    org_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    data: Mapped[dict] = mapped_column(J, default=dict)
+    updated_at: Mapped[datetime] = ts(default=now)
 
 
 class PricingVersion(Base):

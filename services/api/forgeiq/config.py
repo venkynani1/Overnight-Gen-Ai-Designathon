@@ -16,8 +16,16 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     demo_mode: bool = False
 
-    # AI provider. ai_mode: "live" (Anthropic API) or "replay" (scripted, visibly labelled).
+    # ai_mode: "live" (real provider; needs credentials + a passing connection check), "replay" (authored
+    # deterministic responses, visibly labelled) or "test" (failure/usage fixtures; refused on hosted deployments).
     ai_mode: str = "live"
+    ai_provider: str = "aicredits"            # "aicredits" (OpenAI-compatible gateway) or "anthropic"
+    aicredits_api_key: str = ""
+    aicredits_base_url: str = "https://api.aicredits.in/v1"
+    aicredits_model: str = ""                 # e.g. anthropic/claude-sonnet-5.5 (explicit provider/model form)
+    ai_prompt_caching: bool = False           # sends the documented `cache: true` option; UNVERIFIED until a live check
+    ai_stream_usage: bool = True              # ask for usage in the final stream chunk (OpenAI convention; unverified here)
+    enable_javascript: bool = False           # JavaScript is parked until deterministic JS mutation exists
     anthropic_api_key: str = ""
     anthropic_model: str = ""
     ai_max_output_tokens: int = 1500

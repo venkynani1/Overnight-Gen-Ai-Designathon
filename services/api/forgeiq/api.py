@@ -198,6 +198,7 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "last_event_seq": sess.event_seq,
         "language": sess.language, "languages": asm.languages or ["python"],
         "prompts": service.prompt_usage(db, sess),
+        "token_intel": service.token_intel(db, sess) if sess.status != "READY" else None,
         "rules": {"build": "Read-only editor. Type prompts, review the suggestion, press Apply, run tests, submit BUILD.",
                   "debug": "The assistant is off. Edit the code yourself, run tests as often as you need, then finish."},
         "proctoring": {**(sess.proctoring or {}), "violations": __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)} if (sess.proctoring or {}).get("enabled") else {"enabled": False},
@@ -295,6 +296,9 @@ def apply_generated(sid: str, body: ApplyIn, ctx: Ctx = Depends(role("CANDIDATE"
     msg = db.get(m.PromptMessage, body.message_id)
     if msg is None or msg.session_id != sid or msg.role != "assistant" or not msg.code_artifact:
         raise DomainError(404, "not_found", "That assistant proposal has no code to apply.")
+    ev = msg.evidence or {}
+    if ev.get("response_mode") == "PATCH" and ev.get("base_sha") != db.get(m.CodeSnapshot, sess.current_snapshot_id).sha256:
+        raise DomainError(409, "stale_patch", "This patch was written for an earlier version of your code and can no longer be applied. Ask the assistant again.")
     snap = service.save_code(db, sess, msg.code_artifact, body.expected_revision, origin="GENERATED", source_message_id=msg.id)
     integrity(db, sid, "generated_code_applied", {"message_id": msg.id, "revision": snap.revision})
     db.commit()
@@ -448,9 +452,10 @@ def get_run(sid: str, rid: str, ctx: Ctx = Depends(current), db=Depends(get_db))
 def debug_start(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     authorize_session(db, ctx, sid)
     sess = service.lock_session(db, sid)
-    service.start_debug(db, sess)
+    started = service.start_debug(db, sess)
     db.commit()
-    enqueue("prepare_debug", sid)
+    if started is not False:
+        enqueue("prepare_debug", sid)
     db.refresh(sess)
     return session_state(db, sess)
 
@@ -762,6 +767,7 @@ class AssessmentIn(BaseModel):
     template_id: str | None = None
     languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1, max_length=4)
     prompt_limit: int = Field(default=50, ge=1, le=200)
+    token_target: int | None = Field(default=None, ge=1000, le=5_000_000)
 
 
 @app.post("/api/assessments")
@@ -791,7 +797,7 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
         provider, model, mode = default_provider_for_new_assessment()
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
-    a = m.Assessment(languages=list(dict.fromkeys(body.languages)), prompt_limit=body.prompt_limit, org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
+    a = m.Assessment(languages=list(dict.fromkeys(body.languages)), prompt_limit=body.prompt_limit, token_target=body.token_target, org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
                      mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
                      warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id, pass_mark=body.pass_mark,
                      difficulty=body.difficulty or cv.challenge.difficulty, skill_tags=[t.strip()[:40] for t in body.skill_tags if t.strip()],
@@ -846,7 +852,7 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
         out.append({"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
                     "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
                     "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
-                    "prompt_limit": a.prompt_limit, "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
+                    "prompt_limit": a.prompt_limit, "token_target": a.token_target, "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
                     "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
                     "started": sum(1 for x in ss if x.status != "READY"),
                     "created_at": a.created_at.isoformat()})
@@ -904,7 +910,7 @@ def overview(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
 def status(probe: bool = False, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     s = get_settings()
     out = {"database": {"ready": True}, "demo_mode": s.demo_mode, "ai_mode": s.ai_mode,
-           "languages": [{"id": "python", "status": "ready"}, {"id": "javascript", "status": "not implemented"}, {"id": "java", "status": "not implemented"}]}
+           "languages": [{"id": "python", "status": "ready"}, {"id": "javascript", "status": "ready" if s.enable_javascript else "parked behind ENABLE_JAVASCRIPT (no deterministic mutation yet)"}, {"id": "java", "status": "not implemented"}]}
     try:
         if s.tasks_eager:
             raise LookupError
@@ -915,10 +921,8 @@ def status(probe: bool = False, ctx: Ctx = Depends(role("ADMIN")), db=Depends(ge
         out["redis"] = {"ready": True, "reason": "Not used in this deployment: jobs run inline in the API (no separate worker)."}
     except Exception as e:
         out["redis"] = {"ready": False, "reason": f"{type(e).__name__}"}
-    if s.ai_mode == "replay":
-        out["ai"] = {**get_provider("replay").validate_configuration(), "mode": "REPLAY"}
-    else:
-        out["ai"] = {**get_provider("anthropic").validate_configuration(probe=probe), "mode": "LIVE"}
+    from .providers import provider_state
+    out["ai"] = provider_state(probe=probe)
     out["runner"] = get_runner().validate()
     out["runner"]["configured_kind"] = s.runner_kind
     return out
@@ -1096,3 +1100,6 @@ def export(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(
 from .extras import router as _extras_router  # noqa: E402
 
 app.include_router(_extras_router)
+from .intel import router as _intel_router  # noqa: E402
+
+app.include_router(_intel_router)

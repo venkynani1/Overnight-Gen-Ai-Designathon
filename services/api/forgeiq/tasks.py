@@ -95,6 +95,7 @@ def execute_run(run_id: str):
         tests = _tests_for(db, run)
         lang = db.get(m.Session, run.session_id).language
         db.expunge_all()
+    advance = None
     try:
         results = run_suite(code, tests, lang)
         infra = None
@@ -114,7 +115,13 @@ def execute_run(run_id: str):
                 sess.build_frozen_snapshot_id = run.snapshot_id
                 sess.build_passed_at = m.now()
                 emit(db, sess.id, "build.passed", {"snapshot_id": run.snapshot_id, "run_id": run.id})
+                if sess.status == "ACTIVE":   # Submit BUILD passed: no extra click, prepare the debug round now
+                    sess.status = "TRANSITIONING"
+                    emit(db, sess.id, "stage.transitioning", {"run_id": run.id})
+                    advance = sess.id
         emit(db, sess.id, "run.completed", {"run_id": run.id, "kind": run.kind, "status": run.status})
+    if advance:
+        prepare_debug(advance)
 
 
 @celery_app.task(name="forgeiq.generate")
@@ -189,16 +196,33 @@ def generate(request_id: str):
             ordinal = (db.execute(select(m.PromptMessage.ordinal).where(m.PromptMessage.session_id == sess.id)
                                   .order_by(m.PromptMessage.ordinal.desc())).scalars().first() or 0) + 1
             late = sess.status != "ACTIVE" or (sess.deadline_at and m.now() > sess.deadline_at)
+            artifact, ev_extra = extract_code(text), {"response_mode": "FULL_REPLACEMENT"}
+            if artifact is None:
+                from . import patching
+                patch = patching.extract_patch(text)
+                ctx_snap = db.get(m.ContextSnapshot, req.context_snapshot_id)
+                base = db.execute(select(m.CodeSnapshot).where(m.CodeSnapshot.session_id == sess.id, m.CodeSnapshot.sha256 == ctx_snap.code_sha)
+                                  .order_by(m.CodeSnapshot.revision.desc())).scalars().first() if (patch and ctx_snap) else None
+                if patch and base:
+                    try:   # the patch becomes a complete file here, against exactly the code that was sent to the model
+                        artifact = patching.apply_patch(base.content, patch, base.sha256)
+                        ev_extra = {"response_mode": "PATCH", "base_sha": base.sha256, "base_revision": base.revision, "hunks": len(patch["hunks"])}
+                    except patching.PatchError as pe:
+                        ev_extra = {"response_mode": "PATCH", "patch_error": str(pe)}
+                else:
+                    ev_extra = {"response_mode": None}
             amsg = m.PromptMessage(session_id=sess.id, ordinal=ordinal, role="assistant", kind="SENT", stage=sess.stage,
-                                   text=text, code_artifact=extract_code(text), model_request_id=req.id,
-                                   parent_id=req.candidate_message_id, evidence={"late": bool(late), "stop_reason": final.get("stop_reason")})
+                                   text=text, code_artifact=artifact, model_request_id=req.id,
+                                   parent_id=req.candidate_message_id, evidence={"late": bool(late), "stop_reason": final.get("stop_reason"), **ev_extra})
             db.add(amsg)
             db.flush()
             req.assistant_message_id, req.state = amsg.id, "COMPLETED"
             req.provisional_output = norm["output_tokens"]
             req.provider_request_id = final.get("request_id") or req.provider_request_id
+            req.latency_ms = final.get("latency_ms") or int((m.now() - req.requested_at).total_seconds() * 1000)
+            req.response_mode = ev_extra.get("response_mode")
             before = ledger.balance(db, sess.id, sess.token_budget)
-            ledger.settle(db, req, final["usage"], norm, provider.usage_source)
+            ledger.settle(db, req, final["usage"], norm, final.get("usage_source") or provider.usage_source)
             db.flush()
             after = ledger.balance(db, sess.id, sess.token_budget)
             if norm["processed_tokens"] > req.reserved_tokens:

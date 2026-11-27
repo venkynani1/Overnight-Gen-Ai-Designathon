@@ -103,7 +103,7 @@ def test_unmutatable_solution_goes_to_technical_review_not_a_different_exercise(
     _, cand, sid = started(admin)
     save(cand, sid, NO_CMP)
     assert run(cand, sid, "CHECK")["all_passed"]
-    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    st = cand.get(f"/api/sessions/{sid}").json()
     assert st["status"] == "INTERRUPTED" and st["debug_state"] == "UNAVAILABLE" and st["stage"] == "BUILD"
     ev = evaluator.get(f"/api/review/sessions/{sid}").json()
     assert ev["mutation"] is None and ev["session"]["build_frozen_snapshot_id"]           # earned BUILD evidence is preserved

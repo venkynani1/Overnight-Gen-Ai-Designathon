@@ -40,7 +40,7 @@ def test_full_assessment_journey(admin, evaluator):
     chk = run(cand, sid, "CHECK")
     assert chk["all_passed"] and chk["hidden_aggregate"] == {"passed": 6, "total": 6}
     st = cand.get(f"/api/sessions/{sid}").json()
-    assert st["build_passed"] and st["stage"] == "BUILD"
+    assert st["build_passed"] and st["stage"] == "DEBUG" and st["status"] == "ACTIVE"   # Submit BUILD passed: straight into DEBUG, no extra click
 
     # reproducible bug injection after initial success
     st = cand.post(f"/api/sessions/{sid}/debug/start").json()

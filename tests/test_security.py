@@ -131,7 +131,7 @@ class DownRunner:
         raise runner.RunnerUnavailable("connection refused")
 
 
-def test_runner_outage_is_an_infra_error_not_failed_tests(admin, evaluator):
+def test_runner_outage_is_an_infra_error_not_failed_tests(admin, evaluator, monkeypatch):
     _, cand, sid = started(admin)
     save(cand, sid, reference())
     runner.set_runner_override(DownRunner())
@@ -139,12 +139,20 @@ def test_runner_outage_is_an_infra_error_not_failed_tests(admin, evaluator):
     assert r["status"] == "INFRA_ERROR" and r["public"] == [] and "platform problem" in r["infra_error"]
     assert "hidden_aggregate" not in r
     runner.set_runner_override(None)
+    # the runner fails right after the passing Submit BUILD: debug preparation interrupts the session instead of penalising the candidate
+    from forgeiq import tasks as tasks_mod
+    real, calls = tasks_mod.run_suite, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) > 1:
+            raise runner.RunnerUnavailable("connection refused")
+        return real(*a, **k)
+    monkeypatch.setattr(tasks_mod, "run_suite", flaky)
     assert run(cand, sid, "CHECK")["all_passed"]
-    # debug preparation during an outage interrupts the session instead of penalising the candidate
-    runner.set_runner_override(DownRunner())
-    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
-    assert st["status"] == "INTERRUPTED" and st["debug_state"] == "UNAVAILABLE"
-    runner.set_runner_override(None)
+    monkeypatch.setattr(tasks_mod, "run_suite", real)
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["status"] == "INTERRUPTED" and st["debug_state"] == "UNAVAILABLE" and st["build_passed"]
     before = st["deadline_at"]
     rr = admin.post(f"/api/admin/sessions/{sid}/resume", {"reason": "Runner outage during debug preparation."})
     assert rr.status_code == 200 and rr.json()["seconds_returned"] >= 0

@@ -16,7 +16,25 @@ class ProviderConfigError(Exception):
 
 
 class ProviderRejected(Exception):
-    """Provider returned a definite client error (no generation happened)."""
+    """Provider returned a definite error before any generation happened (nothing to reconcile)."""
+
+    def __init__(self, message: str, status: int | None = None, kind: str = "provider_error", retryable: bool = False):
+        super().__init__(message)
+        self.status, self.kind, self.retryable = status, kind, retryable
+
+
+def normalize_openai_usage(raw: dict) -> dict:
+    """OpenAI-compatible usage (AICredits documents prompt_tokens / completion_tokens / total_tokens).
+    Cached-token fields are NOT documented by AICredits; if a gateway returns the OpenAI-style
+    prompt_tokens_details.cached_tokens it is treated as a SUBSET of prompt_tokens (never added twice)."""
+    prompt = int(raw.get("prompt_tokens") or 0)
+    out = int(raw.get("completion_tokens") or 0)
+    det = raw.get("prompt_tokens_details") or {}
+    cr = min(prompt, int(det.get("cached_tokens") or 0))
+    cw = min(prompt - cr, int(det.get("cache_write_tokens") or det.get("cache_creation_tokens") or 0))
+    u = prompt - cr - cw
+    return {"uncached_input_tokens": u, "cache_write_input_tokens": cw, "cache_read_input_tokens": cr,
+            "output_tokens": out, "processed_tokens": u + cw + cr + out}
 
 
 def normalize_anthropic_usage(raw: dict) -> dict:
@@ -33,10 +51,13 @@ def normalize_anthropic_usage(raw: dict) -> dict:
 def estimate_cost(norm: dict, pricing) -> float | None:
     if pricing is None:
         return None  # "Cost unavailable", never zero
-    return round((norm["uncached_input_tokens"] * pricing.input_per_mtok
-                  + norm["cache_write_input_tokens"] * pricing.cache_write_per_mtok
-                  + norm["cache_read_input_tokens"] * pricing.cache_read_per_mtok
-                  + norm["output_tokens"] * pricing.output_per_mtok) / 1_000_000, 6)
+    from decimal import Decimal
+
+    from .cost import token_cost
+    exact = token_cost(norm["uncached_input_tokens"], norm["output_tokens"], norm["cache_read_input_tokens"], norm["cache_write_input_tokens"],
+                       {"input_per_mtok": pricing.input_per_mtok, "output_per_mtok": pricing.output_per_mtok,
+                        "cache_read_per_mtok": pricing.cache_read_per_mtok, "cache_write_per_mtok": pricing.cache_write_per_mtok})
+    return float(exact.quantize(Decimal("0.000001")))
 
 
 def char_estimate(system: str, messages: list[dict]) -> int:
@@ -105,6 +126,179 @@ class AnthropicProvider:
 
     def normalize_usage(self, raw: dict) -> dict:
         return normalize_anthropic_usage(raw)
+
+
+# --------------------------------------------------------------------------- AICredits (OpenAI-compatible gateway)
+
+AICREDITS_ERRORS = {  # https://aicredits.in/docs/errors
+    400: ("invalid_request_error", False, "The provider rejected the request as malformed."),
+    401: ("authentication_error", False, "The AICredits key is invalid, expired or deactivated."),
+    402: ("insufficient_quota", False, "The AICredits wallet balance or key budget is exhausted."),
+    403: ("forbidden", False, "The AICredits key lacks permission for this request."),
+    413: ("request_too_large", False, "The request is larger than the provider accepts."),
+    429: ("rate_limit_error", True, "The provider rate limit was reached. Try again shortly."),
+    500: ("internal_server_error", True, "The provider had an internal error."),
+    502: ("upstream_error", True, "The provider's upstream models failed."),
+    503: ("service_unavailable", False, "No provider is available for the configured model."),
+    504: ("gateway_timeout", True, "The provider timed out before answering."),
+}
+
+
+class AICreditsProvider:
+    """Adapter for https://aicredits.in (POST /v1/chat/completions, Bearer auth, SSE streaming).
+    Only documented behaviour is relied on. Unverified until a real key is connected: usage in the
+    final stream chunk, cached-token fields and the effect of the `cache` option."""
+    name = "aicredits"
+    mode = "LIVE"
+    usage_source = "provider_final"
+    transport = None   # tests inject an httpx.MockTransport; production uses the network
+
+    def __init__(self, model: str | None = None):
+        s = get_settings()
+        self.model = model or s.aicredits_model
+        self._key = s.aicredits_api_key
+        self.base = s.aicredits_base_url.rstrip("/")
+        self.root = self.base[:-3] if self.base.endswith("/v1") else self.base
+        self._timeout = s.ai_timeout_s
+        self.caching = bool(s.ai_prompt_caching) and "claude" in (self.model or "").lower()
+        self.stream_usage = bool(s.ai_stream_usage)
+
+    def _client(self):
+        import httpx
+        return httpx.Client(timeout=httpx.Timeout(self._timeout, connect=10.0), transport=self.transport)
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
+
+    def capabilities(self) -> dict:
+        return {"streaming": "documented", "usage_in_stream": "requested, not verified" if self.stream_usage else "off",
+                "prompt_caching": ("implemented, not verified" if self.caching else "off"), "cached_token_fields": "not documented",
+                "idempotency_header": "not documented (the platform never re-sends a paid request)"}
+
+    def validate_configuration(self, probe: bool = False) -> dict:
+        if not self._key:
+            return {"ready": False, "state": "not_configured", "reason": "AICREDITS_API_KEY is not set."}
+        if not self.model:
+            return {"ready": False, "state": "not_configured", "reason": "AICREDITS_MODEL is not set (for example anthropic/claude-sonnet-5.5)."}
+        out = {"ready": True, "state": "configured", "provider": self.name, "model": self.model, "probed": probe}
+        if probe:
+            v = self.verify_connection()
+            out.update(ready=v["ok"], state="verified" if v["ok"] else "verification_failed", checks=v["checks"])
+            if not v["ok"]:
+                out["reason"] = "; ".join(c["detail"] for c in v["checks"] if not c["ok"])
+        return out
+
+    def verify_connection(self) -> dict:
+        """Free checks only: public health, public model catalogue, authenticated wallet read. No generation."""
+        checks = []
+
+        def add(name, ok, detail):
+            checks.append({"check": name, "ok": bool(ok), "detail": detail})
+        try:
+            with self._client() as c:
+                try:
+                    r = c.get(f"{self.root}/health")
+                    add("gateway_health", r.status_code == 200, f"GET /health -> {r.status_code}")
+                except Exception as e:
+                    add("gateway_health", False, f"GET /health failed: {type(e).__name__}")
+                try:
+                    r = c.get(f"{self.root}/api/models")
+                    body = r.json() if r.status_code == 200 else {}
+                    items = body.get("data", body) if isinstance(body, dict) else body
+                    ids = {str(x.get("id")): x for x in items if isinstance(x, dict)} if isinstance(items, list) else {}
+                    found = ids.get(self.model)
+                    eps = (found or {}).get("endpoints")
+                    ok = found is not None and (not eps or "/v1/chat/completions" in eps)
+                    add("model_available", ok, f"{self.model!r} " + ("is listed" + ("" if ok else " but does not accept /v1/chat/completions") if found else f"is not in the catalogue of {len(ids)} models"))
+                except Exception as e:
+                    add("model_available", False, f"GET /api/models failed: {type(e).__name__}")
+                if not self._key:
+                    add("credentials", False, "AICREDITS_API_KEY is not set.")
+                else:
+                    try:
+                        r = c.get(f"{self.base}/credits", headers=self._headers())
+                        kind = AICREDITS_ERRORS.get(r.status_code, ("", False, ""))[2]
+                        add("credentials", r.status_code == 200, "Key accepted; wallet readable." if r.status_code == 200 else f"GET /v1/credits -> {r.status_code}. {kind}")
+                    except Exception as e:
+                        add("credentials", False, f"GET /v1/credits failed: {type(e).__name__}")
+        except Exception as e:  # pragma: no cover
+            add("client", False, type(e).__name__)
+        return {"ok": all(c["ok"] for c in checks), "checks": checks}
+
+    def count_input(self, system: str, messages: list[dict]) -> tuple[int, str, bool]:
+        return char_estimate(system, messages), "estimate: ceil(chars/3) (no documented token-count endpoint)", False
+
+    def build_request(self, system: str, messages: list[dict], max_tokens: int) -> dict:
+        body = {"model": self.model, "max_tokens": max_tokens, "stream": True,
+                "messages": [{"role": "system", "content": system}] + [{"role": m_["role"], "content": m_["content"]} for m_ in messages]}
+        if self.stream_usage:
+            body["stream_options"] = {"include_usage": True}
+        if self.caching:
+            body["cache"] = True   # documented top-level option for Claude models; stable context is placed first by the packer
+        return body
+
+    def stream_completion(self, system: str, messages: list[dict], max_tokens: int, meta: dict | None = None) -> Iterator[dict]:
+        import json
+        import logging
+
+        import httpx
+        log = logging.getLogger("forgeiq.provider")
+        v = self.validate_configuration()
+        if not v["ready"]:
+            raise ProviderConfigError(v["reason"])
+        body, t0 = self.build_request(system, messages, max_tokens), time.monotonic()
+        try:
+            client = self._client()
+            ctx = client.stream("POST", f"{self.base}/chat/completions", headers=self._headers(), json=body)
+            resp = ctx.__enter__()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise ProviderRejected(f"Could not connect to the AI provider ({type(e).__name__}).", None, "connection_error", True) from e
+        try:
+            if resp.status_code != 200:
+                resp.read()
+                kind, retryable, text = AICREDITS_ERRORS.get(resp.status_code, ("provider_error", resp.status_code >= 500, "The provider returned an error."))
+                log.warning("aicredits status=%s kind=%s model=%s latency_ms=%d", resp.status_code, kind, self.model, (time.monotonic() - t0) * 1000)
+                raise ProviderRejected(f"{text} (HTTP {resp.status_code}, {kind})", resp.status_code, kind, retryable)
+            rid, usage, text_chars, finish, started = None, None, 0, None, False
+            for line in resp.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                if chunk.get("error"):
+                    raise RuntimeError(f"provider stream error: {str(chunk['error'])[:200]}")   # ambiguous: tokens may have been used
+                rid = rid or chunk.get("id")
+                if not started:
+                    started = True
+                    yield {"type": "start", "request_id": rid, "usage": {"output_tokens": 0}}
+                if chunk.get("usage"):
+                    usage = chunk["usage"]   # cumulative final figure: REPLACE, never sum
+                for ch in chunk.get("choices") or []:
+                    piece = (ch.get("delta") or {}).get("content")
+                    if piece:
+                        text_chars += len(piece)
+                        yield {"type": "delta", "text": piece}
+                    finish = ch.get("finish_reason") or finish
+            latency = int((time.monotonic() - t0) * 1000)
+            log.info("aicredits status=200 model=%s request_id=%s latency_ms=%d usage_reported=%s", self.model, rid, latency, usage is not None)
+            if not started:
+                raise RuntimeError("provider stream ended without any data")
+            if usage is None:   # never report zero: label the figure as an estimate of unknown usage
+                est = {"prompt_tokens": char_estimate(system, messages), "completion_tokens": math.ceil(text_chars / 3.0)}
+                yield {"type": "final", "usage": est, "usage_source": "unknown_estimated", "request_id": rid, "stop_reason": finish, "latency_ms": latency}
+            else:
+                yield {"type": "final", "usage": usage, "request_id": rid, "stop_reason": finish, "latency_ms": latency}
+        finally:
+            ctx.__exit__(None, None, None)
+            client.close()
+
+    def normalize_usage(self, raw: dict) -> dict:
+        return normalize_openai_usage(raw)
 
 
 # --------------------------------------------------------------------------- replay
@@ -201,6 +395,51 @@ class ReplayProvider:
         return normalize_anthropic_usage(raw)
 
 
+class FixtureProvider(ReplayProvider):
+    """TEST mode only: deterministic failure and usage fixtures chosen by a marker in the prompt
+    ([fixture:rate_limit], [fixture:auth], [fixture:timeout], [fixture:no_usage], [fixture:cache_write],
+    [fixture:cache_read]). Never offered to production candidates."""
+    name = "fixture"
+    mode = "TEST"
+    usage_source = "test_fixture"
+
+    def __init__(self, model: str | None = None):
+        self.model = model or "fixture-1"
+
+    def validate_configuration(self, probe: bool = False) -> dict:
+        return {"ready": True, "provider": self.name, "model": self.model, "note": "Automated-test fixtures. Not a live model."}
+
+    def stream_completion(self, system: str, messages: list[dict], max_tokens: int, meta: dict | None = None) -> Iterator[dict]:
+        cur = (meta or {}).get("current_request", "")
+        if "[fixture:rate_limit]" in cur:
+            raise ProviderRejected("The provider rate limit was reached. Try again shortly. (HTTP 429, rate_limit_error)", 429, "rate_limit_error", True)
+        if "[fixture:auth]" in cur:
+            raise ProviderRejected("The AICredits key is invalid, expired or deactivated. (HTTP 401, authentication_error)", 401, "authentication_error", False)
+        if "[fixture:patch]" in cur or "[fixture:bad_patch]" in cur:
+            good = "[fixture:patch]" in cur
+            text = ("Focused change only.\n\n```patch\n<<<<<<< SEARCH\n" + ("    net = 0" if good else "    this line does not exist")
+                    + "\n=======\n    net = 0  # patched\n>>>>>>> REPLACE\n```\n")
+            inp = char_estimate(system, messages)
+            yield {"type": "start", "request_id": "fixture-patch", "usage": {"input_tokens": inp, "output_tokens": 0}}
+            yield {"type": "delta", "text": text}
+            yield {"type": "final", "usage": {"input_tokens": inp, "output_tokens": math.ceil(len(text) / 3.0)}, "request_id": "fixture-patch", "stop_reason": "end_turn"}
+            return
+        events = list(super().stream_completion(system, messages, max_tokens, meta))
+        for ev in events[:-1]:
+            yield ev
+            if "[fixture:timeout]" in cur and ev["type"] == "delta":
+                raise TimeoutError("fixture: stream interrupted after partial output")
+        final = events[-1]
+        inp, out = final["usage"]["input_tokens"], final["usage"]["output_tokens"]
+        if "[fixture:no_usage]" in cur:
+            final = {**final, "usage_source": "unknown_estimated"}
+        elif "[fixture:cache_write]" in cur:
+            final = {**final, "usage": {"input_tokens": inp // 4, "cache_creation_input_tokens": inp - inp // 4, "cache_read_input_tokens": 0, "output_tokens": out}}
+        elif "[fixture:cache_read]" in cur:
+            final = {**final, "usage": {"input_tokens": inp // 4, "cache_creation_input_tokens": 0, "cache_read_input_tokens": inp - inp // 4, "output_tokens": out}}
+        yield final
+
+
 _override = None
 
 
@@ -214,21 +453,50 @@ def get_provider(name: str, model: str | None = None):
         return _override
     if name == "anthropic":
         return AnthropicProvider(model)
+    if name == "aicredits":
+        return AICreditsProvider(model)
+    if name == "fixture":
+        return FixtureProvider(model)
     if name == "replay":
         return ReplayProvider(model)
     raise ProviderConfigError(f"Unknown provider {name!r}.")
 
 
-def default_provider_for_new_assessment() -> tuple[str, str, str]:
-    """(provider, model, mode). LIVE requires real credentials; otherwise an explicit setup error is raised
-    unless the operator has deliberately selected AI_MODE=replay."""
+def live_provider():
+    """The configured real provider (never replay)."""
+    return AnthropicProvider() if get_settings().ai_provider == "anthropic" else AICreditsProvider()
+
+
+def provider_state(probe: bool = False) -> dict:
+    """What the administrator sees. LIVE never degrades to REPLAY: a missing key is reported as not configured."""
     s = get_settings()
-    if s.ai_mode == "replay":
+    mode = s.ai_mode.lower()
+    if mode == "replay":
+        return {**ReplayProvider().validate_configuration(), "mode": "REPLAY", "state": "replay"}
+    if mode == "test":
+        from .config import serverless
+        if serverless():
+            return {"ready": False, "mode": "TEST", "state": "refused", "reason": "AI_MODE=test is for automated tests and is refused on hosted deployments."}
+        return {**FixtureProvider().validate_configuration(), "mode": "TEST", "state": "test"}
+    p = live_provider()
+    return {**p.validate_configuration(probe=probe), "mode": "LIVE", "provider": p.name, "model": p.model or None}
+
+
+def default_provider_for_new_assessment() -> tuple[str, str, str]:
+    """(provider, model, mode). LIVE needs credentials AND a passing connection check; there is no fallback."""
+    st = provider_state()
+    if st["mode"] == "REPLAY":
         return "replay", "replay-script-1", "REPLAY"
-    v = AnthropicProvider().validate_configuration()
-    if not v["ready"]:
-        raise ProviderConfigError(v["reason"] + " Set the credentials, or set AI_MODE=replay for a visibly labelled replay assessment.")
-    return "anthropic", s.anthropic_model, "LIVE"
+    if not st["ready"]:
+        raise ProviderConfigError(st["reason"] + (" The AI provider is not configured. Add the credentials, or set AI_MODE=replay for a visibly labelled replay assessment." if st["mode"] == "LIVE" else ""))
+    if st["mode"] == "TEST":
+        return "fixture", "fixture-1", "TEST"
+    p = live_provider()
+    if hasattr(p, "verify_connection"):
+        v = p.verify_connection()
+        if not v["ok"]:
+            raise ProviderConfigError("The AI provider connection check failed: " + "; ".join(c["detail"] for c in v["checks"] if not c["ok"]))
+    return p.name, p.model, "LIVE"
 
 
 CODE_BLOCK = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.S)

@@ -15,4 +15,9 @@ VARIANT[("javascript", 'ticket-routing')] = 'const RANK = { P1: 0, P2: 1, P3: 2,
 
 
 def supported(slug: str) -> list[str]:
+    """Python is the MVP language. JavaScript stays implemented but is offered only when ENABLE_JAVASCRIPT=true,
+    because its debug round still relies on a prepared variant rather than a deterministic mutation."""
+    from .config import get_settings
+    if not get_settings().enable_javascript:
+        return ["python"]
     return ["python"] + sorted({lang for (lang, s) in VARIANT if s == slug})

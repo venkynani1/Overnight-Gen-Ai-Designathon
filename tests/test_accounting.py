@@ -242,6 +242,6 @@ def test_live_mode_without_credentials_is_a_setup_error_never_fixture_code(admin
     vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
     r = admin.post("/api/assessments", {"title": "live attempt", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
                                         "warn_thresholds": [0.7, 0.9], "candidate_emails": ["x@test.invalid"]})
-    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["error"]["message"]
+    assert r.status_code == 503 and "AICREDITS_API_KEY is not set" in r.json()["error"]["message"]
     assert normalize_anthropic_usage({"input_tokens": 5, "cache_creation_input_tokens": 7, "cache_read_input_tokens": 11, "output_tokens": 13,
                                       "cache_creation": {"ephemeral_5m_input_tokens": 7}})["processed_tokens"] == 36

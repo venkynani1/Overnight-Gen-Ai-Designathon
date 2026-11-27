@@ -9,6 +9,25 @@ from test_enterprise import BASE
 PHOTO = "data:image/jpeg;base64," + "A" * 400
 
 
+import pytest
+from forgeiq.config import get_settings
+
+
+@pytest.fixture(autouse=True)
+def _javascript_flag(request):
+    """JavaScript is parked behind ENABLE_JAVASCRIPT; these tests exercise the preserved implementation."""
+    on = "flag_off" not in request.node.name
+    old, get_settings().enable_javascript = get_settings().enable_javascript, on
+    yield
+    get_settings().enable_javascript = old
+
+
+def test_flag_off_javascript_is_not_offered_for_new_assessments(admin):
+    assert languages.supported("payment-settlement") == ["python"]
+    r = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "jsoff@test.invalid"}], languages=["python", "javascript"]))
+    assert r.status_code == 422 and r.json()["error"]["code"] == "bad_language"
+
+
 def test_javascript_packs_pass_all_tests_and_variants_are_valid_debug_starters():
     r = get_runner()
     for path in sorted((ROOT / "fixtures" / "challenges").glob("*.json")):
