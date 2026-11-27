@@ -34,13 +34,13 @@ def enqueue(name: str, *args):
         celery_app.send_task(f"forgeiq.{name}", args=list(args))
 
 
-def run_suite(code: str, tests: list[m.TestCase]) -> list[dict]:
+def run_suite(code: str, tests: list[m.TestCase], language: str = "python") -> list[dict]:
     """Run each test separately (one input per sandbox execution). Bounded retries on infra errors only."""
     runner = get_runner()
     if hasattr(runner, "run_many"):
         for attempt in range(INFRA_RETRIES):
             try:
-                out = run_batch(runner, code, [(t.input, t.expected) for t in tests])
+                out = run_batch(runner, code, [(t.input, t.expected) for t in tests], language)
                 return [{"test": t, **r} for t, r in zip(tests, out)]
             except RunnerUnavailable:
                 if attempt == INFRA_RETRIES - 1:
@@ -50,7 +50,7 @@ def run_suite(code: str, tests: list[m.TestCase]) -> list[dict]:
     for t in tests:
         for attempt in range(INFRA_RETRIES):
             try:
-                results.append({"test": t, **run_one(runner, code, t.input, t.expected)})
+                results.append({"test": t, **run_one(runner, code, t.input, t.expected, language)})
                 break
             except RunnerUnavailable:
                 if attempt == INFRA_RETRIES - 1:
@@ -93,9 +93,10 @@ def execute_run(run_id: str):
         run.attempts += 1
         code = db.get(m.CodeSnapshot, run.snapshot_id).content
         tests = _tests_for(db, run)
+        lang = db.get(m.Session, run.session_id).language
         db.expunge_all()
     try:
-        results = run_suite(code, tests)
+        results = run_suite(code, tests, lang)
         infra = None
     except RunnerUnavailable as e:
         results, infra = None, str(e)
@@ -130,7 +131,7 @@ def generate(request_id: str):
         cand = [x.text for x in db.execute(select(m.PromptMessage).where(
             m.PromptMessage.session_id == sess.id, m.PromptMessage.role == "candidate",
             m.PromptMessage.kind == "SENT").order_by(m.PromptMessage.ordinal)).scalars()]
-        meta = {"slug": cv.challenge.slug, "stage": sess.stage, "candidate_texts": cand, "current_request": cand[-1] if cand else ""}
+        meta = {"slug": cv.challenge.slug, "language": sess.language, "stage": sess.stage, "candidate_texts": cand, "current_request": cand[-1] if cand else ""}
         provider = get_provider(req.provider, req.model)
     parts, final, reached, error, pre_provider = [], None, False, None, False
     buf, last_flush = "", time.monotonic()
@@ -225,18 +226,22 @@ def prepare_debug(session_id: str):
         recipes = [{"operator": r.operator, "params": r.params, "variant_code": r.variant_code, "ordinal": r.ordinal} for r in cv.bug_recipes]
         tests = list(db.execute(select(m.TestCase).where(m.TestCase.challenge_version_id == cv.id, m.TestCase.suite == "DEBUG")
                                 .order_by(m.TestCase.ordinal)).scalars())
+        lang = sess.language
+        if lang != "python":  # AST mutation is Python-only: other languages use the disclosed, validated prepared variant
+            from . import languages
+            recipes = [{"operator": "prepared_variant", "params": {}, "ordinal": 0, "variant_code": languages.VARIANT.get((lang, cv.challenge.slug))}]
         db.expunge_all()
     seed = zlib.crc32(session_id.encode()) & 0x7FFFFFFF
     chosen, attempts, infra = None, 0, None
     try:
-        clean = run_suite(source, tests)
+        clean = run_suite(source, tests, lang)
         clean_ok = all(r["outcome"] == "PASS" for r in clean)
         clean_summary = {r["test"].key: r["outcome"] for r in clean}
         for op, recipe, mutated, fallback in mutation.candidates(source, recipes, seed):
             attempts += 1
             if op == "cmp_swap" and not clean_ok:
                 continue  # baseline must pass the debug suite before its own source may be mutated
-            res = run_suite(mutated, tests)
+            res = run_suite(mutated, tests, lang)
             v = validate_mutant(res)
             if v["valid"]:
                 chosen = (op, recipe, mutated, fallback, {r["test"].key: r["outcome"] for r in res}, v)
@@ -302,9 +307,10 @@ def finalize(session_id: str):
             run = db.get(m.ExecutionRun, run_id)
             code = db.get(m.CodeSnapshot, run.snapshot_id).content
             tests = _tests_for(db, run)
+            lang = db.get(m.Session, session_id).language
             db.expunge_all()
         try:
-            results, infra = run_suite(code, tests), None
+            results, infra = run_suite(code, tests, lang), None
         except RunnerUnavailable as e:
             results, infra = None, str(e)
         with session_scope() as db:

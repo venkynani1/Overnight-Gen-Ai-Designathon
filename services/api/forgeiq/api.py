@@ -196,6 +196,7 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "active_request_id": active_req.id if active_req else None,
         "interruption_note": sess.interruption_note if staff else ("The platform interrupted this session. Your time is not being penalised; an administrator will resume it." if sess.status == "INTERRUPTED" else None),
         "last_event_seq": sess.event_seq,
+        "language": sess.language, "languages": asm.languages or ["python"],
         "proctoring": {**(sess.proctoring or {}), "violations": __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)} if (sess.proctoring or {}).get("enabled") else {"enabled": False},
         "deadline_to_start": asm.deadline_at.isoformat() if asm.deadline_at else None,
         "policy": {"expiry": "At expiry the last version saved to the server before the deadline is submitted. Later local edits and late AI answers are not accepted.",
@@ -227,6 +228,9 @@ def get_session(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
 
 class StartIn(BaseModel):
     consent: bool = False
+    language: str | None = Field(default=None, max_length=20)
+    identity_name: str | None = Field(default=None, max_length=200)
+    identity_photo: str | None = Field(default=None, max_length=400_000)
 
 
 @app.post("/api/sessions/{sid}/start")
@@ -239,11 +243,20 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
             raise DomainError(409, "archived", "This assessment has been closed by the administrator.")
         if asm.deadline_at is not None and utcnow() > asm.deadline_at:
             raise DomainError(409, "deadline_passed", "The deadline for starting this assessment has passed.")
+        lang = (body.language if body and body.language else None) or (asm.languages or ["python"])[0]
+        if lang not in (asm.languages or ["python"]):
+            raise DomainError(422, "bad_language", f"Choose one of the languages enabled for this assessment: {', '.join(asm.languages)}.")
+        sess.language = lang
+        if (sess.proctoring or {}).get("enabled") and sess.proctoring.get("identity"):
+            photo = (body.identity_photo if body else None) or ""
+            if not (body and body.consent) or not photo.startswith("data:image/jpeg;base64,") or len((body.identity_name or "").strip()) < 2:
+                raise DomainError(422, "identity_required", "This assessment requires identity confirmation: your full name and a photo taken with your camera, with your consent.")
+            sess.identity_name, sess.identity_photo = body.identity_name.strip(), photo
         if (sess.proctoring or {}).get("enabled"):
             if not (body and body.consent):
                 raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
             sess.consent_at = utcnow()
-            integrity(db, sid, "proctoring_consent", {"monitors": ",".join(k for k in ("tab_switch", "fullscreen", "paste") if sess.proctoring.get(k))})
+            integrity(db, sid, "proctoring_consent", {"monitors": ",".join(k for k in ("tab_switch", "fullscreen", "paste", "webcam", "microphone", "identity") if sess.proctoring.get(k))})
         rv = get_runner().validate()
         if not rv.get("ready"):
             raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
@@ -455,7 +468,7 @@ def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=D
 
 
 class IntegrityIn(BaseModel):
-    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit)$")
+    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off)$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -558,6 +571,7 @@ def challenges(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db
     out = []
     for c in db.execute(select(m.Challenge).where(m.Challenge.org_id == ctx.user.org_id).order_by(m.Challenge.created_at)).scalars():
         out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty,
+                    "languages": __import__("forgeiq.languages", fromlist=["x"]).supported(c.slug),
                     "versions": [{"id": v.id, "version": v.version, "status": v.status, "language": v.language,
                                   "tests": len(v.tests), "validated": bool((v.validation_report or {}).get("ok"))} for v in c.versions]})
     return out
@@ -720,6 +734,9 @@ class ProctoringIn(BaseModel):
     tab_switch: bool = True
     fullscreen: bool = False
     paste: bool = True
+    webcam: bool = False       # camera must stay on; no video is recorded or uploaded
+    microphone: bool = False   # microphone must stay on; no audio is recorded or uploaded
+    identity: bool = False     # one photo + typed name captured at start, with consent, for the evaluator
     max_warnings: int = Field(default=3, ge=1, le=50)
     policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
 
@@ -740,6 +757,7 @@ class AssessmentIn(BaseModel):
     invite_valid_hours: int = Field(default=72, ge=1, le=24 * 60)
     send_email: bool = False
     template_id: str | None = None
+    languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1, max_length=4)
 
 
 @app.post("/api/assessments")
@@ -761,11 +779,15 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
             raise DomainError(422, "bad_deadline", "The deadline is not a valid date and time.")
         if deadline <= utcnow():
             raise DomainError(422, "bad_deadline", "The deadline must be in the future.")
+    from . import languages as _langs
+    allowed = _langs.supported(cv.challenge.slug)
+    if any(l not in allowed for l in body.languages):
+        raise DomainError(422, "bad_language", f"This challenge supports: {', '.join(allowed)}.")
     try:
         provider, model, mode = default_provider_for_new_assessment()
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
-    a = m.Assessment(org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
+    a = m.Assessment(languages=list(dict.fromkeys(body.languages)), org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
                      mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
                      warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id, pass_mark=body.pass_mark,
                      difficulty=body.difficulty or cv.challenge.difficulty, skill_tags=[t.strip()[:40] for t in body.skill_tags if t.strip()],
@@ -820,7 +842,7 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
         out.append({"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
                     "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
                     "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
-                    "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None,
+                    "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
                     "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
                     "started": sum(1 for x in ss if x.status != "READY"),
                     "created_at": a.created_at.isoformat()})
@@ -997,7 +1019,8 @@ def review_session(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=
     return {
         "session": {**_session_row(db, sess), "title": db.get(m.Assessment, sess.assessment_id).title, "challenge": cv.challenge.title,
                     "challenge_version": cv.version, "provider": sess.provider, "model": sess.model_id,
-                    "runtime": sess.runtime_snapshot, "reflection": sess.reflection, "interruption_note": sess.interruption_note,
+                    "runtime": sess.runtime_snapshot, "reflection": sess.reflection, "language": sess.language,
+                    "identity": {"name": sess.identity_name, "photo": sess.identity_photo} if sess.identity_photo else None, "interruption_note": sess.interruption_note,
                     "build_frozen_snapshot_id": sess.build_frozen_snapshot_id, "final_snapshot_id": sess.final_snapshot_id,
                     "deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None,
                     "submitted_at": sess.submitted_at.isoformat() if sess.submitted_at else None},

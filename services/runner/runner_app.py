@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 AUTH_TOKEN = os.environ.get("RUNNER_AUTH_TOKEN", "")
 JOBS_DIR = os.environ.get("RUNNER_JOBS_DIR", "/var/lib/forgeiq-runner/jobs")
 SANDBOX_MOUNT = "/sandbox"
+NODE_BIN = os.environ.get("RUNNER_NODE") or shutil.which("node", path="/usr/local/bin:/usr/bin:/bin:/opt/node22/bin") or ""
 PYTHON_BIN = os.environ.get("RUNNER_PYTHON") or shutil.which("python3", path="/usr/local/bin:/usr/bin:/bin") or "/usr/bin/python3"
 MAX_CONCURRENCY = int(os.environ.get("RUNNER_MAX_CONCURRENCY", "4"))
 HIDE_DIRS = [d for d in os.environ.get(
@@ -98,21 +99,23 @@ exec 3>&-
 cd /tmp
 set +e
 setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all \
-  "$PY" -I -B "$SBX/main.py"
+  $RUNCMD
 exit $?
 """
 
 
-def _run_sandboxed(source: str, stdin: str, lim: dict) -> dict:
+def _run_sandboxed(source: str, stdin: str, lim: dict, runtime: str = "python3") -> dict:
     job_id = uuid.uuid4().hex
     job = os.path.join(JOBS_DIR, job_id)
     os.makedirs(job, mode=0o755)
     out_path = tempfile.mktemp(prefix=f"out-{job_id}-", dir=JOBS_DIR)
     err_path = tempfile.mktemp(prefix=f"err-{job_id}-", dir=JOBS_DIR)
     try:
-        with open(os.path.join(job, "main.py"), "w") as f:
+        node = runtime == "node"
+        main = "main.js" if node else "main.py"
+        with open(os.path.join(job, main), "w") as f:
             f.write(source)
-        os.chmod(os.path.join(job, "main.py"), 0o644)
+        os.chmod(os.path.join(job, main), 0o644)
         ready_r, ready_w = os.pipe()
         out_cap = lim["output_kb"] * 1024
 
@@ -120,15 +123,19 @@ def _run_sandboxed(source: str, stdin: str, lim: dict) -> dict:
             os.dup2(ready_w, 3)
             resource.setrlimit(resource.RLIMIT_CPU, (lim["cpu_s"], lim["cpu_s"] + 1))
             mem = lim["memory_mb"] * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-            resource.setrlimit(resource.RLIMIT_NPROC, (lim["nproc"], lim["nproc"]))
+            if not node:  # V8 reserves a large virtual address space; Node is bounded with --max-old-space-size instead
+                resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+            nproc = max(lim["nproc"], 48) if node else lim["nproc"]   # Node starts worker threads
+            resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
             fs = max(lim["fsize_kb"] * 1024, out_cap + 1024)
             resource.setrlimit(resource.RLIMIT_FSIZE, (fs, fs))
             resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "JOB": job, "SBX": SANDBOX_MOUNT,
-               "HIDE": " ".join(HIDE_DIRS), "PY": PYTHON_BIN, "LANG": "C.UTF-8",
+               "HIDE": " ".join(HIDE_DIRS), "LANG": "C.UTF-8",
+               "RUNCMD": (f"{NODE_BIN} --max-old-space-size={max(64, lim['memory_mb'] - 64)} {SANDBOX_MOUNT}/main.js" if node
+                          else f"{PYTHON_BIN} -I -B {SANDBOX_MOUNT}/main.py"),
                "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
         started = time.monotonic()
         with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
@@ -246,18 +253,22 @@ def health(force: bool = False, _: None = Depends(require_auth)) -> dict:
 def runtimes(_: None = Depends(require_auth)) -> list[dict]:
     v = subprocess.run([PYTHON_BIN, "-c", "import platform;print(platform.python_version())"],
                        capture_output=True, text=True).stdout.strip()
-    return [{"id": "python3", "name": f"Python {v}", "version": v}]
+    out = [{"id": "python3", "name": f"Python {v}", "version": v}]
+    if NODE_BIN:
+        nv = subprocess.run([NODE_BIN, "--version"], capture_output=True, text=True).stdout.strip().lstrip("v")
+        out.append({"id": "node", "name": f"Node.js {nv}", "version": nv})
+    return out
 
 
 @app.post("/v1/execute")
 def execute(req: ExecuteRequest, _: None = Depends(require_auth)) -> dict:
-    if req.runtime != "python3":
+    if req.runtime not in ("python3", "node") or (req.runtime == "node" and not NODE_BIN):
         raise HTTPException(422, "Unsupported runtime.")
     if not health_report()["ready"]:
         raise HTTPException(503, "Sandbox self-check failed; refusing to execute untrusted code.")
     if not _sem.acquire(timeout=20):
         raise HTTPException(429, "Runner busy.")
     try:
-        return _run_sandboxed(req.source, req.stdin, _effective_limits(req.limits))
+        return _run_sandboxed(req.source, req.stdin, _effective_limits(req.limits), req.runtime)
     finally:
         _sem.release()

@@ -14,7 +14,7 @@ from .events import emit, integrity
 from .service import DomainError, utcnow
 
 router = APIRouter()
-VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste"}
+VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste", "camera_off": "webcam", "mic_off": "microphone"}
 
 
 # ------------------------------------------------------------------ proctoring
@@ -170,7 +170,7 @@ def duplicate(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     c = m.Assessment(org_id=a.org_id, challenge_version_id=a.challenge_version_id, title=f"{a.title} (copy)"[:200], provider=a.provider,
                      model_id=a.model_id, mode=a.mode, token_budget=a.token_budget, time_limit_s=a.time_limit_s,
                      warn_thresholds=a.warn_thresholds, created_by=ctx.user.id, pass_mark=a.pass_mark, difficulty=a.difficulty,
-                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours)
+                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours, languages=a.languages)
     db.add(c)
     db.commit()
     return {"id": c.id, "title": c.title}

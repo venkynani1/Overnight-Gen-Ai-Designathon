@@ -22,6 +22,20 @@ if __name__ == "__main__":
     _fq_sys.stdout.write("\\n__MARK__" + _fq_json.dumps(_fq_result, separators=(",", ":"), allow_nan=False) + "\\n")
 '''
 
+JS_WRAPPER = '''
+
+// ---- ForgeIQ public wrapper (appended by the platform; identical for every test) ----
+{
+  const _fqData = require("fs").readFileSync(0, "utf8");
+  const _fqResult = solve(JSON.parse(_fqData));
+  const _fqOut = JSON.stringify(_fqResult);
+  if (_fqOut === undefined) throw new Error("solve() must return a JSON-serialisable value");
+  process.stdout.write("\\n__MARK__" + _fqOut + "\\n");
+}
+'''
+LANGUAGES = {"python": {"runtime": "python3", "wrapper": None, "file": "src/solution.py", "label": "Python"},
+             "javascript": {"runtime": "node", "wrapper": JS_WRAPPER, "file": "src/solution.js", "label": "JavaScript (Node.js)"}}
+
 LIMITS = {"cpu_s": 2, "wall_s": 4, "memory_mb": 256, "output_kb": 32}
 
 
@@ -58,10 +72,10 @@ class ForgeRunner:
                 "detail": h.get("detail"), "runtimes": rt, "runtime_label": rt[0]["name"] if rt else None,
                 "isolation": h.get("isolation")}
 
-    def execute(self, source: str, stdin: str) -> ExecResult:
+    def execute(self, source: str, stdin: str, runtime: str = "python3") -> ExecResult:
         try:
             r = httpx.post(f"{self.url}/v1/execute", headers=self._h(), timeout=30,
-                           json={"runtime": "python3", "source": source, "stdin": stdin, "limits": LIMITS})
+                           json={"runtime": runtime, "source": source, "stdin": stdin, "limits": LIMITS})
         except httpx.HTTPError as e:
             raise RunnerUnavailable(f"{type(e).__name__}: {e}") from e
         if r.status_code != 200:
@@ -131,9 +145,9 @@ class Judge0Runner:
 
 
 SANDBOX_CMD = (
-    "ulimit -t {cpu}; ulimit -v {mem_kb}; ulimit -u 64; ulimit -f 512; ulimit -c 0; "
+    "ulimit -t {cpu}; {vmem} ulimit -u 96; ulimit -f 512; ulimit -c 0; "
     "exec unshare --net -- setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs "
-    "timeout -s KILL {wall} python3 -I -B /tmp/fq/main.py"
+    "timeout -s KILL {wall} {run}"
 )
 
 
@@ -151,14 +165,17 @@ class VercelSandboxRunner:
         from vercel.sandbox import sync as sandbox
         return sandbox.create_sandbox(persistent=False, execution_time_limit=timedelta(minutes=5))
 
-    def run_many(self, source: str, stdins: list[str]) -> list[ExecResult]:
+    def run_many(self, source: str, stdins: list[str], runtime: str = "python3") -> list[ExecResult]:
         cap = LIMITS["output_kb"] * 1024
-        cmd = SANDBOX_CMD.format(cpu=LIMITS["cpu_s"], mem_kb=LIMITS["memory_mb"] * 1024, wall=LIMITS["wall_s"])
+        node = runtime == "node"
+        main = "/tmp/fq/main.js" if node else "/tmp/fq/main.py"
+        cmd = SANDBOX_CMD.format(cpu=LIMITS["cpu_s"], wall=LIMITS["wall_s"], vmem="" if node else f"ulimit -v {LIMITS['memory_mb'] * 1024};",
+                                 run=f"node --max-old-space-size=192 {main}" if node else f"python3 -I -B {main}")
         out: list[ExecResult] = []
         try:
             with self._box() as box:
                 box.run_command("mkdir", ["-p", "/tmp/fq"], check=True, capture_output=True)
-                box.fs.write_text("/tmp/fq/main.py", source)
+                box.fs.write_text(main, source)
                 box.run_command("chmod", ["-R", "a+rX", "/tmp/fq"], check=True, capture_output=True)
                 for stdin in stdins:
                     t0 = time.monotonic()
@@ -179,8 +196,8 @@ class VercelSandboxRunner:
             raise RunnerUnavailable(f"{type(e).__name__}: {str(e)[:300]}") from e
         return out
 
-    def execute(self, source: str, stdin: str) -> ExecResult:
-        return self.run_many(source, [stdin])[0]
+    def execute(self, source: str, stdin: str, runtime: str = "python3") -> ExecResult:
+        return self.run_many(source, [stdin], runtime)[0]
 
     def validate(self) -> dict:
         c = VercelSandboxRunner._cache
@@ -235,21 +252,28 @@ def strict_equal(a, b) -> bool:
     return a == b
 
 
-def run_batch(runner, code: str, pairs: list[tuple]) -> list[dict]:
+def _program(code: str, marker: str, language: str) -> tuple[str, str]:
+    lang = LANGUAGES[language]
+    return code + (lang["wrapper"] or WRAPPER).replace("__MARK__", marker), lang["runtime"]
+
+
+def run_batch(runner, code: str, pairs: list[tuple], language: str = "python") -> list[dict]:
     """Run several (input, expected) tests. Runners with `run_many` execute them as separate processes inside
     one fresh sandbox; others get one sandbox call per test. Expected values never leave the backend."""
     if not hasattr(runner, "run_many"):
-        return [run_one(runner, code, i, e) for i, e in pairs]
+        return [run_one(runner, code, i, e, language) for i, e in pairs]
     marker = f"<<FQ:{secrets.token_hex(8)}>>"
-    results = runner.run_many(code + WRAPPER.replace("__MARK__", marker), [json.dumps(i) for i, _ in pairs])
+    src, runtime = _program(code, marker, language)
+    results = runner.run_many(src, [json.dumps(i) for i, _ in pairs], runtime)
     return [_judge(res, marker, e) for res, (_, e) in zip(results, pairs)]
 
 
-def run_one(runner, code: str, test_input, expected) -> dict:
+def run_one(runner, code: str, test_input, expected, language: str = "python") -> dict:
     """Execute one test. Only the candidate code, public wrapper and THIS input reach the sandbox.
     The expected value never leaves the trusted backend."""
     marker = f"<<FQ:{secrets.token_hex(8)}>>"
-    res = runner.execute(code + WRAPPER.replace("__MARK__", marker), json.dumps(test_input))
+    src, runtime = _program(code, marker, language)
+    res = runner.execute(src, json.dumps(test_input)) if runtime == "python3" else runner.execute(src, json.dumps(test_input), runtime)
     return _judge(res, marker, expected)
 
 

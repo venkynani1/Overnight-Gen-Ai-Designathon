@@ -75,7 +75,13 @@ def start_session(db, sess: m.Session, cv: m.ChallengeVersion, runtime_label: st
     sess.deadline_at = sess.started_at + timedelta(seconds=sess.time_limit_s)
     sess.runtime_snapshot = {"runtime_label": runtime_label, "runner_kind": get_settings().runner_kind,
                              "packer_version": ctxmod.PACKER_VERSION, "rubric_version": cv.rubric_version}
-    add_snapshot(db, sess, cv.starter_code, "STARTER")
+    starter = cv.starter_code
+    if sess.language != "python":
+        from . import languages
+        from .runner import LANGUAGES
+        starter = languages.STARTERS[sess.language]
+        sess.runtime_snapshot = {**sess.runtime_snapshot, "runtime_label": LANGUAGES[sess.language]["label"]}
+    add_snapshot(db, sess, starter, "STARTER")
     emit(db, sess.id, "session.started", {"deadline_at": sess.deadline_at.isoformat()})
     integrity(db, sess.id, "session_start")
 

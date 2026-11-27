@@ -125,6 +125,15 @@ def _payment_script(meta: dict) -> str:
         return ("I can see the debug-round failure context, but your request does not say which behaviour is wrong. "
                 "Point me at the failing public test or the condition you suspect, and say what must stay unchanged, "
                 "and I will propose a focused change.")
+    if meta.get("language") == "javascript":
+        body = ["function solve(payload) {", "  const cutoff = payload.cutoff_s;", "  const seen = new Set();" if dedup else "  const ids = [];", "  let net = 0;",
+                "  for (const event of payload.events) {", "    if (event.status !== \"SETTLED\") continue;", "    if (event.settled_at_s > cutoff) continue;"]
+        body += (["    if (seen.has(event.transaction_id)) continue;", "    seen.add(event.transaction_id);"] if dedup else ["    ids.push(event.transaction_id);"])
+        body += ["    net += event.amount_paise;", "  }",
+                 "  const idsOut = " + (("[...seen]" if dedup else "ids") + (".sort()" if sort else "") if dedup or not sort else "[...ids].sort()") + ";",
+                 "  return { net_paise: net, count: idsOut.length, transaction_ids: idsOut };", "}"]
+        note = "Sums integer paise for SETTLED events at or before the cutoff." + ("" if dedup else " Repeated IDs are counted as given.") + ("" if sort else " No ordering was requested for transaction_ids.")
+        return note + "\n\n```javascript\n" + "\n".join(body) + "\n```\n"
     lines = ["def solve(payload):", "    cutoff = payload[\"cutoff_s\"]"]
     lines += ["    seen = set()" if dedup else "    ids = []", "    net = 0", "    for event in payload[\"events\"]:",
               "        if event[\"status\"] != \"SETTLED\":", "            continue",
@@ -222,12 +231,12 @@ def default_provider_for_new_assessment() -> tuple[str, str, str]:
     return "anthropic", s.anthropic_model, "LIVE"
 
 
-CODE_BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
+CODE_BLOCK = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.S)
 
 
 def extract_code(text: str) -> str | None:
     blocks = CODE_BLOCK.findall(text)
     for b in reversed(blocks):
-        if "def solve" in b:
+        if "def solve" in b or "function solve" in b or "solve =" in b:
             return b.rstrip() + "\n"
     return None
