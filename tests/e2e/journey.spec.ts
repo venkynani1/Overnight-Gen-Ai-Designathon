@@ -40,7 +40,7 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await shot(admin, "01-admin-overview");
   await admin.goto("/admin/assessments");
   await admin.getByLabel("Assessment name").fill(title);
-  await admin.getByLabel(/^Challenge/).selectOption({ label: "Payment Settlement Reconciliation — v1 (Python)" });
+  await admin.getByLabel(/^Challenge/).selectOption({ label: "Payment Settlement Reconciliation — v1" });
   await admin.getByRole("button", { name: /Time, scoring and AI credits/ }).click();
   await admin.getByRole("button", { name: /Compact/ }).click();
   await admin.getByLabel("Warn candidates at (% of credits used)").fill("25, 90");   // lower alert threshold configured BEFORE the session

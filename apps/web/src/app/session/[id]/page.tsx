@@ -17,10 +17,10 @@ const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai
 const OUTCOME_TONE: Record<string, string> = { PASS: "teal", FAIL: "red", RUNTIME_ERROR: "red", TIMEOUT: "amber", OUTPUT_LIMIT: "amber", INVALID_OUTPUT: "red" };
 const TREE: { folder?: string; files?: string[]; file?: string }[] = [{ folder: "src", files: ["src/solution.py"] }, { folder: "tests", files: ["tests/public_tests.json"] }, { file: "README.md" }, { file: "assessment.json" }];
 // Module-level component: stable identity, so the explorer never remounts while typing.
-function FileRow({ path, depth, active, onOpen }: { path: string; depth?: boolean; active: boolean; onOpen: (p: string) => void }) {
+function FileRow({ path, depth, active, onOpen, label }: { path: string; depth?: boolean; active: boolean; onOpen: (p: string) => void; label?: string }) {
   const Icon = path.endsWith(".py") ? FileCode2 : path.endsWith(".json") ? FileJson : FileText;
   return <button onClick={() => onOpen(path)} aria-current={active ? "true" : undefined} className={clsx("flex w-full items-center gap-1.5 py-0.5 pr-2 text-left", depth ? "pl-7" : "pl-3", active ? "bg-slate-700 text-white" : "text-slate-300 hover:bg-slate-800")}>
-    <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />{path.split("/").pop()}</button>;
+    <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />{label || path.split("/").pop()}</button>;
 }
 const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI-generated (applied)", MANUAL: "Manual edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
 
@@ -175,6 +175,19 @@ export default function Workspace() {
     return () => { document.removeEventListener("visibilitychange", vis); document.removeEventListener("fullscreenchange", fs); };
   }, [active, proctor?.enabled, proctor?.tab_switch, proctor?.fullscreen, report]);
 
+  const camRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!active || !proctor?.enabled || !(proctor.webcam || proctor.microphone)) return;
+    let stream: MediaStream | null = null; let stopped = false;
+    navigator.mediaDevices.getUserMedia({ video: !!proctor.webcam, audio: !!proctor.microphone }).then((st) => {
+      if (stopped) { st.getTracks().forEach((t) => t.stop()); return; }
+      stream = st;
+      if (camRef.current && proctor.webcam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
+      st.getTracks().forEach((t) => { t.onended = () => { if (!stopped) report(t.kind === "video" ? "camera_off" : "mic_off"); }; });
+    }).catch(() => { if (proctor.webcam) report("camera_off"); if (proctor.microphone) report("mic_off"); });
+    return () => { stopped = true; stream?.getTracks().forEach((t) => t.stop()); };
+  }, [active, proctor?.enabled, proctor?.webcam, proctor?.microphone, report]);
+
   // ---- AI request preview (free, deterministic)
   useEffect(() => {
     if (!active || prompt.trim().length < 4) { setPreview(null); return; }
@@ -240,11 +253,13 @@ export default function Workspace() {
     window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
   };
 
+  const js = s?.language === "javascript";
+  const mainName = js ? "solution.js" : "solution.py";
   const openFile = (f: string) => { setOpenFiles((o) => (o.includes(f) ? o : [...o, f])); setFile(f); };
   const virtual: Record<string, string> = s ? {
     "README.md": s.challenge.statement_md,
     "tests/public_tests.json": JSON.stringify(s.challenge.public_tests.map((t: any) => ({ id: t.key, name: t.name, input: t.input, expected: t.expected })), null, 2),
-    "assessment.json": JSON.stringify({ language: "python", runtime: s.runtime_label, entrypoint: "solve(payload)", stage: s.stage, limits: { cpu_seconds: 2, wall_seconds: 4, memory_mb: 256, network: "disabled" },
+    "assessment.json": JSON.stringify({ language: s.language, runtime: s.runtime_label, entrypoint: "solve(payload)", stage: s.stage, limits: { cpu_seconds: 2, wall_seconds: 4, memory_mb: 256, network: "disabled" },
       checks: { public_runs_left: s.quotas.public_runs.limit - s.quotas.public_runs.used, submission_checks_left: s.quotas.checks.limit - s.quotas.checks.used } }, null, 2),
   } : {};
   if (!s || !loadedRef.current) return sq.error ? <Alert tone="error" className="m-6">{(sq.error as Error).message}</Alert> : <Spinner label="Loading workspace…" />;
@@ -353,20 +368,20 @@ export default function Workspace() {
                 <div key={n.folder}>
                   <button className="flex w-full items-center gap-1 px-2 py-0.5 text-slate-300 hover:bg-slate-800" aria-expanded={!!folders[n.folder]} onClick={() => setFolders((f) => ({ ...f, [n.folder!]: !f[n.folder!] }))}>
                     {folders[n.folder] ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}<Folder className="h-3.5 w-3.5 text-sky-400" aria-hidden />{n.folder}</button>
-                  {folders[n.folder] && n.files!.map((f) => <FileRow key={f} path={f} depth active={file === f} onOpen={openFile} />)}
+                  {folders[n.folder] && n.files!.map((f) => <FileRow key={f} path={f} depth active={file === f} onOpen={openFile} label={f === "src/solution.py" ? mainName : undefined} />)}
                 </div>) : <FileRow key={n.file} path={n.file!} active={file === n.file} onOpen={openFile} />)}
             </nav>
             <div className="flex min-w-0 flex-1 flex-col">
               <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-700 bg-slate-900 text-[13px]">
                 {openFiles.map((f) => (
                   <div key={f} role="tab" aria-selected={file === f} className={clsx("flex shrink-0 items-center gap-1.5 border-r border-slate-700 px-3 py-1.5", file === f ? "border-t-2 border-t-teal-400 bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200")}>
-                    <button onClick={() => setFile(f)}>{f.split("/").pop()}{f === "src/solution.py" && saveState !== "saved" ? " ●" : ""}</button>
+                    <button onClick={() => setFile(f)}>{f === "src/solution.py" ? mainName : f.split("/").pop()}{f === "src/solution.py" && saveState !== "saved" ? " ●" : ""}</button>
                     {f !== "src/solution.py" && <button aria-label={`Close ${f}`} onClick={() => { setOpenFiles((o) => o.filter((x) => x !== f)); if (file === f) setFile("src/solution.py"); }}><X className="h-3 w-3" /></button>}
                   </div>))}
                 {file !== "src/solution.py" && <span className="ml-auto self-center px-3 text-[11px] text-slate-500">read-only</span>}
               </div>
               <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active} fontSize={fontSize}
-            onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language="python" path="src/solution.py" theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
+            onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={js ? "javascript" : "python"} path={`src/${mainName}`} theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
           <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
             <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "Submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
             <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
@@ -416,6 +431,7 @@ export default function Workspace() {
         {/* ---------- right: assistant ---------- */}
         {!focus && (
           <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
+            {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded bg-black object-cover" aria-label="Your camera preview" />Camera on for presence only — not recorded.</div>}
             <div className="border-b border-slate-700 p-3"><TokenPanel b={b} /></div>
             <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm" aria-live="polite">
               {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for; credit figures are estimates.</Alert>}

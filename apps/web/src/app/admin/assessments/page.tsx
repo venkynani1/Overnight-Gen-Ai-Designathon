@@ -42,10 +42,10 @@ export default function Assessments() {
   const as = useQuery({ queryKey: ["assessments"], queryFn: () => api<any[]>("/assessments") });
   const st = useQuery({ queryKey: ["status"], queryFn: () => api("/admin/status") });
   const tp = useQuery({ queryKey: ["email-templates"], queryFn: () => api("/email-templates") });
-  const published = (ch.data || []).flatMap((c) => c.versions.filter((v: any) => v.status === "PUBLISHED").map((v: any) => ({ id: v.id, label: `${c.title} — v${v.version} (Python)` })));
+  const published = (ch.data || []).flatMap((c) => c.versions.filter((v: any) => v.status === "PUBLISHED").map((v: any) => ({ id: v.id, label: `${c.title} — v${v.version}`, languages: c.languages as string[] })));
   const [open, setOpen] = useState("general");
-  const [f, setF] = useState({ title: "", vid: "", minutes: 45, units: 15000, warn: "70, 90", pass: 60, difficulty: "", skills: "", people: "", deadline: "", valid: 72, sendEmail: false, template: "",
-    proctor: { enabled: false, tab_switch: true, fullscreen: false, paste: true, max_warnings: 3, policy: "flag" } });
+  const [f, setF] = useState({ title: "", vid: "", minutes: 45, units: 15000, warn: "70, 90", pass: 60, difficulty: "", skills: "", people: "", deadline: "", valid: 72, sendEmail: false, template: "", langs: ["python"] as string[],
+    proctor: { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" } });
   const [res, setRes] = useState<any>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState(""); const [showArchived, setShowArchived] = useState(false);
   const [detail, setDetail] = useState<any>(null); const [confirmDel, setConfirmDel] = useState<any>(null); const [toast, setToast] = useState<string | null>(null);
@@ -64,7 +64,7 @@ export default function Assessments() {
       const r = await api("/assessments", { body: { title: f.title, challenge_version_id: f.vid || published[0]?.id, time_limit_s: f.minutes * 60, token_budget: f.units,
         warn_thresholds: f.warn.split(",").map((x) => +x.trim() / 100).filter((x) => x > 0), pass_mark: f.pass, difficulty: f.difficulty || null,
         skill_tags: f.skills.split(",").map((x) => x.trim()).filter(Boolean), candidates: people, deadline_at: f.deadline ? new Date(f.deadline).toISOString() : null,
-        invite_valid_hours: f.valid, send_email: f.sendEmail, template_id: f.template || null, proctoring: f.proctor } });
+        invite_valid_hours: f.valid, send_email: f.sendEmail, template_id: f.template || null, proctoring: f.proctor, languages: f.langs } });
       setRes(r); refresh();
     } catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
   };
@@ -86,6 +86,11 @@ export default function Assessments() {
             <Section title="General" summary={f.title || "Name, challenge and difficulty"} open={open === "general"} onToggle={() => tog("general")}>
               <Field label="Assessment name"><input className={inputCls} required minLength={3} value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Backend Engineer — November" /></Field>
               <Field label="Challenge" hint="Only published, validated versions can be used."><select className={inputCls} value={f.vid || published[0]?.id || ""} onChange={(e) => set({ vid: e.target.value })}>{published.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></Field>
+              <fieldset><legend className="mb-1.5 text-sm font-medium text-slate-700">Languages candidates may choose</legend>
+                <div className="flex flex-wrap gap-4">{((published.find((p) => p.id === (f.vid || published[0]?.id))?.languages) || ["python"]).map((l: string) => (
+                  <label key={l} className="flex items-center gap-1.5 text-sm"><input type="checkbox" className="h-4 w-4 accent-teal-700" checked={f.langs.includes(l)}
+                    onChange={(e) => set({ langs: e.target.checked ? [...f.langs, l] : f.langs.length > 1 ? f.langs.filter((x) => x !== l) : f.langs })} />{l === "javascript" ? "JavaScript (Node.js)" : "Python"}</label>))}</div>
+                <p className="mt-1 text-xs text-slate-500">The candidate picks one before starting. JavaScript uses a prepared debug variant in the debug round.</p></fieldset>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Difficulty"><select className={inputCls} value={f.difficulty} onChange={(e) => set({ difficulty: e.target.value })}><option value="">Same as challenge</option><option>easy</option><option>medium</option><option>hard</option></select></Field>
                 <Field label="Skill tags" hint="Comma separated"><input className={inputCls} value={f.skills} onChange={(e) => set({ skills: e.target.value })} placeholder="python, debugging" /></Field>
@@ -121,12 +126,15 @@ export default function Assessments() {
                 <Toggle disabled={!f.proctor.enabled} label="Detect leaving the assessment tab" checked={f.proctor.tab_switch} onChange={(v) => set({ proctor: { ...f.proctor, tab_switch: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Require full-screen mode" hint="Leaving full screen counts as a warning." checked={f.proctor.fullscreen} onChange={(v) => set({ proctor: { ...f.proctor, fullscreen: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Monitor large pastes" hint="Only the size is recorded, never the content." checked={f.proctor.paste} onChange={(v) => set({ proctor: { ...f.proctor, paste: v } })} />
+                <Toggle disabled={!f.proctor.enabled} label="Require camera to stay on" hint="The candidate sees their own preview. Nothing is recorded or uploaded; turning the camera off counts as a warning." checked={f.proctor.webcam} onChange={(v) => set({ proctor: { ...f.proctor, webcam: v } })} />
+                <Toggle disabled={!f.proctor.enabled} label="Require microphone to stay on" hint="No audio is recorded or uploaded; turning it off counts as a warning." checked={f.proctor.microphone} onChange={(v) => set({ proctor: { ...f.proctor, microphone: v } })} />
+                <Toggle disabled={!f.proctor.enabled} label="Identity confirmation" hint="One photo and the candidate's typed name are captured at the start, with consent, for the evaluator." checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v } })} />
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Warnings allowed"><input className={inputCls} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} /></Field>
                   <Field label="When exceeded"><select className={inputCls} disabled={!f.proctor.enabled} value={f.proctor.policy} onChange={(e) => set({ proctor: { ...f.proctor, policy: e.target.value } })}><option value="flag">Flag for evaluator review</option><option value="auto_submit">Submit automatically</option></select></Field>
                 </div>
               </div>
-              <p className="text-xs text-slate-500">Webcam, microphone and identity checks are not part of this build. Signals are review evidence and never change the score.</p>
+              <p className="text-xs text-slate-500">Camera and microphone are never recorded. The identity photo is stored for evaluators only. Signals are review evidence and never change the score.</p>
             </Section>
             <div className="flex items-center justify-between gap-3 bg-slate-50 px-5 py-4"><span className="text-xs text-slate-500">Settings are locked onto each session at launch.</span>
               <Button variant="primary" type="submit" busy={busy} disabled={!published.length} reason="Publish a challenge version first">Launch assessment</Button></div>
