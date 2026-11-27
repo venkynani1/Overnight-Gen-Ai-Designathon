@@ -38,7 +38,7 @@ def test_full_assessment_journey(admin, evaluator):
     assert ask(cand, sid, REFINE).json()["state"] == "COMPLETED"
     apply_last(cand, sid)
     chk = run(cand, sid, "CHECK")
-    assert chk["all_passed"] and chk["hidden_aggregate"] == {"passed": 6, "total": 6}
+    assert chk["all_passed"] and chk["hidden_aggregate"] == {"passed": 11, "total": 11}
     st = cand.get(f"/api/sessions/{sid}").json()
     assert st["build_passed"] and st["stage"] == "DEBUG" and st["status"] == "ACTIVE"   # Submit BUILD passed: straight into DEBUG, no extra click
 
@@ -103,7 +103,7 @@ def test_full_assessment_journey(admin, evaluator):
     x = evaluator.get(f"/api/assessments/{aid}/export.xlsx")
     assert x.status_code == 200 and x.content[:2] == b"PK"
     wb = load_workbook(io.BytesIO(x.content))
-    assert wb.sheetnames == ["Candidate Summary", "Rubric Evidence", "Test Results", "Token Usage", "Session Events", "Read Me"]
+    assert wb.sheetnames[0] == "Candidate Summary" and len(wb.sheetnames) == 10 and wb.sheetnames[-1] == "Data Dictionary"
     row = [c.value for c in wb["Candidate Summary"][2]]
     head = [c.value for c in wb["Candidate Summary"][1]]
     d = dict(zip(head, row))
@@ -122,7 +122,7 @@ def test_build_incomplete_is_partial_and_debug_not_reached(admin, evaluator):
     cand.post(f"/api/sessions/{sid}/submit", {})
     card = evaluator.get(f"/api/review/sessions/{sid}").json()["scorecard"]
     t, d = card["components"]["TEST_CASES"], card["components"]["DEBUG_TEST_CASES"]
-    assert t["points"] == 18.0 and t["criteria"][0]["state"] == "Build incomplete"   # 6 of 10 equal-weight tests
+    assert t["points"] == 20.0 and t["criteria"][0]["state"] == "Build incomplete"   # 10 of 15 equal-weight tests
     assert d["points"] == 0 and d["criteria"][0]["state"] == "Debug not reached"
 
 

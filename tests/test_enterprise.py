@@ -34,7 +34,7 @@ def test_lifecycle_duplicate_archive_delete_and_preview(admin):
     assert admin.c.delete(f"/api/assessments/{aid}", headers={"x-csrf-token": admin.csrf}).status_code == 409
     assert admin.c.delete(f"/api/assessments/{copy['id']}", headers={"x-csrf-token": admin.csrf}).json() == {"deleted": True}
     pv = admin.get(f"/api/challenge-versions/{VID(admin)}/preview").json()
-    assert pv["hidden_counts"] == {"BUILD": 6, "DEBUG": 3} and all(t["key"][0] in "PD" for t in pv["public_tests"])
+    assert pv["hidden_counts"] == {"BUILD": 11, "DEBUG": 3} and all(t["key"][0] in "PD" for t in pv["public_tests"])
     assert "reference" not in str(pv) and "Z9" not in str(pv)          # candidate view: no hidden data
     assert cand.get(f"/api/challenge-versions/{VID(admin)}/preview").status_code == 403
     assert admin.post("/api/assessments", BASE(admin, candidates=[{"email": "x@test.invalid"}], deadline_at="2020-01-01T00:00:00Z")).status_code == 422

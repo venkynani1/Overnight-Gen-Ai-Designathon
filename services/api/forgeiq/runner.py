@@ -36,7 +36,7 @@ JS_WRAPPER = '''
 LANGUAGES = {"python": {"runtime": "python3", "wrapper": None, "file": "src/solution.py", "label": "Python"},
              "javascript": {"runtime": "node", "wrapper": JS_WRAPPER, "file": "src/solution.js", "label": "JavaScript (Node.js)"}}
 
-LIMITS = {"cpu_s": 2, "wall_s": 4, "memory_mb": 256, "output_kb": 32}
+LIMITS = {"cpu_s": 2, "wall_s": 4, "memory_mb": 256, "output_kb": 192}
 
 
 class RunnerUnavailable(Exception):

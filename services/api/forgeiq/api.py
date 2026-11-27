@@ -34,7 +34,8 @@ MAX_BODY = 512 * 1024
 @app.middleware("http")
 async def limit_body(request: Request, call_next):
     cl = request.headers.get("content-length")
-    if cl and int(cl) > MAX_BODY:
+    # challenge authoring (administrators only) may carry a contract-sized test input such as 10,000 events
+    if cl and int(cl) > (8 * MAX_BODY if request.url.path.startswith("/api/challenge-versions/") else MAX_BODY):
         return JSONResponse({"error": {"code": "too_large", "message": "Request body is too large."}}, status_code=413)
     return await call_next(request)
 

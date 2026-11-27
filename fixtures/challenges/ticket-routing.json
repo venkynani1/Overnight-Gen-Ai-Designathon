@@ -20,11 +20,11 @@
  ],
  "ai_policy": {
   "BUILD": true,
-  "DEBUG": true
+  "DEBUG": false
  },
  "debug_policy": {
   "mode": "mutate_accepted_code",
-  "fallback": "prepared_variant"
+  "fallback": "technical_review"
  },
  "rubric_version": "forgeiq-rubric-1",
  "rubric": {

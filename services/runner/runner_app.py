@@ -47,7 +47,7 @@ HIDE_DIRS = [d for d in os.environ.get(
 
 # Hard ceilings. Callers may request lower limits, never higher.
 MAX_LIMITS = {"cpu_s": 5, "wall_s": 8, "memory_mb": 512, "nproc": 32,
-              "fsize_kb": 256, "output_kb": 64, "source_kb": 128, "stdin_kb": 256}
+              "fsize_kb": 256, "output_kb": 256, "source_kb": 128, "stdin_kb": 2048}   # data-size ceilings sized for the largest published contract (10,000 events)
 DEFAULT_LIMITS = {"cpu_s": 2, "wall_s": 4, "memory_mb": 256, "nproc": 16,
                   "fsize_kb": 128, "output_kb": 32}
 

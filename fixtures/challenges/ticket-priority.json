@@ -1,0 +1,1872 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "ticket-priority",
+ "title": "Support Ticket Prioritisation",
+ "difficulty": "hard",
+ "language": "python",
+ "statement_md": "# Support Ticket Prioritisation\n\n**Business context.** A support desk works one queue. Agents must pick up tickets that have run out of their response time first, then the most severe, then the most valuable customers.\n\nImplement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.\n\n**Input**\n- `now_s` \u2014 integer current time.\n- `tickets` \u2014 list (0 to 5,000 items) of objects with `id` (unique string), `severity` (integer 1 to 4, 1 is most severe), `created_s` (integer), `sla_s` (positive integer response time allowed) and `customer_tier` (`\"gold\"`, `\"silver\"` or `\"standard\"`).\n\n**Rules**\n1. A ticket is **breached** when its age `now_s - created_s` is greater than or equal to `sla_s` (an age exactly equal to the allowance is breached).\n2. Order the queue by: breached tickets first; then lower `severity` number; then tier (`gold`, then `silver`, then `standard`); then older `created_s`; then `id` in plain string order.\n\n**Output**\n`{\"order\": [<id>, ...], \"breached\": [<id>, ...], \"breached_count\": <int>}` where `order` is the full queue and `breached` lists breached ids in plain string order.\n\n**Example**\nInput: `{\"now_s\":1000,\"tickets\":[{\"id\":\"a\",\"severity\":1,\"created_s\":900,\"sla_s\":600,\"customer_tier\":\"standard\"},{\"id\":\"b\",\"severity\":3,\"created_s\":400,\"sla_s\":600,\"customer_tier\":\"gold\"},{\"id\":\"c\",\"severity\":2,\"created_s\":950,\"sla_s\":600,\"customer_tier\":\"gold\"}]}`\nOutput: `{\"order\":[\"b\",\"a\",\"c\"],\"breached\":[\"b\"],\"breached_count\":1}`\n\nInputs always satisfy this schema. Only the returned JSON is assessed.\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the challenge statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": false
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "technical_review"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 8,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Concise but complete: objective, key constraints and a verification reference."
+    },
+    {
+     "prompt": "write the code",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, constraints or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "SLA boundary / breached definition",
+     "pattern": "breach|>=|at least|exact(ly)?|boundary|sla"
+    },
+    {
+     "label": "severity ordering",
+     "pattern": "severity"
+    },
+    {
+     "label": "tier ordering",
+     "pattern": "tier|gold|silver"
+    },
+    {
+     "label": "oldest first",
+     "pattern": "created|oldest|older|age"
+    },
+    {
+     "label": "id tie-break",
+     "pattern": "\\bid\\b|tie|string order"
+    },
+    {
+     "label": "empty input",
+     "pattern": "empty|no tickets"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "\\border\\b|breached"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example: breached ticket jumps the queue",
+   "input": {
+    "now_s": 1000,
+    "tickets": [
+     {
+      "id": "a",
+      "severity": 1,
+      "created_s": 900,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "b",
+      "severity": 3,
+      "created_s": 400,
+      "sla_s": 600,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "c",
+      "severity": 2,
+      "created_s": 950,
+      "sla_s": 600,
+      "customer_tier": "gold"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "b",
+     "a",
+     "c"
+    ],
+    "breached": [
+     "b"
+    ],
+    "breached_count": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "Empty queue",
+   "input": {
+    "now_s": 5,
+    "tickets": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "Severity, then tier",
+   "input": {
+    "now_s": 100,
+    "tickets": [
+     {
+      "id": "s",
+      "severity": 2,
+      "created_s": 90,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "g",
+      "severity": 2,
+      "created_s": 95,
+      "sla_s": 999,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "v",
+      "severity": 2,
+      "created_s": 80,
+      "sla_s": 999,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "x",
+      "severity": 1,
+      "created_s": 99,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "x",
+     "g",
+     "v",
+     "s"
+    ],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Age exactly equal to the allowance is breached",
+   "input": {
+    "now_s": 700,
+    "tickets": [
+     {
+      "id": "e",
+      "severity": 4,
+      "created_s": 100,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "f",
+      "severity": 1,
+      "created_s": 650,
+      "sla_s": 600,
+      "customer_tier": "gold"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "e",
+     "f"
+    ],
+    "breached": [
+     "e"
+    ],
+    "breached_count": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Older ticket first within the same severity and tier",
+   "input": {
+    "now_s": 100,
+    "tickets": [
+     {
+      "id": "n",
+      "severity": 2,
+      "created_s": 50,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "o",
+      "severity": 2,
+      "created_s": 10,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "p",
+      "severity": 2,
+      "created_s": 30,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "o",
+     "p",
+     "n"
+    ],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Id breaks a full tie in string order",
+   "input": {
+    "now_s": 100,
+    "tickets": [
+     {
+      "id": "t2",
+      "severity": 3,
+      "created_s": 10,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "t10",
+      "severity": 3,
+      "created_s": 10,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "t1",
+      "severity": 3,
+      "created_s": 10,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "t1",
+     "t10",
+     "t2"
+    ],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Several breached tickets are still ranked among themselves",
+   "input": {
+    "now_s": 5000,
+    "tickets": [
+     {
+      "id": "b3",
+      "severity": 3,
+      "created_s": 0,
+      "sla_s": 10,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "b1",
+      "severity": 1,
+      "created_s": 0,
+      "sla_s": 10,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "ok",
+      "severity": 1,
+      "created_s": 4999,
+      "sla_s": 10,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "b2",
+      "severity": 1,
+      "created_s": 0,
+      "sla_s": 10,
+      "customer_tier": "gold"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "b2",
+     "b1",
+     "b3",
+     "ok"
+    ],
+    "breached": [
+     "b1",
+     "b2",
+     "b3"
+    ],
+    "breached_count": 3
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "Nothing breached",
+   "input": {
+    "now_s": 10,
+    "tickets": [
+     {
+      "id": "q",
+      "severity": 4,
+      "created_s": 9,
+      "sla_s": 100,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "r",
+      "severity": 1,
+      "created_s": 8,
+      "sla_s": 100,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "r",
+     "q"
+    ],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "Negative times",
+   "input": {
+    "now_s": -100,
+    "tickets": [
+     {
+      "id": "m",
+      "severity": 2,
+      "created_s": -700,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "k",
+      "severity": 1,
+      "created_s": -150,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "m",
+     "k"
+    ],
+    "breached": [
+     "m"
+    ],
+    "breached_count": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H7",
+   "name": "Larger mixed queue",
+   "input": {
+    "now_s": 10000,
+    "tickets": [
+     {
+      "id": "T000",
+      "severity": 1,
+      "created_s": 10000,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T001",
+      "severity": 2,
+      "created_s": 9963,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T002",
+      "severity": 3,
+      "created_s": 9926,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T003",
+      "severity": 4,
+      "created_s": 9889,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T004",
+      "severity": 1,
+      "created_s": 9852,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T005",
+      "severity": 2,
+      "created_s": 9815,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T006",
+      "severity": 3,
+      "created_s": 9778,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T007",
+      "severity": 4,
+      "created_s": 9741,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T008",
+      "severity": 1,
+      "created_s": 9704,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T009",
+      "severity": 2,
+      "created_s": 9667,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T010",
+      "severity": 3,
+      "created_s": 9630,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T011",
+      "severity": 4,
+      "created_s": 9593,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T012",
+      "severity": 1,
+      "created_s": 9556,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T013",
+      "severity": 2,
+      "created_s": 9519,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T014",
+      "severity": 3,
+      "created_s": 9482,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T015",
+      "severity": 4,
+      "created_s": 9445,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T016",
+      "severity": 1,
+      "created_s": 9408,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T017",
+      "severity": 2,
+      "created_s": 9371,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T018",
+      "severity": 3,
+      "created_s": 9334,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T019",
+      "severity": 4,
+      "created_s": 9297,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T020",
+      "severity": 1,
+      "created_s": 9260,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T021",
+      "severity": 2,
+      "created_s": 9223,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T022",
+      "severity": 3,
+      "created_s": 9186,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T023",
+      "severity": 4,
+      "created_s": 9149,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T024",
+      "severity": 1,
+      "created_s": 9112,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T025",
+      "severity": 2,
+      "created_s": 9075,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T026",
+      "severity": 3,
+      "created_s": 9038,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T027",
+      "severity": 4,
+      "created_s": 9001,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T028",
+      "severity": 1,
+      "created_s": 8964,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T029",
+      "severity": 2,
+      "created_s": 8927,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T030",
+      "severity": 3,
+      "created_s": 8890,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T031",
+      "severity": 4,
+      "created_s": 8853,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T032",
+      "severity": 1,
+      "created_s": 8816,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T033",
+      "severity": 2,
+      "created_s": 8779,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T034",
+      "severity": 3,
+      "created_s": 8742,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T035",
+      "severity": 4,
+      "created_s": 8705,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T036",
+      "severity": 1,
+      "created_s": 8668,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T037",
+      "severity": 2,
+      "created_s": 8631,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T038",
+      "severity": 3,
+      "created_s": 8594,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T039",
+      "severity": 4,
+      "created_s": 8557,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T040",
+      "severity": 1,
+      "created_s": 8520,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T041",
+      "severity": 2,
+      "created_s": 8483,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T042",
+      "severity": 3,
+      "created_s": 8446,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T043",
+      "severity": 4,
+      "created_s": 8409,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T044",
+      "severity": 1,
+      "created_s": 8372,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T045",
+      "severity": 2,
+      "created_s": 8335,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T046",
+      "severity": 3,
+      "created_s": 8298,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T047",
+      "severity": 4,
+      "created_s": 8261,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T048",
+      "severity": 1,
+      "created_s": 8224,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T049",
+      "severity": 2,
+      "created_s": 8187,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T050",
+      "severity": 3,
+      "created_s": 8150,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T051",
+      "severity": 4,
+      "created_s": 8113,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T052",
+      "severity": 1,
+      "created_s": 8076,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T053",
+      "severity": 2,
+      "created_s": 8039,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T054",
+      "severity": 3,
+      "created_s": 8002,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T055",
+      "severity": 4,
+      "created_s": 7965,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T056",
+      "severity": 1,
+      "created_s": 7928,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T057",
+      "severity": 2,
+      "created_s": 7891,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T058",
+      "severity": 3,
+      "created_s": 7854,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T059",
+      "severity": 4,
+      "created_s": 7817,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T060",
+      "severity": 1,
+      "created_s": 7780,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T061",
+      "severity": 2,
+      "created_s": 7743,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T062",
+      "severity": 3,
+      "created_s": 7706,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T063",
+      "severity": 4,
+      "created_s": 7669,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T064",
+      "severity": 1,
+      "created_s": 7632,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T065",
+      "severity": 2,
+      "created_s": 7595,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T066",
+      "severity": 3,
+      "created_s": 7558,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T067",
+      "severity": 4,
+      "created_s": 7521,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T068",
+      "severity": 1,
+      "created_s": 7484,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T069",
+      "severity": 2,
+      "created_s": 7447,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T070",
+      "severity": 3,
+      "created_s": 7410,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T071",
+      "severity": 4,
+      "created_s": 7373,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T072",
+      "severity": 1,
+      "created_s": 7336,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T073",
+      "severity": 2,
+      "created_s": 7299,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T074",
+      "severity": 3,
+      "created_s": 7262,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T075",
+      "severity": 4,
+      "created_s": 7225,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T076",
+      "severity": 1,
+      "created_s": 7188,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T077",
+      "severity": 2,
+      "created_s": 7151,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T078",
+      "severity": 3,
+      "created_s": 7114,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T079",
+      "severity": 4,
+      "created_s": 7077,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T080",
+      "severity": 1,
+      "created_s": 7040,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T081",
+      "severity": 2,
+      "created_s": 7003,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T082",
+      "severity": 3,
+      "created_s": 6966,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T083",
+      "severity": 4,
+      "created_s": 6929,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T084",
+      "severity": 1,
+      "created_s": 6892,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T085",
+      "severity": 2,
+      "created_s": 6855,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T086",
+      "severity": 3,
+      "created_s": 6818,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T087",
+      "severity": 4,
+      "created_s": 6781,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T088",
+      "severity": 1,
+      "created_s": 6744,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T089",
+      "severity": 2,
+      "created_s": 6707,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T090",
+      "severity": 3,
+      "created_s": 6670,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T091",
+      "severity": 4,
+      "created_s": 6633,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T092",
+      "severity": 1,
+      "created_s": 6596,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T093",
+      "severity": 2,
+      "created_s": 6559,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T094",
+      "severity": 3,
+      "created_s": 6522,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T095",
+      "severity": 4,
+      "created_s": 6485,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T096",
+      "severity": 1,
+      "created_s": 6448,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T097",
+      "severity": 2,
+      "created_s": 6411,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T098",
+      "severity": 3,
+      "created_s": 6374,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T099",
+      "severity": 4,
+      "created_s": 6337,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T100",
+      "severity": 1,
+      "created_s": 6300,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T101",
+      "severity": 2,
+      "created_s": 6263,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T102",
+      "severity": 3,
+      "created_s": 6226,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T103",
+      "severity": 4,
+      "created_s": 6189,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T104",
+      "severity": 1,
+      "created_s": 6152,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T105",
+      "severity": 2,
+      "created_s": 6115,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T106",
+      "severity": 3,
+      "created_s": 6078,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T107",
+      "severity": 4,
+      "created_s": 6041,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T108",
+      "severity": 1,
+      "created_s": 6004,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T109",
+      "severity": 2,
+      "created_s": 5967,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T110",
+      "severity": 3,
+      "created_s": 5930,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T111",
+      "severity": 4,
+      "created_s": 5893,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T112",
+      "severity": 1,
+      "created_s": 5856,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T113",
+      "severity": 2,
+      "created_s": 5819,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T114",
+      "severity": 3,
+      "created_s": 5782,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T115",
+      "severity": 4,
+      "created_s": 5745,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T116",
+      "severity": 1,
+      "created_s": 5708,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "T117",
+      "severity": 2,
+      "created_s": 5671,
+      "sla_s": 900,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "T118",
+      "severity": 3,
+      "created_s": 5634,
+      "sla_s": 900,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "T119",
+      "severity": 4,
+      "created_s": 5597,
+      "sla_s": 900,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "T108",
+     "T096",
+     "T084",
+     "T072",
+     "T060",
+     "T048",
+     "T036",
+     "T112",
+     "T100",
+     "T088",
+     "T076",
+     "T064",
+     "T052",
+     "T040",
+     "T028",
+     "T116",
+     "T104",
+     "T092",
+     "T080",
+     "T068",
+     "T056",
+     "T044",
+     "T032",
+     "T117",
+     "T105",
+     "T093",
+     "T081",
+     "T069",
+     "T057",
+     "T045",
+     "T033",
+     "T109",
+     "T097",
+     "T085",
+     "T073",
+     "T061",
+     "T049",
+     "T037",
+     "T025",
+     "T113",
+     "T101",
+     "T089",
+     "T077",
+     "T065",
+     "T053",
+     "T041",
+     "T029",
+     "T114",
+     "T102",
+     "T090",
+     "T078",
+     "T066",
+     "T054",
+     "T042",
+     "T030",
+     "T118",
+     "T106",
+     "T094",
+     "T082",
+     "T070",
+     "T058",
+     "T046",
+     "T034",
+     "T110",
+     "T098",
+     "T086",
+     "T074",
+     "T062",
+     "T050",
+     "T038",
+     "T026",
+     "T111",
+     "T099",
+     "T087",
+     "T075",
+     "T063",
+     "T051",
+     "T039",
+     "T027",
+     "T115",
+     "T103",
+     "T091",
+     "T079",
+     "T067",
+     "T055",
+     "T043",
+     "T031",
+     "T119",
+     "T107",
+     "T095",
+     "T083",
+     "T071",
+     "T059",
+     "T047",
+     "T035",
+     "T024",
+     "T012",
+     "T000",
+     "T016",
+     "T004",
+     "T020",
+     "T008",
+     "T021",
+     "T009",
+     "T013",
+     "T001",
+     "T017",
+     "T005",
+     "T018",
+     "T006",
+     "T022",
+     "T010",
+     "T014",
+     "T002",
+     "T015",
+     "T003",
+     "T019",
+     "T007",
+     "T023",
+     "T011"
+    ],
+    "breached": [
+     "T025",
+     "T026",
+     "T027",
+     "T028",
+     "T029",
+     "T030",
+     "T031",
+     "T032",
+     "T033",
+     "T034",
+     "T035",
+     "T036",
+     "T037",
+     "T038",
+     "T039",
+     "T040",
+     "T041",
+     "T042",
+     "T043",
+     "T044",
+     "T045",
+     "T046",
+     "T047",
+     "T048",
+     "T049",
+     "T050",
+     "T051",
+     "T052",
+     "T053",
+     "T054",
+     "T055",
+     "T056",
+     "T057",
+     "T058",
+     "T059",
+     "T060",
+     "T061",
+     "T062",
+     "T063",
+     "T064",
+     "T065",
+     "T066",
+     "T067",
+     "T068",
+     "T069",
+     "T070",
+     "T071",
+     "T072",
+     "T073",
+     "T074",
+     "T075",
+     "T076",
+     "T077",
+     "T078",
+     "T079",
+     "T080",
+     "T081",
+     "T082",
+     "T083",
+     "T084",
+     "T085",
+     "T086",
+     "T087",
+     "T088",
+     "T089",
+     "T090",
+     "T091",
+     "T092",
+     "T093",
+     "T094",
+     "T095",
+     "T096",
+     "T097",
+     "T098",
+     "T099",
+     "T100",
+     "T101",
+     "T102",
+     "T103",
+     "T104",
+     "T105",
+     "T106",
+     "T107",
+     "T108",
+     "T109",
+     "T110",
+     "T111",
+     "T112",
+     "T113",
+     "T114",
+     "T115",
+     "T116",
+     "T117",
+     "T118",
+     "T119"
+    ],
+    "breached_count": 95
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Ticket whose age equals its allowance is breached",
+   "input": {
+    "now_s": 1000,
+    "tickets": [
+     {
+      "id": "late",
+      "severity": 4,
+      "created_s": 400,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "fresh",
+      "severity": 1,
+      "created_s": 990,
+      "sla_s": 600,
+      "customer_tier": "gold"
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "late",
+     "fresh"
+    ],
+    "breached": [
+     "late"
+    ],
+    "breached_count": 1
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Clearly breached and clearly fresh",
+   "input": {
+    "now_s": 1000,
+    "tickets": [
+     {
+      "id": "old",
+      "severity": 3,
+      "created_s": 0,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "new",
+      "severity": 1,
+      "created_s": 999,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "old",
+     "new"
+    ],
+    "breached": [
+     "old"
+    ],
+    "breached_count": 1
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Ordering without any breach",
+   "input": {
+    "now_s": 10,
+    "tickets": [
+     {
+      "id": "a",
+      "severity": 2,
+      "created_s": 5,
+      "sla_s": 999,
+      "customer_tier": "silver"
+     },
+     {
+      "id": "b",
+      "severity": 2,
+      "created_s": 5,
+      "sla_s": 999,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "c",
+      "severity": 1,
+      "created_s": 9,
+      "sla_s": 999,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "c",
+     "b",
+     "a"
+    ],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "Empty queue",
+   "input": {
+    "now_s": 10,
+    "tickets": []
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "order": [],
+    "breached": [],
+    "breached_count": 0
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D5",
+   "name": "Boundary breach among several tickets",
+   "input": {
+    "now_s": 2000,
+    "tickets": [
+     {
+      "id": "x1",
+      "severity": 2,
+      "created_s": 1400,
+      "sla_s": 600,
+      "customer_tier": "gold"
+     },
+     {
+      "id": "x2",
+      "severity": 1,
+      "created_s": 1401,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     },
+     {
+      "id": "x3",
+      "severity": 3,
+      "created_s": 100,
+      "sla_s": 600,
+      "customer_tier": "standard"
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "order": [
+     "x1",
+     "x3",
+     "x2"
+    ],
+    "breached": [
+     "x1",
+     "x3"
+    ],
+    "breached_count": 2
+   }
+  }
+ ],
+ "reference_code": "TIER = {\"gold\": 0, \"silver\": 1, \"standard\": 2}\n\n\ndef solve(payload):\n    now = payload[\"now_s\"]\n    breached = set()\n    for ticket in payload[\"tickets\"]:\n        age = now - ticket[\"created_s\"]\n        if age >= ticket[\"sla_s\"]:\n            breached.add(ticket[\"id\"])\n\n    def rank(ticket):\n        late = 0 if ticket[\"id\"] in breached else 1\n        return (late, ticket[\"severity\"], TIER[ticket[\"customer_tier\"]], ticket[\"created_s\"], ticket[\"id\"])\n\n    order = [ticket[\"id\"] for ticket in sorted(payload[\"tickets\"], key=rank)]\n    late_ids = sorted(breached)\n    return {\"order\": order, \"breached\": late_ids, \"breached_count\": len(late_ids)}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "GtE",
+    "to": "Gt",
+    "involves": [
+     "sla",
+     "age"
+    ]
+   },
+   "description_private": "Breach test age >= sla becomes >, missing the ticket exactly at its allowance."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "LtE",
+    "to": "Lt",
+    "involves": [
+     "sla",
+     "age"
+    ]
+   },
+   "description_private": "Breach test sla <= age becomes <."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Lt",
+    "to": "LtE",
+    "involves": [
+     "sla",
+     "age"
+    ]
+   },
+   "description_private": "Fresh test age < sla becomes <=."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "sla",
+     "age"
+    ]
+   },
+   "description_private": "Fresh test sla > age becomes >=."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "TIER = {\"gold\": 0, \"silver\": 1, \"standard\": 2}\n\n\ndef solve(payload):\n    now = payload[\"now_s\"]\n    breached = set()\n    for ticket in payload[\"tickets\"]:\n        age = now - ticket[\"created_s\"]\n        if age > ticket[\"sla_s\"]:\n            breached.add(ticket[\"id\"])\n\n    def rank(ticket):\n        late = 0 if ticket[\"id\"] in breached else 1\n        return (late, ticket[\"severity\"], TIER[ticket[\"customer_tier\"]], ticket[\"created_s\"], ticket[\"id\"])\n\n    order = [ticket[\"id\"] for ticket in sorted(payload[\"tickets\"], key=rank)]\n    late_ids = sorted(breached)\n    return {\"order\": order, \"breached\": late_ids, \"breached_count\": len(late_ids)}\n",
+   "description_private": "Reference with the SLA boundary defect (kept for publication validation only)."
+  }
+ ]
+}

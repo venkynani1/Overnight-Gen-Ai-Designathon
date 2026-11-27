@@ -81,7 +81,7 @@ def test_deadline_freezes_last_server_accepted_code_and_ignores_late_ai_output(a
         s = db.get(m.Session, sid)
         assert s.final_snapshot_id == frozen and s.current_snapshot_id == frozen
         final = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid, m.ExecutionRun.kind == "FINAL")).scalar_one()
-        assert final.snapshot_id == frozen and final.passed_count == 10
+        assert final.snapshot_id == frozen and final.passed_count == 15
         assert db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == sid, m.TokenLedger.entry_type == "SETTLE")).scalars().all()[-1].consumed_delta > 0
     res = cand.get(f"/api/sessions/{sid}/result").json()
     assert res["status"] in ("REVIEW_REQUIRED", "COMPLETED") and res["scorecard"]["components"]["TEST_CASES"]["points"] == 30.0

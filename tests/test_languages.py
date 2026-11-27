@@ -32,6 +32,9 @@ def test_javascript_packs_pass_all_tests_and_variants_are_valid_debug_starters()
     r = get_runner()
     for path in sorted((ROOT / "fixtures" / "challenges").glob("*.json")):
         doc = json.loads(path.read_text())
+        if ("javascript", doc["slug"]) not in languages.REFERENCE:
+            continue   # the three Phase 4 challenges are Python-only (JavaScript is parked)
+        doc["tests"] = [t for t in doc["tests"] if "large" not in t["tags"]]   # totals above 2^53 are a Python-only case
         ref, variant = languages.REFERENCE[("javascript", doc["slug"])], languages.VARIANT[("javascript", doc["slug"])]
         assert all(run_one(r, ref, t["input"], t["expected"], "javascript")["outcome"] == "PASS" for t in doc["tests"]), path.name
         dbg = {t["key"]: (run_one(r, variant, t["input"], t["expected"], "javascript")["outcome"], t["tags"], t["visibility"]) for t in doc["tests"] if t["suite"] == "DEBUG"}

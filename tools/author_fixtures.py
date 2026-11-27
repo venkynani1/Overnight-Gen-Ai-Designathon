@@ -108,6 +108,11 @@ PAY_TESTS = [
     tc("BUILD", "HIDDEN", "H5", "Unsorted input, lexicographic order", {"cutoff_s": 100, "events": [ev("T2", 1), ev("T10", 2), ev("T1", 4), ev("A9", 8)]}),
     tc("BUILD", "HIDDEN", "H6", "Combined: boundary, duplicates, refunds, non-settled, unsorted", {"cutoff_s": 500, "events": [
         ev("Z9", 900, at=500), ev("M3", -200, at=499), ev("Z9", 900, at=500), ev("K1", 50, "PENDING", 10), ev("B7", 75, at=501), ev("A2", 0, at=1), ev("M3", -200, at=499)]}),
+    tc("BUILD", "HIDDEN", "H7", "No matching events", {"cutoff_s": 50, "events": [ev("G1", 100, "PENDING", 10), ev("G2", 200, at=51), ev("G3", 300, "REVERSED", 50)]}),
+    tc("BUILD", "HIDDEN", "H8", "Status is case-sensitive", {"cutoff_s": 100, "events": [ev("S1", 100, "settled"), ev("S2", 200, "Settled"), ev("S3", 400, "SETTLED"), ev("S4", 800, " SETTLED")]}),
+    tc("BUILD", "HIDDEN", "H9", "Negative timestamps", {"cutoff_s": -5, "events": [ev("N1", 100, at=-10), ev("N2", 200, at=-5), ev("N3", 400, at=-4), ev("N4", 800, at=0)]}),
+    tc("BUILD", "HIDDEN", "H10", "Exact output types: zero net stays an integer", {"cutoff_s": 100, "events": [ev("Z1", 500), ev("Z2", -500)]}),
+    tc("BUILD", "HIDDEN", "H11", "Maximum event count (10,000) with a total above 2^53", {"cutoff_s": 100, "events": [ev(f"TX{i:05d}", 10**12, at=i % 100) for i in range(9999, -1, -1)]}, ["large"]),
     tc("DEBUG", "PUBLIC", "D1", "Event settled exactly at the cutoff is included", {"cutoff_s": 300, "events": [ev("X1", 500, at=300), ev("X2", 200, at=299)]}, ["defect"]),
     tc("DEBUG", "PUBLIC", "D2", "Before and after the cutoff", {"cutoff_s": 300, "events": [ev("Y1", 100, at=1), ev("Y2", 900, at=301), ev("Y3", 50, at=250)]}, ["stable"]),
     tc("DEBUG", "HIDDEN", "D3", "Duplicates and refunds, away from the boundary", {"cutoff_s": 300, "events": [ev("R1", 1000, at=10), ev("R1", 1000, at=10), ev("R2", -400, at=20)]}, ["stable"]),
@@ -322,6 +327,258 @@ TR_SIGNALS = [
 ]
 
 
+# ----------------------------------------------------------------------------- task 5
+def mv(id_, sku, type_, qty, seq):
+    return {"id": id_, "sku": sku, "type": type_, "qty": qty, "seq": seq}
+
+
+IL_STATEMENT = """# Inventory Ledger Reconciliation
+
+**Business context.** A warehouse keeps an opening stock count and a ledger of stock movements. Finance needs the reconciled balance of every SKU as of a given ledger position.
+
+Implement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.
+
+**Input**
+- `opening` — object mapping SKU (string) to an integer opening quantity.
+- `as_of_seq` — integer ledger position.
+- `movements` — list (0 to 5,000 items) of objects with `id` (string), `sku` (string), `type` (`"IN"`, `"OUT"` or `"ADJUST"`), `qty` (integer; positive for IN and OUT, signed for ADJUST) and `seq` (integer).
+
+**Rules**
+1. Apply only movements whose `seq <= as_of_seq` (a movement exactly at `as_of_seq` is applied).
+2. Apply each movement `id` once. A repeated `id` is the same record delivered twice.
+3. `IN` adds `qty`, `OUT` subtracts `qty`, `ADJUST` adds the signed `qty`.
+4. A SKU that is not in `opening` starts at 0.
+
+**Output**
+`{"balances": {<sku>: <int>, ...}, "negative_skus": [<str>, ...], "movements_applied": <int>}`. `balances` contains every SKU from `opening` and every SKU touched by an applied movement. `negative_skus` lists SKUs whose balance is below zero, sorted in plain string order.
+
+**Example**
+Input: `{"opening":{"A":10},"as_of_seq":3,"movements":[{"id":"m1","sku":"A","type":"OUT","qty":4,"seq":1},{"id":"m2","sku":"B","type":"OUT","qty":2,"seq":3},{"id":"m3","sku":"A","type":"IN","qty":9,"seq":4}]}`
+Output: `{"balances":{"A":6,"B":-2},"negative_skus":["B"],"movements_applied":2}`
+
+Inputs always satisfy this schema. Only the returned JSON is assessed.
+"""
+IL_REF = '''def solve(payload):
+    as_of = payload["as_of_seq"]
+    balances = dict(payload["opening"])
+    seen = set()
+    applied = 0
+    for move in payload["movements"]:
+        if move["seq"] > as_of:
+            continue
+        if move["id"] in seen:
+            continue
+        seen.add(move["id"])
+        qty = move["qty"]
+        if move["type"] == "OUT":
+            qty = -qty
+        balances[move["sku"]] = balances.get(move["sku"], 0) + qty
+        applied += 1
+    negative = sorted(sku for sku in balances if balances[sku] < 0)
+    return {"balances": balances, "negative_skus": negative, "movements_applied": applied}
+'''
+IL_VARIANT = IL_REF.replace('move["seq"] > as_of', 'move["seq"] >= as_of')
+IL_TESTS = [
+    tc("BUILD", "PUBLIC", "P1", "Statement example: boundary applied, later movement ignored", {"opening": {"A": 10}, "as_of_seq": 3, "movements": [mv("m1", "A", "OUT", 4, 1), mv("m2", "B", "OUT", 2, 3), mv("m3", "A", "IN", 9, 4)]}),
+    tc("BUILD", "PUBLIC", "P2", "No movements", {"opening": {"A": 1, "B": 0}, "as_of_seq": 10, "movements": []}),
+    tc("BUILD", "PUBLIC", "P3", "IN, OUT and signed ADJUST", {"opening": {"A": 5}, "as_of_seq": 9, "movements": [mv("a", "A", "IN", 3, 1), mv("b", "A", "OUT", 2, 2), mv("c", "A", "ADJUST", -4, 3), mv("d", "A", "ADJUST", 1, 4)]}),
+    tc("BUILD", "HIDDEN", "H1", "Duplicate movement ids are applied once", {"opening": {"A": 0}, "as_of_seq": 9, "movements": [mv("x", "A", "IN", 5, 1), mv("x", "A", "IN", 5, 1), mv("y", "A", "OUT", 1, 2), mv("y", "A", "OUT", 1, 2)]}),
+    tc("BUILD", "HIDDEN", "H2", "Unknown SKU starts at zero", {"opening": {"A": 2}, "as_of_seq": 5, "movements": [mv("n1", "NEW", "IN", 7, 1)]}),
+    tc("BUILD", "HIDDEN", "H3", "Several negative SKUs, sorted", {"opening": {"B": 1, "A": 1, "C": 9}, "as_of_seq": 5, "movements": [mv("o1", "B", "OUT", 3, 1), mv("o2", "A", "OUT", 2, 2), mv("o3", "A10", "OUT", 1, 3)]}),
+    tc("BUILD", "HIDDEN", "H4", "Everything after the position", {"opening": {"A": 4}, "as_of_seq": 0, "movements": [mv("l1", "A", "OUT", 4, 1), mv("l2", "Z", "IN", 1, 2)]}),
+    tc("BUILD", "HIDDEN", "H5", "Empty opening and empty ledger", {"opening": {}, "as_of_seq": 1, "movements": []}),
+    tc("BUILD", "HIDDEN", "H6", "Balance of exactly zero is not negative", {"opening": {"A": 3}, "as_of_seq": 7, "movements": [mv("z1", "A", "OUT", 3, 7)]}),
+    tc("BUILD", "HIDDEN", "H7", "Negative positions and unordered ledger", {"opening": {"A": 1}, "as_of_seq": -2, "movements": [mv("q3", "A", "IN", 4, -1), mv("q1", "A", "IN", 1, -9), mv("q2", "A", "OUT", 5, -2)]}),
+    tc("DEBUG", "PUBLIC", "D1", "Movement exactly at the position is applied", {"opening": {"A": 10}, "as_of_seq": 5, "movements": [mv("d1", "A", "OUT", 4, 5), mv("d2", "A", "IN", 1, 2)]}, ["defect"]),
+    tc("DEBUG", "PUBLIC", "D2", "Before and after the position", {"opening": {"A": 10}, "as_of_seq": 5, "movements": [mv("e1", "A", "OUT", 1, 1), mv("e2", "A", "OUT", 9, 6)]}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D3", "Duplicates away from the boundary", {"opening": {"A": 0}, "as_of_seq": 50, "movements": [mv("f1", "A", "IN", 2, 1), mv("f1", "A", "IN", 2, 1), mv("f2", "B", "OUT", 1, 3)]}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D4", "Empty ledger", {"opening": {"A": 7}, "as_of_seq": 5, "movements": []}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D5", "Boundary movement creates a negative SKU", {"opening": {"A": 1}, "as_of_seq": 8, "movements": [mv("g1", "B", "OUT", 2, 8), mv("g2", "A", "IN", 1, 7), mv("g3", "A", "OUT", 9, 9)]}, ["defect"]),
+]
+IL_RECIPES = [
+    {"operator": "cmp_swap", "params": {"from": "Gt", "to": "GtE", "involves": ["as_of", "seq"]}, "description_private": "Skip test seq > as_of becomes >=, dropping the movement exactly at the position."},
+    {"operator": "cmp_swap", "params": {"from": "LtE", "to": "Lt", "involves": ["as_of", "seq"]}, "description_private": "Apply test seq <= as_of becomes <."},
+    {"operator": "cmp_swap", "params": {"from": "GtE", "to": "Gt", "involves": ["as_of", "seq"]}, "description_private": "Apply test as_of >= seq becomes >."},
+    {"operator": "cmp_swap", "params": {"from": "Lt", "to": "LtE", "involves": ["as_of", "seq"]}, "description_private": "Skip test as_of < seq becomes <=."},
+    {"operator": "prepared_variant", "params": {}, "variant_code": IL_VARIANT, "description_private": "Reference with the as-of boundary defect (kept for publication validation only)."},
+]
+IL_SIGNALS = [
+    {"label": "as-of boundary / inclusive", "pattern": r"inclusive|<=|at or before|exact(ly)? at|boundary|as[_ -]of"},
+    {"label": "duplicate ids once", "pattern": r"once|duplicat|dedup|unique|repeated"},
+    {"label": "movement types", "pattern": r"\bIN\b|\bOUT\b|ADJUST|signed"},
+    {"label": "unknown SKU starts at zero", "pattern": r"unknown|not in opening|starts? at (0|zero)|missing sku"},
+    {"label": "negative balances sorted", "pattern": r"negative|below zero|sort"},
+    {"label": "empty input", "pattern": r"empty|no movements"},
+]
+
+# ----------------------------------------------------------------------------- task 6
+def rec(key, status, latency, ts, endpoint="/v1/orders"):
+    return {"api_key": key, "endpoint": endpoint, "status": status, "latency_ms": latency, "ts_s": ts}
+
+
+AU_STATEMENT = """# API Usage Log Analysis
+
+**Business context.** A platform team bills and monitors customers from API gateway logs. They need a per-key usage summary for one reporting window.
+
+Implement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.
+
+**Input**
+- `window_start_s`, `window_end_s` — integers with `window_start_s <= window_end_s`.
+- `records` — list (0 to 20,000 items) of objects with `api_key` (string), `endpoint` (string), `status` (integer HTTP status), `latency_ms` (non-negative integer) and `ts_s` (integer).
+
+**Rules**
+1. Include a record only when `window_start_s <= ts_s < window_end_s`. The start is inclusive and the end is exclusive.
+2. For every `api_key` with at least one included record, count `requests` and `errors`. An error is a record whose `status` is 500 or higher.
+3. `slowest_ms` is the largest `latency_ms` among included records, or `null` when nothing is included.
+
+**Output**
+`{"total_requests": <int>, "by_key": [{"api_key": <str>, "requests": <int>, "errors": <int>}, ...], "slowest_ms": <int or null>}`. Sort `by_key` by `requests` descending, then by `api_key` in plain string order.
+
+**Example**
+Input: `{"window_start_s":100,"window_end_s":200,"records":[{"api_key":"k1","endpoint":"/v1/orders","status":200,"latency_ms":30,"ts_s":100},{"api_key":"k1","endpoint":"/v1/orders","status":503,"latency_ms":90,"ts_s":150},{"api_key":"k2","endpoint":"/v1/orders","status":200,"latency_ms":400,"ts_s":200}]}`
+Output: `{"total_requests":2,"by_key":[{"api_key":"k1","requests":2,"errors":1}],"slowest_ms":90}`
+
+Inputs always satisfy this schema. Only the returned JSON is assessed.
+"""
+AU_REF = '''def solve(payload):
+    start = payload["window_start_s"]
+    end = payload["window_end_s"]
+    stats = {}
+    slowest = None
+    total = 0
+    for record in payload["records"]:
+        ts = record["ts_s"]
+        if ts < start:
+            continue
+        if ts >= end:
+            continue
+        total += 1
+        entry = stats.setdefault(record["api_key"], [0, 0])
+        entry[0] += 1
+        if record["status"] >= 500:
+            entry[1] += 1
+        if slowest is None or record["latency_ms"] > slowest:
+            slowest = record["latency_ms"]
+    rows = [{"api_key": key, "requests": value[0], "errors": value[1]} for key, value in stats.items()]
+    rows.sort(key=lambda row: (-row["requests"], row["api_key"]))
+    return {"total_requests": total, "by_key": rows, "slowest_ms": slowest}
+'''
+AU_VARIANT = AU_REF.replace("if ts >= end:", "if ts > end:")
+AU_TESTS = [
+    tc("BUILD", "PUBLIC", "P1", "Statement example: inclusive start, exclusive end", {"window_start_s": 100, "window_end_s": 200, "records": [rec("k1", 200, 30, 100), rec("k1", 503, 90, 150), rec("k2", 200, 400, 200)]}),
+    tc("BUILD", "PUBLIC", "P2", "No records", {"window_start_s": 0, "window_end_s": 10, "records": []}),
+    tc("BUILD", "PUBLIC", "P3", "Ordering by requests then key", {"window_start_s": 0, "window_end_s": 100, "records": [rec("b", 200, 1, 1), rec("a", 200, 2, 2), rec("c", 200, 3, 3), rec("c", 404, 4, 4)]}),
+    tc("BUILD", "HIDDEN", "H1", "Nothing inside the window gives null", {"window_start_s": 50, "window_end_s": 60, "records": [rec("k", 200, 9, 49), rec("k", 200, 9, 60)]}),
+    tc("BUILD", "HIDDEN", "H2", "Only 5xx statuses are errors", {"window_start_s": 0, "window_end_s": 100, "records": [rec("k", 499, 1, 1), rec("k", 500, 1, 2), rec("k", 599, 1, 3), rec("k", 404, 1, 4), rec("k", 200, 1, 5)]}),
+    tc("BUILD", "HIDDEN", "H3", "Empty window (start equals end)", {"window_start_s": 5, "window_end_s": 5, "records": [rec("k", 200, 1, 5)]}),
+    tc("BUILD", "HIDDEN", "H4", "Zero latency is a valid slowest value", {"window_start_s": 0, "window_end_s": 10, "records": [rec("k", 200, 0, 1), rec("j", 200, 0, 2)]}),
+    tc("BUILD", "HIDDEN", "H5", "String order of keys: K10 before K2", {"window_start_s": 0, "window_end_s": 10, "records": [rec("K2", 200, 1, 1), rec("K10", 200, 1, 1), rec("K1", 200, 1, 1)]}),
+    tc("BUILD", "HIDDEN", "H6", "Negative timestamps", {"window_start_s": -10, "window_end_s": -5, "records": [rec("k", 200, 7, -10), rec("k", 500, 8, -6), rec("k", 200, 99, -5), rec("k", 200, 99, -11)]}),
+    tc("BUILD", "HIDDEN", "H7", "Many keys and mixed endpoints", {"window_start_s": 0, "window_end_s": 1000, "records": [rec(f"key{i % 7}", 200 + (300 if i % 11 == 0 else 0), i, i, "/v1/items") for i in range(300)]}),
+    tc("DEBUG", "PUBLIC", "D1", "Record exactly at the window end is excluded", {"window_start_s": 0, "window_end_s": 60, "records": [rec("k1", 200, 10, 59), rec("k1", 500, 999, 60)]}, ["defect"]),
+    tc("DEBUG", "PUBLIC", "D2", "Records well inside and well outside", {"window_start_s": 0, "window_end_s": 60, "records": [rec("k1", 200, 10, 5), rec("k2", 200, 20, 300), rec("k2", 502, 5, 30)]}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D3", "Start boundary is still included", {"window_start_s": 10, "window_end_s": 60, "records": [rec("k1", 200, 3, 10), rec("k1", 200, 4, 9)]}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D4", "No records", {"window_start_s": 0, "window_end_s": 60, "records": []}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D5", "End boundary changes the ordering", {"window_start_s": 0, "window_end_s": 100, "records": [rec("a", 200, 1, 1), rec("b", 200, 1, 2), rec("b", 200, 1, 100), rec("a", 200, 1, 50)]}, ["defect"]),
+]
+AU_RECIPES = [
+    {"operator": "cmp_swap", "params": {"from": "GtE", "to": "Gt", "involves": ["end"]}, "description_private": "Exclusion test ts >= end becomes >, wrongly including the record exactly at the window end."},
+    {"operator": "cmp_swap", "params": {"from": "Lt", "to": "LtE", "involves": ["end"]}, "description_private": "Inclusion test ts < end becomes <=."},
+    {"operator": "cmp_swap", "params": {"from": "Gt", "to": "GtE", "involves": ["end"]}, "description_private": "Inclusion test end > ts becomes >=."},
+    {"operator": "cmp_swap", "params": {"from": "LtE", "to": "Lt", "involves": ["end"]}, "description_private": "Exclusion test end <= ts becomes <."},
+    {"operator": "prepared_variant", "params": {}, "variant_code": AU_VARIANT, "description_private": "Reference with the window-end boundary defect (kept for publication validation only)."},
+]
+AU_SIGNALS = [
+    {"label": "window boundaries (inclusive start, exclusive end)", "pattern": r"inclusive|exclusive|<=|>=|half[- ]open|boundary|window_(start|end)|exactly at"},
+    {"label": "error definition", "pattern": r"5xx|500|error"},
+    {"label": "ordering rule", "pattern": r"sort|descending|order|tie"},
+    {"label": "slowest / null when empty", "pattern": r"slowest|latency|null|None"},
+    {"label": "per-key aggregation", "pattern": r"per[- ]key|api_key|group|count"},
+    {"label": "empty input", "pattern": r"empty|no records"},
+]
+
+# ----------------------------------------------------------------------------- task 7
+def tk(id_, sev, created, sla, tier="standard"):
+    return {"id": id_, "severity": sev, "created_s": created, "sla_s": sla, "customer_tier": tier}
+
+
+TP_STATEMENT = """# Support Ticket Prioritisation
+
+**Business context.** A support desk works one queue. Agents must pick up tickets that have run out of their response time first, then the most severe, then the most valuable customers.
+
+Implement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.
+
+**Input**
+- `now_s` — integer current time.
+- `tickets` — list (0 to 5,000 items) of objects with `id` (unique string), `severity` (integer 1 to 4, 1 is most severe), `created_s` (integer), `sla_s` (positive integer response time allowed) and `customer_tier` (`"gold"`, `"silver"` or `"standard"`).
+
+**Rules**
+1. A ticket is **breached** when its age `now_s - created_s` is greater than or equal to `sla_s` (an age exactly equal to the allowance is breached).
+2. Order the queue by: breached tickets first; then lower `severity` number; then tier (`gold`, then `silver`, then `standard`); then older `created_s`; then `id` in plain string order.
+
+**Output**
+`{"order": [<id>, ...], "breached": [<id>, ...], "breached_count": <int>}` where `order` is the full queue and `breached` lists breached ids in plain string order.
+
+**Example**
+Input: `{"now_s":1000,"tickets":[{"id":"a","severity":1,"created_s":900,"sla_s":600,"customer_tier":"standard"},{"id":"b","severity":3,"created_s":400,"sla_s":600,"customer_tier":"gold"},{"id":"c","severity":2,"created_s":950,"sla_s":600,"customer_tier":"gold"}]}`
+Output: `{"order":["b","a","c"],"breached":["b"],"breached_count":1}`
+
+Inputs always satisfy this schema. Only the returned JSON is assessed.
+"""
+TP_REF = '''TIER = {"gold": 0, "silver": 1, "standard": 2}
+
+
+def solve(payload):
+    now = payload["now_s"]
+    breached = set()
+    for ticket in payload["tickets"]:
+        age = now - ticket["created_s"]
+        if age >= ticket["sla_s"]:
+            breached.add(ticket["id"])
+
+    def rank(ticket):
+        late = 0 if ticket["id"] in breached else 1
+        return (late, ticket["severity"], TIER[ticket["customer_tier"]], ticket["created_s"], ticket["id"])
+
+    order = [ticket["id"] for ticket in sorted(payload["tickets"], key=rank)]
+    late_ids = sorted(breached)
+    return {"order": order, "breached": late_ids, "breached_count": len(late_ids)}
+'''
+TP_VARIANT = TP_REF.replace('if age >= ticket["sla_s"]:', 'if age > ticket["sla_s"]:')
+TP_TESTS = [
+    tc("BUILD", "PUBLIC", "P1", "Statement example: breached ticket jumps the queue", {"now_s": 1000, "tickets": [tk("a", 1, 900, 600), tk("b", 3, 400, 600, "gold"), tk("c", 2, 950, 600, "gold")]}),
+    tc("BUILD", "PUBLIC", "P2", "Empty queue", {"now_s": 5, "tickets": []}),
+    tc("BUILD", "PUBLIC", "P3", "Severity, then tier", {"now_s": 100, "tickets": [tk("s", 2, 90, 999, "standard"), tk("g", 2, 95, 999, "gold"), tk("v", 2, 80, 999, "silver"), tk("x", 1, 99, 999)]}),
+    tc("BUILD", "HIDDEN", "H1", "Age exactly equal to the allowance is breached", {"now_s": 700, "tickets": [tk("e", 4, 100, 600), tk("f", 1, 650, 600, "gold")]}),
+    tc("BUILD", "HIDDEN", "H2", "Older ticket first within the same severity and tier", {"now_s": 100, "tickets": [tk("n", 2, 50, 999), tk("o", 2, 10, 999), tk("p", 2, 30, 999)]}),
+    tc("BUILD", "HIDDEN", "H3", "Id breaks a full tie in string order", {"now_s": 100, "tickets": [tk("t2", 3, 10, 999), tk("t10", 3, 10, 999), tk("t1", 3, 10, 999)]}),
+    tc("BUILD", "HIDDEN", "H4", "Several breached tickets are still ranked among themselves", {"now_s": 5000, "tickets": [tk("b3", 3, 0, 10, "gold"), tk("b1", 1, 0, 10), tk("ok", 1, 4999, 10, "gold"), tk("b2", 1, 0, 10, "gold")]}),
+    tc("BUILD", "HIDDEN", "H5", "Nothing breached", {"now_s": 10, "tickets": [tk("q", 4, 9, 100), tk("r", 1, 8, 100)]}),
+    tc("BUILD", "HIDDEN", "H6", "Negative times", {"now_s": -100, "tickets": [tk("m", 2, -700, 600), tk("k", 1, -150, 600)]}),
+    tc("BUILD", "HIDDEN", "H7", "Larger mixed queue", {"now_s": 10_000, "tickets": [tk(f"T{i:03d}", 1 + i % 4, 10_000 - 37 * i, 900, ["gold", "silver", "standard"][i % 3]) for i in range(120)]}),
+    tc("DEBUG", "PUBLIC", "D1", "Ticket whose age equals its allowance is breached", {"now_s": 1000, "tickets": [tk("late", 4, 400, 600), tk("fresh", 1, 990, 600, "gold")]}, ["defect"]),
+    tc("DEBUG", "PUBLIC", "D2", "Clearly breached and clearly fresh", {"now_s": 1000, "tickets": [tk("old", 3, 0, 600), tk("new", 1, 999, 600)]}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D3", "Ordering without any breach", {"now_s": 10, "tickets": [tk("a", 2, 5, 999, "silver"), tk("b", 2, 5, 999, "gold"), tk("c", 1, 9, 999)]}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D4", "Empty queue", {"now_s": 10, "tickets": []}, ["stable"]),
+    tc("DEBUG", "HIDDEN", "D5", "Boundary breach among several tickets", {"now_s": 2000, "tickets": [tk("x1", 2, 1400, 600, "gold"), tk("x2", 1, 1401, 600), tk("x3", 3, 100, 600)]}, ["defect"]),
+]
+TP_RECIPES = [
+    {"operator": "cmp_swap", "params": {"from": "GtE", "to": "Gt", "involves": ["sla", "age"]}, "description_private": "Breach test age >= sla becomes >, missing the ticket exactly at its allowance."},
+    {"operator": "cmp_swap", "params": {"from": "LtE", "to": "Lt", "involves": ["sla", "age"]}, "description_private": "Breach test sla <= age becomes <."},
+    {"operator": "cmp_swap", "params": {"from": "Lt", "to": "LtE", "involves": ["sla", "age"]}, "description_private": "Fresh test age < sla becomes <=."},
+    {"operator": "cmp_swap", "params": {"from": "Gt", "to": "GtE", "involves": ["sla", "age"]}, "description_private": "Fresh test sla > age becomes >=."},
+    {"operator": "prepared_variant", "params": {}, "variant_code": TP_VARIANT, "description_private": "Reference with the SLA boundary defect (kept for publication validation only)."},
+]
+TP_SIGNALS = [
+    {"label": "SLA boundary / breached definition", "pattern": r"breach|>=|at least|exact(ly)?|boundary|sla"},
+    {"label": "severity ordering", "pattern": r"severity"},
+    {"label": "tier ordering", "pattern": r"tier|gold|silver"},
+    {"label": "oldest first", "pattern": r"created|oldest|older|age"},
+    {"label": "id tie-break", "pattern": r"\bid\b|tie|string order"},
+    {"label": "empty input", "pattern": r"empty|no tickets"},
+]
+
+
 def expected(ref_src: str, tests: list[dict]):
     ns: dict = {}
     exec(compile(ref_src, "<reference>", "exec"), ns)  # trusted, authored reference only
@@ -334,6 +591,9 @@ CHALLENGES = [
     ("inventory-reservation", "Inventory Reservation", "medium", INV_STATEMENT, INV_REF, INV_TESTS, INV_RECIPES, rubric(r"accepted|remaining_stock", INV_SIGNALS)),
     ("rate-limiter", "Event-Window Rate Limiter", "easy", RL_STATEMENT, RL_REF, RL_TESTS, RL_RECIPES, rubric(r"count|allowed|remaining", RL_SIGNALS)),
     ("ticket-routing", "Support Ticket Routing", "medium", TR_STATEMENT, TR_REF, TR_TESTS, TR_RECIPES, rubric(r"\border\b|ids", TR_SIGNALS)),
+    ("inventory-ledger", "Inventory Ledger Reconciliation", "medium", IL_STATEMENT, IL_REF, IL_TESTS, IL_RECIPES, rubric(r"balances|negative_skus|movements_applied", IL_SIGNALS)),
+    ("api-usage-log", "API Usage Log Analysis", "easy", AU_STATEMENT, AU_REF, AU_TESTS, AU_RECIPES, rubric(r"total_requests|by_key|slowest_ms", AU_SIGNALS)),
+    ("ticket-priority", "Support Ticket Prioritisation", "hard", TP_STATEMENT, TP_REF, TP_TESTS, TP_RECIPES, rubric(r"\border\b|breached", TP_SIGNALS)),
 ]
 
 if __name__ == "__main__":
@@ -344,7 +604,7 @@ if __name__ == "__main__":
                "statement_md": stmt, "starter_code": 'def solve(payload):\n    """Implement the contract from the challenge statement."""\n    raise NotImplementedError\n',
                "contract": {"function": "solve", "input": "JSON object", "output": "JSON-serialisable dict", "comparison": "strict JSON equality"},
                "time_limit_s": 2700, "token_budget": 15000, "warn_thresholds": [0.7, 0.9],
-               "ai_policy": {"BUILD": True, "DEBUG": True}, "debug_policy": {"mode": "mutate_accepted_code", "fallback": "prepared_variant"},
+               "ai_policy": {"BUILD": True, "DEBUG": False}, "debug_policy": {"mode": "mutate_accepted_code", "fallback": "technical_review"},
                "rubric_version": "forgeiq-rubric-1", "rubric": rub, "tests": tests, "reference_code": ref, "bug_recipes": recipes}
         (ROOT / "challenges" / f"{slug}.json").write_text(json.dumps(doc, indent=1) + "\n")
     # hand-checked key cases
@@ -360,4 +620,13 @@ if __name__ == "__main__":
     assert next(t for t in tr["tests"] if t["key"] == "P1")["expected"] == {"order": ["c", "b", "a"]}
     inv = json.loads((ROOT / "challenges/inventory-reservation.json").read_text())
     assert next(t for t in inv["tests"] if t["key"] == "P1")["expected"] == {"accepted": False, "remaining_stock": {"A": 5, "B": 2}}
+    assert by[("BUILD", "H8")] == {"net_paise": 400, "count": 1, "transaction_ids": ["S3"]}
+    assert by[("BUILD", "H9")] == {"net_paise": 300, "count": 2, "transaction_ids": ["N1", "N2"]}
+    assert by[("BUILD", "H11")]["net_paise"] == 10**16 > 2**53 and by[("BUILD", "H11")]["count"] == 10000 and by[("BUILD", "H11")]["transaction_ids"][:2] == ["TX00000", "TX00001"]
+    load = lambda n: {t["key"]: t["expected"] for t in json.loads((ROOT / f"challenges/{n}.json").read_text())["tests"]}
+    assert load("inventory-ledger")["P1"] == {"balances": {"A": 6, "B": -2}, "negative_skus": ["B"], "movements_applied": 2}
+    assert load("api-usage-log")["P1"] == {"total_requests": 2, "by_key": [{"api_key": "k1", "requests": 2, "errors": 1}], "slowest_ms": 90}
+    assert load("api-usage-log")["D1"] == {"total_requests": 1, "by_key": [{"api_key": "k1", "requests": 1, "errors": 0}], "slowest_ms": 10}
+    assert load("ticket-priority")["P1"] == {"order": ["b", "a", "c"], "breached": ["b"], "breached_count": 1}
+    assert load("ticket-priority")["D1"] == {"order": ["late", "fresh"], "breached": ["late"], "breached_count": 1}
     print("challenge fixtures written:", [c[0] for c in CHALLENGES])

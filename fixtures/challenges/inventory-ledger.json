@@ -1,0 +1,832 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "inventory-ledger",
+ "title": "Inventory Ledger Reconciliation",
+ "difficulty": "medium",
+ "language": "python",
+ "statement_md": "# Inventory Ledger Reconciliation\n\n**Business context.** A warehouse keeps an opening stock count and a ledger of stock movements. Finance needs the reconciled balance of every SKU as of a given ledger position.\n\nImplement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.\n\n**Input**\n- `opening` \u2014 object mapping SKU (string) to an integer opening quantity.\n- `as_of_seq` \u2014 integer ledger position.\n- `movements` \u2014 list (0 to 5,000 items) of objects with `id` (string), `sku` (string), `type` (`\"IN\"`, `\"OUT\"` or `\"ADJUST\"`), `qty` (integer; positive for IN and OUT, signed for ADJUST) and `seq` (integer).\n\n**Rules**\n1. Apply only movements whose `seq <= as_of_seq` (a movement exactly at `as_of_seq` is applied).\n2. Apply each movement `id` once. A repeated `id` is the same record delivered twice.\n3. `IN` adds `qty`, `OUT` subtracts `qty`, `ADJUST` adds the signed `qty`.\n4. A SKU that is not in `opening` starts at 0.\n\n**Output**\n`{\"balances\": {<sku>: <int>, ...}, \"negative_skus\": [<str>, ...], \"movements_applied\": <int>}`. `balances` contains every SKU from `opening` and every SKU touched by an applied movement. `negative_skus` lists SKUs whose balance is below zero, sorted in plain string order.\n\n**Example**\nInput: `{\"opening\":{\"A\":10},\"as_of_seq\":3,\"movements\":[{\"id\":\"m1\",\"sku\":\"A\",\"type\":\"OUT\",\"qty\":4,\"seq\":1},{\"id\":\"m2\",\"sku\":\"B\",\"type\":\"OUT\",\"qty\":2,\"seq\":3},{\"id\":\"m3\",\"sku\":\"A\",\"type\":\"IN\",\"qty\":9,\"seq\":4}]}`\nOutput: `{\"balances\":{\"A\":6,\"B\":-2},\"negative_skus\":[\"B\"],\"movements_applied\":2}`\n\nInputs always satisfy this schema. Only the returned JSON is assessed.\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the challenge statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": false
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "technical_review"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 8,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Concise but complete: objective, key constraints and a verification reference."
+    },
+    {
+     "prompt": "write the code",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, constraints or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "as-of boundary / inclusive",
+     "pattern": "inclusive|<=|at or before|exact(ly)? at|boundary|as[_ -]of"
+    },
+    {
+     "label": "duplicate ids once",
+     "pattern": "once|duplicat|dedup|unique|repeated"
+    },
+    {
+     "label": "movement types",
+     "pattern": "\\bIN\\b|\\bOUT\\b|ADJUST|signed"
+    },
+    {
+     "label": "unknown SKU starts at zero",
+     "pattern": "unknown|not in opening|starts? at (0|zero)|missing sku"
+    },
+    {
+     "label": "negative balances sorted",
+     "pattern": "negative|below zero|sort"
+    },
+    {
+     "label": "empty input",
+     "pattern": "empty|no movements"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "balances|negative_skus|movements_applied"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example: boundary applied, later movement ignored",
+   "input": {
+    "opening": {
+     "A": 10
+    },
+    "as_of_seq": 3,
+    "movements": [
+     {
+      "id": "m1",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 4,
+      "seq": 1
+     },
+     {
+      "id": "m2",
+      "sku": "B",
+      "type": "OUT",
+      "qty": 2,
+      "seq": 3
+     },
+     {
+      "id": "m3",
+      "sku": "A",
+      "type": "IN",
+      "qty": 9,
+      "seq": 4
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 6,
+     "B": -2
+    },
+    "negative_skus": [
+     "B"
+    ],
+    "movements_applied": 2
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "No movements",
+   "input": {
+    "opening": {
+     "A": 1,
+     "B": 0
+    },
+    "as_of_seq": 10,
+    "movements": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 1,
+     "B": 0
+    },
+    "negative_skus": [],
+    "movements_applied": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "IN, OUT and signed ADJUST",
+   "input": {
+    "opening": {
+     "A": 5
+    },
+    "as_of_seq": 9,
+    "movements": [
+     {
+      "id": "a",
+      "sku": "A",
+      "type": "IN",
+      "qty": 3,
+      "seq": 1
+     },
+     {
+      "id": "b",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 2,
+      "seq": 2
+     },
+     {
+      "id": "c",
+      "sku": "A",
+      "type": "ADJUST",
+      "qty": -4,
+      "seq": 3
+     },
+     {
+      "id": "d",
+      "sku": "A",
+      "type": "ADJUST",
+      "qty": 1,
+      "seq": 4
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 3
+    },
+    "negative_skus": [],
+    "movements_applied": 4
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Duplicate movement ids are applied once",
+   "input": {
+    "opening": {
+     "A": 0
+    },
+    "as_of_seq": 9,
+    "movements": [
+     {
+      "id": "x",
+      "sku": "A",
+      "type": "IN",
+      "qty": 5,
+      "seq": 1
+     },
+     {
+      "id": "x",
+      "sku": "A",
+      "type": "IN",
+      "qty": 5,
+      "seq": 1
+     },
+     {
+      "id": "y",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 1,
+      "seq": 2
+     },
+     {
+      "id": "y",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 1,
+      "seq": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 4
+    },
+    "negative_skus": [],
+    "movements_applied": 2
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Unknown SKU starts at zero",
+   "input": {
+    "opening": {
+     "A": 2
+    },
+    "as_of_seq": 5,
+    "movements": [
+     {
+      "id": "n1",
+      "sku": "NEW",
+      "type": "IN",
+      "qty": 7,
+      "seq": 1
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 2,
+     "NEW": 7
+    },
+    "negative_skus": [],
+    "movements_applied": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Several negative SKUs, sorted",
+   "input": {
+    "opening": {
+     "B": 1,
+     "A": 1,
+     "C": 9
+    },
+    "as_of_seq": 5,
+    "movements": [
+     {
+      "id": "o1",
+      "sku": "B",
+      "type": "OUT",
+      "qty": 3,
+      "seq": 1
+     },
+     {
+      "id": "o2",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 2,
+      "seq": 2
+     },
+     {
+      "id": "o3",
+      "sku": "A10",
+      "type": "OUT",
+      "qty": 1,
+      "seq": 3
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "B": -2,
+     "A": -1,
+     "C": 9,
+     "A10": -1
+    },
+    "negative_skus": [
+     "A",
+     "A10",
+     "B"
+    ],
+    "movements_applied": 3
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Everything after the position",
+   "input": {
+    "opening": {
+     "A": 4
+    },
+    "as_of_seq": 0,
+    "movements": [
+     {
+      "id": "l1",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 4,
+      "seq": 1
+     },
+     {
+      "id": "l2",
+      "sku": "Z",
+      "type": "IN",
+      "qty": 1,
+      "seq": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 4
+    },
+    "negative_skus": [],
+    "movements_applied": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "Empty opening and empty ledger",
+   "input": {
+    "opening": {},
+    "as_of_seq": 1,
+    "movements": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {},
+    "negative_skus": [],
+    "movements_applied": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "Balance of exactly zero is not negative",
+   "input": {
+    "opening": {
+     "A": 3
+    },
+    "as_of_seq": 7,
+    "movements": [
+     {
+      "id": "z1",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 3,
+      "seq": 7
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 0
+    },
+    "negative_skus": [],
+    "movements_applied": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H7",
+   "name": "Negative positions and unordered ledger",
+   "input": {
+    "opening": {
+     "A": 1
+    },
+    "as_of_seq": -2,
+    "movements": [
+     {
+      "id": "q3",
+      "sku": "A",
+      "type": "IN",
+      "qty": 4,
+      "seq": -1
+     },
+     {
+      "id": "q1",
+      "sku": "A",
+      "type": "IN",
+      "qty": 1,
+      "seq": -9
+     },
+     {
+      "id": "q2",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 5,
+      "seq": -2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": -3
+    },
+    "negative_skus": [
+     "A"
+    ],
+    "movements_applied": 2
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Movement exactly at the position is applied",
+   "input": {
+    "opening": {
+     "A": 10
+    },
+    "as_of_seq": 5,
+    "movements": [
+     {
+      "id": "d1",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 4,
+      "seq": 5
+     },
+     {
+      "id": "d2",
+      "sku": "A",
+      "type": "IN",
+      "qty": 1,
+      "seq": 2
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 7
+    },
+    "negative_skus": [],
+    "movements_applied": 2
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Before and after the position",
+   "input": {
+    "opening": {
+     "A": 10
+    },
+    "as_of_seq": 5,
+    "movements": [
+     {
+      "id": "e1",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 1,
+      "seq": 1
+     },
+     {
+      "id": "e2",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 9,
+      "seq": 6
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 9
+    },
+    "negative_skus": [],
+    "movements_applied": 1
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Duplicates away from the boundary",
+   "input": {
+    "opening": {
+     "A": 0
+    },
+    "as_of_seq": 50,
+    "movements": [
+     {
+      "id": "f1",
+      "sku": "A",
+      "type": "IN",
+      "qty": 2,
+      "seq": 1
+     },
+     {
+      "id": "f1",
+      "sku": "A",
+      "type": "IN",
+      "qty": 2,
+      "seq": 1
+     },
+     {
+      "id": "f2",
+      "sku": "B",
+      "type": "OUT",
+      "qty": 1,
+      "seq": 3
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 2,
+     "B": -1
+    },
+    "negative_skus": [
+     "B"
+    ],
+    "movements_applied": 2
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "Empty ledger",
+   "input": {
+    "opening": {
+     "A": 7
+    },
+    "as_of_seq": 5,
+    "movements": []
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 7
+    },
+    "negative_skus": [],
+    "movements_applied": 0
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D5",
+   "name": "Boundary movement creates a negative SKU",
+   "input": {
+    "opening": {
+     "A": 1
+    },
+    "as_of_seq": 8,
+    "movements": [
+     {
+      "id": "g1",
+      "sku": "B",
+      "type": "OUT",
+      "qty": 2,
+      "seq": 8
+     },
+     {
+      "id": "g2",
+      "sku": "A",
+      "type": "IN",
+      "qty": 1,
+      "seq": 7
+     },
+     {
+      "id": "g3",
+      "sku": "A",
+      "type": "OUT",
+      "qty": 9,
+      "seq": 9
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "balances": {
+     "A": 2,
+     "B": -2
+    },
+    "negative_skus": [
+     "B"
+    ],
+    "movements_applied": 2
+   }
+  }
+ ],
+ "reference_code": "def solve(payload):\n    as_of = payload[\"as_of_seq\"]\n    balances = dict(payload[\"opening\"])\n    seen = set()\n    applied = 0\n    for move in payload[\"movements\"]:\n        if move[\"seq\"] > as_of:\n            continue\n        if move[\"id\"] in seen:\n            continue\n        seen.add(move[\"id\"])\n        qty = move[\"qty\"]\n        if move[\"type\"] == \"OUT\":\n            qty = -qty\n        balances[move[\"sku\"]] = balances.get(move[\"sku\"], 0) + qty\n        applied += 1\n    negative = sorted(sku for sku in balances if balances[sku] < 0)\n    return {\"balances\": balances, \"negative_skus\": negative, \"movements_applied\": applied}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "as_of",
+     "seq"
+    ]
+   },
+   "description_private": "Skip test seq > as_of becomes >=, dropping the movement exactly at the position."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "LtE",
+    "to": "Lt",
+    "involves": [
+     "as_of",
+     "seq"
+    ]
+   },
+   "description_private": "Apply test seq <= as_of becomes <."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "GtE",
+    "to": "Gt",
+    "involves": [
+     "as_of",
+     "seq"
+    ]
+   },
+   "description_private": "Apply test as_of >= seq becomes >."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Lt",
+    "to": "LtE",
+    "involves": [
+     "as_of",
+     "seq"
+    ]
+   },
+   "description_private": "Skip test as_of < seq becomes <=."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "def solve(payload):\n    as_of = payload[\"as_of_seq\"]\n    balances = dict(payload[\"opening\"])\n    seen = set()\n    applied = 0\n    for move in payload[\"movements\"]:\n        if move[\"seq\"] >= as_of:\n            continue\n        if move[\"id\"] in seen:\n            continue\n        seen.add(move[\"id\"])\n        qty = move[\"qty\"]\n        if move[\"type\"] == \"OUT\":\n            qty = -qty\n        balances[move[\"sku\"]] = balances.get(move[\"sku\"], 0) + qty\n        applied += 1\n    negative = sorted(sku for sku in balances if balances[sku] < 0)\n    return {\"balances\": balances, \"negative_skus\": negative, \"movements_applied\": applied}\n",
+   "description_private": "Reference with the as-of boundary defect (kept for publication validation only)."
+  }
+ ]
+}

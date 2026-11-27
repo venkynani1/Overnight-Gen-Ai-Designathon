@@ -43,7 +43,7 @@ def test_hidden_inputs_and_answers_never_reach_the_candidate(admin):
         for marker in HIDDEN_MARKERS:
             assert marker not in body, f"hidden marker {marker} leaked via {name}"
     data = json.loads(surfaces["run"])
-    assert data["hidden_aggregate"] == {"passed": 0, "total": 6} and "hidden" not in data and "passed_weight" not in data
+    assert data["hidden_aggregate"] == {"passed": 0, "total": 11} and "hidden" not in data and "passed_weight" not in data
     assert "LEAK-STDOUT" in surfaces["run"]  # public tests still give full detail
     # reference solution, bug recipes and private tests are not reachable by candidates
     assert cand.get("/api/challenges").status_code == 403

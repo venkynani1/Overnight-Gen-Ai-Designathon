@@ -112,7 +112,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await shot(page, "06-prompt-count-and-note");
   await page.getByRole("button", { name: /Check submission/ }).click();
   await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText(/6 of 6/)).toBeVisible();
+  await expect(page.getByText(/11 of 11/)).toBeVisible();
 
   // ---- reproducible bug injection and debugging
   await page.getByRole("button", { name: "Enter the debug round" }).click();

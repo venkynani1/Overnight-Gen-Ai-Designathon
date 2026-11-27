@@ -1,0 +1,3009 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "api-usage-log",
+ "title": "API Usage Log Analysis",
+ "difficulty": "easy",
+ "language": "python",
+ "statement_md": "# API Usage Log Analysis\n\n**Business context.** A platform team bills and monitors customers from API gateway logs. They need a per-key usage summary for one reporting window.\n\nImplement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.\n\n**Input**\n- `window_start_s`, `window_end_s` \u2014 integers with `window_start_s <= window_end_s`.\n- `records` \u2014 list (0 to 20,000 items) of objects with `api_key` (string), `endpoint` (string), `status` (integer HTTP status), `latency_ms` (non-negative integer) and `ts_s` (integer).\n\n**Rules**\n1. Include a record only when `window_start_s <= ts_s < window_end_s`. The start is inclusive and the end is exclusive.\n2. For every `api_key` with at least one included record, count `requests` and `errors`. An error is a record whose `status` is 500 or higher.\n3. `slowest_ms` is the largest `latency_ms` among included records, or `null` when nothing is included.\n\n**Output**\n`{\"total_requests\": <int>, \"by_key\": [{\"api_key\": <str>, \"requests\": <int>, \"errors\": <int>}, ...], \"slowest_ms\": <int or null>}`. Sort `by_key` by `requests` descending, then by `api_key` in plain string order.\n\n**Example**\nInput: `{\"window_start_s\":100,\"window_end_s\":200,\"records\":[{\"api_key\":\"k1\",\"endpoint\":\"/v1/orders\",\"status\":200,\"latency_ms\":30,\"ts_s\":100},{\"api_key\":\"k1\",\"endpoint\":\"/v1/orders\",\"status\":503,\"latency_ms\":90,\"ts_s\":150},{\"api_key\":\"k2\",\"endpoint\":\"/v1/orders\",\"status\":200,\"latency_ms\":400,\"ts_s\":200}]}`\nOutput: `{\"total_requests\":2,\"by_key\":[{\"api_key\":\"k1\",\"requests\":2,\"errors\":1}],\"slowest_ms\":90}`\n\nInputs always satisfy this schema. Only the returned JSON is assessed.\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the challenge statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": false
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "technical_review"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 8,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Concise but complete: objective, key constraints and a verification reference."
+    },
+    {
+     "prompt": "write the code",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, constraints or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "window boundaries (inclusive start, exclusive end)",
+     "pattern": "inclusive|exclusive|<=|>=|half[- ]open|boundary|window_(start|end)|exactly at"
+    },
+    {
+     "label": "error definition",
+     "pattern": "5xx|500|error"
+    },
+    {
+     "label": "ordering rule",
+     "pattern": "sort|descending|order|tie"
+    },
+    {
+     "label": "slowest / null when empty",
+     "pattern": "slowest|latency|null|None"
+    },
+    {
+     "label": "per-key aggregation",
+     "pattern": "per[- ]key|api_key|group|count"
+    },
+    {
+     "label": "empty input",
+     "pattern": "empty|no records"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "total_requests|by_key|slowest_ms"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example: inclusive start, exclusive end",
+   "input": {
+    "window_start_s": 100,
+    "window_end_s": 200,
+    "records": [
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 30,
+      "ts_s": 100
+     },
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 503,
+      "latency_ms": 90,
+      "ts_s": 150
+     },
+     {
+      "api_key": "k2",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 400,
+      "ts_s": 200
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 2,
+    "by_key": [
+     {
+      "api_key": "k1",
+      "requests": 2,
+      "errors": 1
+     }
+    ],
+    "slowest_ms": 90
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "No records",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 10,
+    "records": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 0,
+    "by_key": [],
+    "slowest_ms": null
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "Ordering by requests then key",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 100,
+    "records": [
+     {
+      "api_key": "b",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 1
+     },
+     {
+      "api_key": "a",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 2,
+      "ts_s": 2
+     },
+     {
+      "api_key": "c",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 3,
+      "ts_s": 3
+     },
+     {
+      "api_key": "c",
+      "endpoint": "/v1/orders",
+      "status": 404,
+      "latency_ms": 4,
+      "ts_s": 4
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 4,
+    "by_key": [
+     {
+      "api_key": "c",
+      "requests": 2,
+      "errors": 0
+     },
+     {
+      "api_key": "a",
+      "requests": 1,
+      "errors": 0
+     },
+     {
+      "api_key": "b",
+      "requests": 1,
+      "errors": 0
+     }
+    ],
+    "slowest_ms": 4
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Nothing inside the window gives null",
+   "input": {
+    "window_start_s": 50,
+    "window_end_s": 60,
+    "records": [
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 9,
+      "ts_s": 49
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 9,
+      "ts_s": 60
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 0,
+    "by_key": [],
+    "slowest_ms": null
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Only 5xx statuses are errors",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 100,
+    "records": [
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 499,
+      "latency_ms": 1,
+      "ts_s": 1
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 500,
+      "latency_ms": 1,
+      "ts_s": 2
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 599,
+      "latency_ms": 1,
+      "ts_s": 3
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 404,
+      "latency_ms": 1,
+      "ts_s": 4
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 5
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 5,
+    "by_key": [
+     {
+      "api_key": "k",
+      "requests": 5,
+      "errors": 2
+     }
+    ],
+    "slowest_ms": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Empty window (start equals end)",
+   "input": {
+    "window_start_s": 5,
+    "window_end_s": 5,
+    "records": [
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 5
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 0,
+    "by_key": [],
+    "slowest_ms": null
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Zero latency is a valid slowest value",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 10,
+    "records": [
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 0,
+      "ts_s": 1
+     },
+     {
+      "api_key": "j",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 0,
+      "ts_s": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 2,
+    "by_key": [
+     {
+      "api_key": "j",
+      "requests": 1,
+      "errors": 0
+     },
+     {
+      "api_key": "k",
+      "requests": 1,
+      "errors": 0
+     }
+    ],
+    "slowest_ms": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "String order of keys: K10 before K2",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 10,
+    "records": [
+     {
+      "api_key": "K2",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 1
+     },
+     {
+      "api_key": "K10",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 1
+     },
+     {
+      "api_key": "K1",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 1
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 3,
+    "by_key": [
+     {
+      "api_key": "K1",
+      "requests": 1,
+      "errors": 0
+     },
+     {
+      "api_key": "K10",
+      "requests": 1,
+      "errors": 0
+     },
+     {
+      "api_key": "K2",
+      "requests": 1,
+      "errors": 0
+     }
+    ],
+    "slowest_ms": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "Negative timestamps",
+   "input": {
+    "window_start_s": -10,
+    "window_end_s": -5,
+    "records": [
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 7,
+      "ts_s": -10
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 500,
+      "latency_ms": 8,
+      "ts_s": -6
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 99,
+      "ts_s": -5
+     },
+     {
+      "api_key": "k",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 99,
+      "ts_s": -11
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 2,
+    "by_key": [
+     {
+      "api_key": "k",
+      "requests": 2,
+      "errors": 1
+     }
+    ],
+    "slowest_ms": 8
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H7",
+   "name": "Many keys and mixed endpoints",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 1000,
+    "records": [
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 0,
+      "ts_s": 0
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 1
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 2,
+      "ts_s": 2
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 3,
+      "ts_s": 3
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 4,
+      "ts_s": 4
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 5,
+      "ts_s": 5
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 6,
+      "ts_s": 6
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 7,
+      "ts_s": 7
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 8,
+      "ts_s": 8
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 9,
+      "ts_s": 9
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 10,
+      "ts_s": 10
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 11,
+      "ts_s": 11
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 12,
+      "ts_s": 12
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 13,
+      "ts_s": 13
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 14,
+      "ts_s": 14
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 15,
+      "ts_s": 15
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 16,
+      "ts_s": 16
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 17,
+      "ts_s": 17
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 18,
+      "ts_s": 18
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 19,
+      "ts_s": 19
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 20,
+      "ts_s": 20
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 21,
+      "ts_s": 21
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 22,
+      "ts_s": 22
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 23,
+      "ts_s": 23
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 24,
+      "ts_s": 24
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 25,
+      "ts_s": 25
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 26,
+      "ts_s": 26
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 27,
+      "ts_s": 27
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 28,
+      "ts_s": 28
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 29,
+      "ts_s": 29
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 30,
+      "ts_s": 30
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 31,
+      "ts_s": 31
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 32,
+      "ts_s": 32
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 33,
+      "ts_s": 33
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 34,
+      "ts_s": 34
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 35,
+      "ts_s": 35
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 36,
+      "ts_s": 36
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 37,
+      "ts_s": 37
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 38,
+      "ts_s": 38
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 39,
+      "ts_s": 39
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 40,
+      "ts_s": 40
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 41,
+      "ts_s": 41
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 42,
+      "ts_s": 42
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 43,
+      "ts_s": 43
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 44,
+      "ts_s": 44
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 45,
+      "ts_s": 45
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 46,
+      "ts_s": 46
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 47,
+      "ts_s": 47
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 48,
+      "ts_s": 48
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 49,
+      "ts_s": 49
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 50,
+      "ts_s": 50
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 51,
+      "ts_s": 51
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 52,
+      "ts_s": 52
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 53,
+      "ts_s": 53
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 54,
+      "ts_s": 54
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 55,
+      "ts_s": 55
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 56,
+      "ts_s": 56
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 57,
+      "ts_s": 57
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 58,
+      "ts_s": 58
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 59,
+      "ts_s": 59
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 60,
+      "ts_s": 60
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 61,
+      "ts_s": 61
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 62,
+      "ts_s": 62
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 63,
+      "ts_s": 63
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 64,
+      "ts_s": 64
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 65,
+      "ts_s": 65
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 66,
+      "ts_s": 66
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 67,
+      "ts_s": 67
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 68,
+      "ts_s": 68
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 69,
+      "ts_s": 69
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 70,
+      "ts_s": 70
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 71,
+      "ts_s": 71
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 72,
+      "ts_s": 72
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 73,
+      "ts_s": 73
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 74,
+      "ts_s": 74
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 75,
+      "ts_s": 75
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 76,
+      "ts_s": 76
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 77,
+      "ts_s": 77
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 78,
+      "ts_s": 78
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 79,
+      "ts_s": 79
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 80,
+      "ts_s": 80
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 81,
+      "ts_s": 81
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 82,
+      "ts_s": 82
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 83,
+      "ts_s": 83
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 84,
+      "ts_s": 84
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 85,
+      "ts_s": 85
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 86,
+      "ts_s": 86
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 87,
+      "ts_s": 87
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 88,
+      "ts_s": 88
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 89,
+      "ts_s": 89
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 90,
+      "ts_s": 90
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 91,
+      "ts_s": 91
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 92,
+      "ts_s": 92
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 93,
+      "ts_s": 93
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 94,
+      "ts_s": 94
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 95,
+      "ts_s": 95
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 96,
+      "ts_s": 96
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 97,
+      "ts_s": 97
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 98,
+      "ts_s": 98
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 99,
+      "ts_s": 99
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 100,
+      "ts_s": 100
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 101,
+      "ts_s": 101
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 102,
+      "ts_s": 102
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 103,
+      "ts_s": 103
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 104,
+      "ts_s": 104
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 105,
+      "ts_s": 105
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 106,
+      "ts_s": 106
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 107,
+      "ts_s": 107
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 108,
+      "ts_s": 108
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 109,
+      "ts_s": 109
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 110,
+      "ts_s": 110
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 111,
+      "ts_s": 111
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 112,
+      "ts_s": 112
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 113,
+      "ts_s": 113
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 114,
+      "ts_s": 114
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 115,
+      "ts_s": 115
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 116,
+      "ts_s": 116
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 117,
+      "ts_s": 117
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 118,
+      "ts_s": 118
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 119,
+      "ts_s": 119
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 120,
+      "ts_s": 120
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 121,
+      "ts_s": 121
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 122,
+      "ts_s": 122
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 123,
+      "ts_s": 123
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 124,
+      "ts_s": 124
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 125,
+      "ts_s": 125
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 126,
+      "ts_s": 126
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 127,
+      "ts_s": 127
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 128,
+      "ts_s": 128
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 129,
+      "ts_s": 129
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 130,
+      "ts_s": 130
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 131,
+      "ts_s": 131
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 132,
+      "ts_s": 132
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 133,
+      "ts_s": 133
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 134,
+      "ts_s": 134
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 135,
+      "ts_s": 135
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 136,
+      "ts_s": 136
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 137,
+      "ts_s": 137
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 138,
+      "ts_s": 138
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 139,
+      "ts_s": 139
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 140,
+      "ts_s": 140
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 141,
+      "ts_s": 141
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 142,
+      "ts_s": 142
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 143,
+      "ts_s": 143
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 144,
+      "ts_s": 144
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 145,
+      "ts_s": 145
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 146,
+      "ts_s": 146
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 147,
+      "ts_s": 147
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 148,
+      "ts_s": 148
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 149,
+      "ts_s": 149
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 150,
+      "ts_s": 150
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 151,
+      "ts_s": 151
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 152,
+      "ts_s": 152
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 153,
+      "ts_s": 153
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 154,
+      "ts_s": 154
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 155,
+      "ts_s": 155
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 156,
+      "ts_s": 156
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 157,
+      "ts_s": 157
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 158,
+      "ts_s": 158
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 159,
+      "ts_s": 159
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 160,
+      "ts_s": 160
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 161,
+      "ts_s": 161
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 162,
+      "ts_s": 162
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 163,
+      "ts_s": 163
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 164,
+      "ts_s": 164
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 165,
+      "ts_s": 165
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 166,
+      "ts_s": 166
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 167,
+      "ts_s": 167
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 168,
+      "ts_s": 168
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 169,
+      "ts_s": 169
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 170,
+      "ts_s": 170
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 171,
+      "ts_s": 171
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 172,
+      "ts_s": 172
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 173,
+      "ts_s": 173
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 174,
+      "ts_s": 174
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 175,
+      "ts_s": 175
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 176,
+      "ts_s": 176
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 177,
+      "ts_s": 177
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 178,
+      "ts_s": 178
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 179,
+      "ts_s": 179
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 180,
+      "ts_s": 180
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 181,
+      "ts_s": 181
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 182,
+      "ts_s": 182
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 183,
+      "ts_s": 183
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 184,
+      "ts_s": 184
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 185,
+      "ts_s": 185
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 186,
+      "ts_s": 186
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 187,
+      "ts_s": 187
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 188,
+      "ts_s": 188
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 189,
+      "ts_s": 189
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 190,
+      "ts_s": 190
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 191,
+      "ts_s": 191
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 192,
+      "ts_s": 192
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 193,
+      "ts_s": 193
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 194,
+      "ts_s": 194
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 195,
+      "ts_s": 195
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 196,
+      "ts_s": 196
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 197,
+      "ts_s": 197
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 198,
+      "ts_s": 198
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 199,
+      "ts_s": 199
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 200,
+      "ts_s": 200
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 201,
+      "ts_s": 201
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 202,
+      "ts_s": 202
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 203,
+      "ts_s": 203
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 204,
+      "ts_s": 204
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 205,
+      "ts_s": 205
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 206,
+      "ts_s": 206
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 207,
+      "ts_s": 207
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 208,
+      "ts_s": 208
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 209,
+      "ts_s": 209
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 210,
+      "ts_s": 210
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 211,
+      "ts_s": 211
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 212,
+      "ts_s": 212
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 213,
+      "ts_s": 213
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 214,
+      "ts_s": 214
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 215,
+      "ts_s": 215
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 216,
+      "ts_s": 216
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 217,
+      "ts_s": 217
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 218,
+      "ts_s": 218
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 219,
+      "ts_s": 219
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 220,
+      "ts_s": 220
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 221,
+      "ts_s": 221
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 222,
+      "ts_s": 222
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 223,
+      "ts_s": 223
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 224,
+      "ts_s": 224
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 225,
+      "ts_s": 225
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 226,
+      "ts_s": 226
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 227,
+      "ts_s": 227
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 228,
+      "ts_s": 228
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 229,
+      "ts_s": 229
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 230,
+      "ts_s": 230
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 231,
+      "ts_s": 231
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 232,
+      "ts_s": 232
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 233,
+      "ts_s": 233
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 234,
+      "ts_s": 234
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 235,
+      "ts_s": 235
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 236,
+      "ts_s": 236
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 237,
+      "ts_s": 237
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 238,
+      "ts_s": 238
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 239,
+      "ts_s": 239
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 240,
+      "ts_s": 240
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 241,
+      "ts_s": 241
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 242,
+      "ts_s": 242
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 243,
+      "ts_s": 243
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 244,
+      "ts_s": 244
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 245,
+      "ts_s": 245
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 246,
+      "ts_s": 246
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 247,
+      "ts_s": 247
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 248,
+      "ts_s": 248
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 249,
+      "ts_s": 249
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 250,
+      "ts_s": 250
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 251,
+      "ts_s": 251
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 252,
+      "ts_s": 252
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 253,
+      "ts_s": 253
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 254,
+      "ts_s": 254
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 255,
+      "ts_s": 255
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 256,
+      "ts_s": 256
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 257,
+      "ts_s": 257
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 258,
+      "ts_s": 258
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 259,
+      "ts_s": 259
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 260,
+      "ts_s": 260
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 261,
+      "ts_s": 261
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 262,
+      "ts_s": 262
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 263,
+      "ts_s": 263
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 264,
+      "ts_s": 264
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 265,
+      "ts_s": 265
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 266,
+      "ts_s": 266
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 267,
+      "ts_s": 267
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 268,
+      "ts_s": 268
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 269,
+      "ts_s": 269
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 270,
+      "ts_s": 270
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 271,
+      "ts_s": 271
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 272,
+      "ts_s": 272
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 273,
+      "ts_s": 273
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 274,
+      "ts_s": 274
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 275,
+      "ts_s": 275
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 276,
+      "ts_s": 276
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 277,
+      "ts_s": 277
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 278,
+      "ts_s": 278
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 279,
+      "ts_s": 279
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 280,
+      "ts_s": 280
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 281,
+      "ts_s": 281
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 282,
+      "ts_s": 282
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 283,
+      "ts_s": 283
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 284,
+      "ts_s": 284
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 285,
+      "ts_s": 285
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 286,
+      "ts_s": 286
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 287,
+      "ts_s": 287
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 288,
+      "ts_s": 288
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 289,
+      "ts_s": 289
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 290,
+      "ts_s": 290
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 291,
+      "ts_s": 291
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 292,
+      "ts_s": 292
+     },
+     {
+      "api_key": "key6",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 293,
+      "ts_s": 293
+     },
+     {
+      "api_key": "key0",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 294,
+      "ts_s": 294
+     },
+     {
+      "api_key": "key1",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 295,
+      "ts_s": 295
+     },
+     {
+      "api_key": "key2",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 296,
+      "ts_s": 296
+     },
+     {
+      "api_key": "key3",
+      "endpoint": "/v1/items",
+      "status": 500,
+      "latency_ms": 297,
+      "ts_s": 297
+     },
+     {
+      "api_key": "key4",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 298,
+      "ts_s": 298
+     },
+     {
+      "api_key": "key5",
+      "endpoint": "/v1/items",
+      "status": 200,
+      "latency_ms": 299,
+      "ts_s": 299
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 300,
+    "by_key": [
+     {
+      "api_key": "key0",
+      "requests": 43,
+      "errors": 4
+     },
+     {
+      "api_key": "key1",
+      "requests": 43,
+      "errors": 4
+     },
+     {
+      "api_key": "key2",
+      "requests": 43,
+      "errors": 4
+     },
+     {
+      "api_key": "key3",
+      "requests": 43,
+      "errors": 4
+     },
+     {
+      "api_key": "key4",
+      "requests": 43,
+      "errors": 4
+     },
+     {
+      "api_key": "key5",
+      "requests": 43,
+      "errors": 4
+     },
+     {
+      "api_key": "key6",
+      "requests": 42,
+      "errors": 4
+     }
+    ],
+    "slowest_ms": 299
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Record exactly at the window end is excluded",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 60,
+    "records": [
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 10,
+      "ts_s": 59
+     },
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 500,
+      "latency_ms": 999,
+      "ts_s": 60
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 1,
+    "by_key": [
+     {
+      "api_key": "k1",
+      "requests": 1,
+      "errors": 0
+     }
+    ],
+    "slowest_ms": 10
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Records well inside and well outside",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 60,
+    "records": [
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 10,
+      "ts_s": 5
+     },
+     {
+      "api_key": "k2",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 20,
+      "ts_s": 300
+     },
+     {
+      "api_key": "k2",
+      "endpoint": "/v1/orders",
+      "status": 502,
+      "latency_ms": 5,
+      "ts_s": 30
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 2,
+    "by_key": [
+     {
+      "api_key": "k1",
+      "requests": 1,
+      "errors": 0
+     },
+     {
+      "api_key": "k2",
+      "requests": 1,
+      "errors": 1
+     }
+    ],
+    "slowest_ms": 10
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Start boundary is still included",
+   "input": {
+    "window_start_s": 10,
+    "window_end_s": 60,
+    "records": [
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 3,
+      "ts_s": 10
+     },
+     {
+      "api_key": "k1",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 4,
+      "ts_s": 9
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 1,
+    "by_key": [
+     {
+      "api_key": "k1",
+      "requests": 1,
+      "errors": 0
+     }
+    ],
+    "slowest_ms": 3
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "No records",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 60,
+    "records": []
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 0,
+    "by_key": [],
+    "slowest_ms": null
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D5",
+   "name": "End boundary changes the ordering",
+   "input": {
+    "window_start_s": 0,
+    "window_end_s": 100,
+    "records": [
+     {
+      "api_key": "a",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 1
+     },
+     {
+      "api_key": "b",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 2
+     },
+     {
+      "api_key": "b",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 100
+     },
+     {
+      "api_key": "a",
+      "endpoint": "/v1/orders",
+      "status": 200,
+      "latency_ms": 1,
+      "ts_s": 50
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "total_requests": 3,
+    "by_key": [
+     {
+      "api_key": "a",
+      "requests": 2,
+      "errors": 0
+     },
+     {
+      "api_key": "b",
+      "requests": 1,
+      "errors": 0
+     }
+    ],
+    "slowest_ms": 1
+   }
+  }
+ ],
+ "reference_code": "def solve(payload):\n    start = payload[\"window_start_s\"]\n    end = payload[\"window_end_s\"]\n    stats = {}\n    slowest = None\n    total = 0\n    for record in payload[\"records\"]:\n        ts = record[\"ts_s\"]\n        if ts < start:\n            continue\n        if ts >= end:\n            continue\n        total += 1\n        entry = stats.setdefault(record[\"api_key\"], [0, 0])\n        entry[0] += 1\n        if record[\"status\"] >= 500:\n            entry[1] += 1\n        if slowest is None or record[\"latency_ms\"] > slowest:\n            slowest = record[\"latency_ms\"]\n    rows = [{\"api_key\": key, \"requests\": value[0], \"errors\": value[1]} for key, value in stats.items()]\n    rows.sort(key=lambda row: (-row[\"requests\"], row[\"api_key\"]))\n    return {\"total_requests\": total, \"by_key\": rows, \"slowest_ms\": slowest}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "GtE",
+    "to": "Gt",
+    "involves": [
+     "end"
+    ]
+   },
+   "description_private": "Exclusion test ts >= end becomes >, wrongly including the record exactly at the window end."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Lt",
+    "to": "LtE",
+    "involves": [
+     "end"
+    ]
+   },
+   "description_private": "Inclusion test ts < end becomes <=."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "end"
+    ]
+   },
+   "description_private": "Inclusion test end > ts becomes >=."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "LtE",
+    "to": "Lt",
+    "involves": [
+     "end"
+    ]
+   },
+   "description_private": "Exclusion test end <= ts becomes <."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "def solve(payload):\n    start = payload[\"window_start_s\"]\n    end = payload[\"window_end_s\"]\n    stats = {}\n    slowest = None\n    total = 0\n    for record in payload[\"records\"]:\n        ts = record[\"ts_s\"]\n        if ts < start:\n            continue\n        if ts > end:\n            continue\n        total += 1\n        entry = stats.setdefault(record[\"api_key\"], [0, 0])\n        entry[0] += 1\n        if record[\"status\"] >= 500:\n            entry[1] += 1\n        if slowest is None or record[\"latency_ms\"] > slowest:\n            slowest = record[\"latency_ms\"]\n    rows = [{\"api_key\": key, \"requests\": value[0], \"errors\": value[1]} for key, value in stats.items()]\n    rows.sort(key=lambda row: (-row[\"requests\"], row[\"api_key\"]))\n    return {\"total_requests\": total, \"by_key\": rows, \"slowest_ms\": slowest}\n",
+   "description_private": "Reference with the window-end boundary defect (kept for publication validation only)."
+  }
+ ]
+}
