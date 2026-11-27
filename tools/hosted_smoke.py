@@ -36,7 +36,9 @@ admin = Api().login("admin@forgeiq.demo", os.environ["ADMIN_PW"])
 t = time.time(); st = admin.call("GET", "/admin/status").json()
 print("status:", {k: st[k].get("ready") for k in ("database", "redis", "ai", "runner")}, "| ai mode:", st["ai"]["mode"], "| runner:", st["runner"].get("kind"))
 step("admin status", t)
-vid = next(c for c in admin.call("GET", "/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
+versions = next(c for c in admin.call("GET", "/challenges").json() if c["slug"] == "payment-settlement")["versions"]
+print("payment-settlement versions:", [(v.get("version"), v.get("status")) for v in versions])
+vid = [v for v in versions if v.get("status") == "PUBLISHED"][-1]["id"]
 email = f"smoke-{uuid.uuid4().hex[:8]}@example.test"
 t = time.time()
 a = admin.call("POST", "/assessments", {"title": f"Hosted smoke {time.strftime('%H:%M:%S')}", "challenge_version_id": vid, "token_budget": 6000,

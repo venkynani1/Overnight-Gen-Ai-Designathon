@@ -1,6 +1,28 @@
 # ForgeIQ v2 specification — gap matrix (28 November 2026)
 
-Source: `docs/SPEC_V2_PROMPT_COUNT.md`. Assessed against `main` at the time of writing. Nothing in this file has been implemented yet.
+Source: `docs/SPEC_V2_PROMPT_COUNT.md`. Assessed against `main` at the time of writing.
+
+## Progress (updated 28 November 2026, commit after `b5b1b22`)
+
+**Slice 1 + 2 are live** on https://forgeiq-web.vercel.app (verified: 52 pytest, 3 Playwright locally; `tools/hosted_smoke.py` passed on the hosted site in REPLAY mode).
+
+Done:
+- Prompt-count allowance (default 50; presets 40/45/50; custom 1-200). Prompt N+1 rejected server-side with no provider call; last slot cannot be reserved twice; same key + different prompt rejected. Token use never blocks a candidate.
+- BUILD editor read-only; code changes only through Apply of a stored suggestion. Manual save and restore rejected server-side.
+- DEBUG manual: generation, apply and restore rejected server-side (403 `ai_disabled` / `restore_disabled`); prompt box disabled with an explanation.
+- No test-run quota. Paste and drop blocked in the prompt box (event type only is recorded).
+- One optional unsent verification note in BUILD, replaced on re-save, frozen once BUILD passes.
+- No substitute exercise for Python when no mutation validates (session goes to technical review). Clock extended by the debug-preparation time.
+- Screens: prompts meter, preflight rules, assessment form, cohort and review views, result page.
+
+Still open:
+- Separate "Submit BUILD" / "Finish assessment" actions (today: Check submission freezes BUILD, then "Enter the debug round", then Submit).
+- JavaScript debug round still uses the prepared variant (v2 forbids a substitute exercise) - needs a decision.
+- INR cost profile, simulator and cost view (Decimal money, ESTIMATED/UNKNOWN labels).
+- Payment edge-case tests; three renamed tasks; five new synthetic profiles; new workbook sheet set.
+- Origin renames (AI_APPLIED / SYSTEM_MUTATION / MANUAL_DEBUG), response envelope validation, prompt-caching flags, new Prompt Quality dimension names.
+- Requirements matrix and demo runbook rewrite.
+- Not verified: live Claude (no API key on forgeiq-api), invitation email (SMTP_PASSWORD missing on forgeiq-api), camera/microphone UI in a real browser.
 
 ## Rule changes that reverse current behaviour
 | v2 rule | Current behaviour on `main` | Impact |
