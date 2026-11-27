@@ -1,0 +1,862 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "payment-settlement",
+ "title": "Payment Settlement Reconciliation",
+ "difficulty": "medium",
+ "language": "python",
+ "statement_md": "# Payment Settlement Reconciliation\n\nImplement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.\n\n**Input**\n- `cutoff_s` \u2014 integer cutoff time (seconds).\n- `events` \u2014 list (0 to 10,000 items) of objects with `transaction_id` (non-empty string, at most 64 chars), `amount_paise` (integer, |value| \u2264 10^12), `status` (string) and `settled_at_s` (integer).\n\n**Rules**\n1. Include only events whose `status` is exactly `\"SETTLED\"` and whose `settled_at_s <= cutoff_s` (an event settled exactly at the cutoff is included).\n2. Count each `transaction_id` once. Repeated IDs in valid inputs are identical records.\n3. Negative amounts are refunds and reduce `net_paise`.\n4. Use integer paise only; never floating-point currency arithmetic.\n\n**Output**\n`{\"net_paise\": <int>, \"count\": <int>, \"transaction_ids\": [<str>, ...]}` with `transaction_ids` sorted lexicographically (plain string order, so `\"T10\"` sorts before `\"T2\"`). For no included events return `{\"net_paise\": 0, \"count\": 0, \"transaction_ids\": []}`.\n\n**Example**\nInput: `{\"cutoff_s\":100,\"events\":[{\"transaction_id\":\"T1\",\"amount_paise\":12000,\"status\":\"SETTLED\",\"settled_at_s\":100},{\"transaction_id\":\"T1\",\"amount_paise\":12000,\"status\":\"SETTLED\",\"settled_at_s\":100},{\"transaction_id\":\"T2\",\"amount_paise\":-300,\"status\":\"SETTLED\",\"settled_at_s\":99}]}`\nOutput: `{\"net_paise\":11700,\"count\":2,\"transaction_ids\":[\"T1\",\"T2\"]}`\n\nInputs always satisfy this schema. Only the returned JSON is assessed.\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the challenge statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": true
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "prepared_variant"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 8,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Concise but complete: objective, key constraints and a verification reference."
+    },
+    {
+     "prompt": "write the code",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, constraints or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "cutoff boundary / inclusive",
+     "pattern": "inclusive|<=|at or before|exact(ly)? (at )?(the )?cutoff|boundary|== ?cutoff|on the cutoff|including the cutoff"
+    },
+    {
+     "label": "cutoff filter",
+     "pattern": "cutoff|settled_at"
+    },
+    {
+     "label": "duplicate handling",
+     "pattern": "once|duplicat|dedup|unique|distinct|repeated"
+    },
+    {
+     "label": "refunds / negative amounts",
+     "pattern": "refund|negative"
+    },
+    {
+     "label": "SETTLED status filter",
+     "pattern": "SETTLED|status"
+    },
+    {
+     "label": "integer paise",
+     "pattern": "integer|\\bint\\b|no float|paise"
+    },
+    {
+     "label": "sorted ids",
+     "pattern": "sort|lexicograph|alphabetical"
+    },
+    {
+     "label": "empty input",
+     "pattern": "empty|no events"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "net_paise|count|transaction_ids"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example: exact cutoff, duplicate, refund",
+   "input": {
+    "cutoff_s": 100,
+    "events": [
+     {
+      "transaction_id": "T1",
+      "amount_paise": 12000,
+      "status": "SETTLED",
+      "settled_at_s": 100
+     },
+     {
+      "transaction_id": "T1",
+      "amount_paise": 12000,
+      "status": "SETTLED",
+      "settled_at_s": 100
+     },
+     {
+      "transaction_id": "T2",
+      "amount_paise": -300,
+      "status": "SETTLED",
+      "settled_at_s": 99
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 11700,
+    "count": 2,
+    "transaction_ids": [
+     "T1",
+     "T2"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "Empty event list",
+   "input": {
+    "cutoff_s": 10,
+    "events": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 0,
+    "count": 0,
+    "transaction_ids": []
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "Non-settled records are excluded",
+   "input": {
+    "cutoff_s": 100,
+    "events": [
+     {
+      "transaction_id": "A1",
+      "amount_paise": 500,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "A2",
+      "amount_paise": 700,
+      "status": "PENDING",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "A3",
+      "amount_paise": 900,
+      "status": "FAILED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "A4",
+      "amount_paise": 100,
+      "status": "settled",
+      "settled_at_s": 50
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 500,
+    "count": 1,
+    "transaction_ids": [
+     "A1"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P4",
+   "name": "Events after the cutoff are excluded",
+   "input": {
+    "cutoff_s": 60,
+    "events": [
+     {
+      "transaction_id": "B1",
+      "amount_paise": 1000,
+      "status": "SETTLED",
+      "settled_at_s": 10
+     },
+     {
+      "transaction_id": "B2",
+      "amount_paise": 2000,
+      "status": "SETTLED",
+      "settled_at_s": 60
+     },
+     {
+      "transaction_id": "B3",
+      "amount_paise": 4000,
+      "status": "SETTLED",
+      "settled_at_s": 61
+     },
+     {
+      "transaction_id": "B4",
+      "amount_paise": 8000,
+      "status": "SETTLED",
+      "settled_at_s": 600
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 3000,
+    "count": 2,
+    "transaction_ids": [
+     "B1",
+     "B2"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Only an exact-cutoff event",
+   "input": {
+    "cutoff_s": 77,
+    "events": [
+     {
+      "transaction_id": "C1",
+      "amount_paise": 4200,
+      "status": "SETTLED",
+      "settled_at_s": 77
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 4200,
+    "count": 1,
+    "transaction_ids": [
+     "C1"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Many duplicates",
+   "input": {
+    "cutoff_s": 100,
+    "events": [
+     {
+      "transaction_id": "D1",
+      "amount_paise": 100,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "D1",
+      "amount_paise": 100,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "D1",
+      "amount_paise": 100,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "D2",
+      "amount_paise": 250,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "D2",
+      "amount_paise": 250,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "D3",
+      "amount_paise": -50,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 300,
+    "count": 3,
+    "transaction_ids": [
+     "D1",
+     "D2",
+     "D3"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Refunds make the net negative",
+   "input": {
+    "cutoff_s": 100,
+    "events": [
+     {
+      "transaction_id": "E1",
+      "amount_paise": 300,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "E2",
+      "amount_paise": -1000,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "E3",
+      "amount_paise": -5,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": -705,
+    "count": 3,
+    "transaction_ids": [
+     "E1",
+     "E2",
+     "E3"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Zero amounts still count",
+   "input": {
+    "cutoff_s": 100,
+    "events": [
+     {
+      "transaction_id": "F1",
+      "amount_paise": 0,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "F2",
+      "amount_paise": 0,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "F3",
+      "amount_paise": 10,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 10,
+    "count": 3,
+    "transaction_ids": [
+     "F1",
+     "F2",
+     "F3"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "Unsorted input, lexicographic order",
+   "input": {
+    "cutoff_s": 100,
+    "events": [
+     {
+      "transaction_id": "T2",
+      "amount_paise": 1,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "T10",
+      "amount_paise": 2,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "T1",
+      "amount_paise": 4,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     },
+     {
+      "transaction_id": "A9",
+      "amount_paise": 8,
+      "status": "SETTLED",
+      "settled_at_s": 50
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 15,
+    "count": 4,
+    "transaction_ids": [
+     "A9",
+     "T1",
+     "T10",
+     "T2"
+    ]
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "Combined: boundary, duplicates, refunds, non-settled, unsorted",
+   "input": {
+    "cutoff_s": 500,
+    "events": [
+     {
+      "transaction_id": "Z9",
+      "amount_paise": 900,
+      "status": "SETTLED",
+      "settled_at_s": 500
+     },
+     {
+      "transaction_id": "M3",
+      "amount_paise": -200,
+      "status": "SETTLED",
+      "settled_at_s": 499
+     },
+     {
+      "transaction_id": "Z9",
+      "amount_paise": 900,
+      "status": "SETTLED",
+      "settled_at_s": 500
+     },
+     {
+      "transaction_id": "K1",
+      "amount_paise": 50,
+      "status": "PENDING",
+      "settled_at_s": 10
+     },
+     {
+      "transaction_id": "B7",
+      "amount_paise": 75,
+      "status": "SETTLED",
+      "settled_at_s": 501
+     },
+     {
+      "transaction_id": "A2",
+      "amount_paise": 0,
+      "status": "SETTLED",
+      "settled_at_s": 1
+     },
+     {
+      "transaction_id": "M3",
+      "amount_paise": -200,
+      "status": "SETTLED",
+      "settled_at_s": 499
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 700,
+    "count": 3,
+    "transaction_ids": [
+     "A2",
+     "M3",
+     "Z9"
+    ]
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Event settled exactly at the cutoff is included",
+   "input": {
+    "cutoff_s": 300,
+    "events": [
+     {
+      "transaction_id": "X1",
+      "amount_paise": 500,
+      "status": "SETTLED",
+      "settled_at_s": 300
+     },
+     {
+      "transaction_id": "X2",
+      "amount_paise": 200,
+      "status": "SETTLED",
+      "settled_at_s": 299
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 700,
+    "count": 2,
+    "transaction_ids": [
+     "X1",
+     "X2"
+    ]
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Before and after the cutoff",
+   "input": {
+    "cutoff_s": 300,
+    "events": [
+     {
+      "transaction_id": "Y1",
+      "amount_paise": 100,
+      "status": "SETTLED",
+      "settled_at_s": 1
+     },
+     {
+      "transaction_id": "Y2",
+      "amount_paise": 900,
+      "status": "SETTLED",
+      "settled_at_s": 301
+     },
+     {
+      "transaction_id": "Y3",
+      "amount_paise": 50,
+      "status": "SETTLED",
+      "settled_at_s": 250
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 150,
+    "count": 2,
+    "transaction_ids": [
+     "Y1",
+     "Y3"
+    ]
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Duplicates and refunds, away from the boundary",
+   "input": {
+    "cutoff_s": 300,
+    "events": [
+     {
+      "transaction_id": "R1",
+      "amount_paise": 1000,
+      "status": "SETTLED",
+      "settled_at_s": 10
+     },
+     {
+      "transaction_id": "R1",
+      "amount_paise": 1000,
+      "status": "SETTLED",
+      "settled_at_s": 10
+     },
+     {
+      "transaction_id": "R2",
+      "amount_paise": -400,
+      "status": "SETTLED",
+      "settled_at_s": 20
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 600,
+    "count": 2,
+    "transaction_ids": [
+     "R1",
+     "R2"
+    ]
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "Empty and non-settled input",
+   "input": {
+    "cutoff_s": 300,
+    "events": [
+     {
+      "transaction_id": "N1",
+      "amount_paise": 100,
+      "status": "PENDING",
+      "settled_at_s": 5
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 0,
+    "count": 0,
+    "transaction_ids": []
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D5",
+   "name": "Boundary combined with refunds and non-settled records",
+   "input": {
+    "cutoff_s": 900,
+    "events": [
+     {
+      "transaction_id": "Q3",
+      "amount_paise": -100,
+      "status": "SETTLED",
+      "settled_at_s": 900
+     },
+     {
+      "transaction_id": "Q1",
+      "amount_paise": 700,
+      "status": "SETTLED",
+      "settled_at_s": 899
+     },
+     {
+      "transaction_id": "Q2",
+      "amount_paise": 50,
+      "status": "FAILED",
+      "settled_at_s": 900
+     },
+     {
+      "transaction_id": "Q4",
+      "amount_paise": 5,
+      "status": "SETTLED",
+      "settled_at_s": 901
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "net_paise": 600,
+    "count": 2,
+    "transaction_ids": [
+     "Q1",
+     "Q3"
+    ]
+   }
+  }
+ ],
+ "reference_code": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = {}\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        seen[event[\"transaction_id\"]] = event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": sum(seen.values()), \"count\": len(ids), \"transaction_ids\": ids}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "cutoff",
+     "settled_at"
+    ]
+   },
+   "description_private": "Exclusion test settled_at_s > cutoff becomes >=, wrongly excluding the exact cutoff."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "LtE",
+    "to": "Lt",
+    "involves": [
+     "cutoff",
+     "settled_at"
+    ]
+   },
+   "description_private": "Inclusion test settled_at_s <= cutoff becomes <."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "GtE",
+    "to": "Gt",
+    "involves": [
+     "cutoff",
+     "settled_at"
+    ]
+   },
+   "description_private": "Inclusion test cutoff >= settled_at_s becomes >."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Lt",
+    "to": "LtE",
+    "involves": [
+     "cutoff",
+     "settled_at"
+    ]
+   },
+   "description_private": "Exclusion test cutoff < settled_at_s becomes <=."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = {}\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] >= cutoff:\n            continue\n        seen[event[\"transaction_id\"]] = event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": sum(seen.values()), \"count\": len(ids), \"transaction_ids\": ids}\n",
+   "description_private": "Prepared debug variant: reference implementation with the exact-cutoff boundary defect."
+  }
+ ]
+}

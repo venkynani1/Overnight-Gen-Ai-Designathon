@@ -1,0 +1,574 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "rate-limiter",
+ "title": "Event-Window Rate Limiter",
+ "difficulty": "easy",
+ "language": "python",
+ "statement_md": "# Event-Window Rate Limiter\n\nImplement `solve(payload)`. `payload` has `now_s` (int), `window_s` (positive int), `limit` (positive int) and `timestamps` (list of 0 to 100,000 ints, in any order, possibly repeated).\n\n**Interval convention** A request at time `t` is inside the window when `now_s - window_s < t <= now_s`. The window is open at its start and closed at `now_s`: a request exactly `window_s` seconds old is outside; a request exactly at `now_s` is inside. Timestamps later than `now_s` are ignored. Every listed timestamp is one request (repeats count separately).\n\n**Output** `{\"count\": <requests inside the window>, \"allowed\": <count < limit>, \"remaining\": <max(0, limit - count)>}`\n\n**Example** Input `{\"now_s\":100,\"window_s\":10,\"limit\":3,\"timestamps\":[90,91,100,101]}` \u2192 Output `{\"count\":2,\"allowed\":true,\"remaining\":1}` (90 is exactly at the window start and is outside; 101 is in the future).\n\nInputs always satisfy this schema. Only the returned JSON is assessed.\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the challenge statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": true
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "prepared_variant"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 8,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Concise but complete: objective, key constraints and a verification reference."
+    },
+    {
+     "prompt": "write the code",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, constraints or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "window start exclusive",
+     "pattern": "exclusive|open|strictly|> ?\\(?now|exactly window|window start|outside"
+    },
+    {
+     "label": "now inclusive",
+     "pattern": "inclusive|closed|<= ?now|at now"
+    },
+    {
+     "label": "future timestamps",
+     "pattern": "future|later than now|after now"
+    },
+    {
+     "label": "unsorted / repeated timestamps",
+     "pattern": "unsorted|any order|repeat|duplicate"
+    },
+    {
+     "label": "allowed / remaining semantics",
+     "pattern": "allowed|remaining|limit"
+    },
+    {
+     "label": "empty input",
+     "pattern": "empty|no requests"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "count|allowed|remaining"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example",
+   "input": {
+    "now_s": 100,
+    "window_s": 10,
+    "limit": 3,
+    "timestamps": [
+     90,
+     91,
+     100,
+     101
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 2,
+    "allowed": true,
+    "remaining": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "No requests",
+   "input": {
+    "now_s": 50,
+    "window_s": 10,
+    "limit": 2,
+    "timestamps": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 0,
+    "allowed": true,
+    "remaining": 2
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "Limit reached",
+   "input": {
+    "now_s": 100,
+    "window_s": 60,
+    "limit": 2,
+    "timestamps": [
+     50,
+     70,
+     99
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 3,
+    "allowed": false,
+    "remaining": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Request exactly at window start is outside",
+   "input": {
+    "now_s": 1000,
+    "window_s": 100,
+    "limit": 5,
+    "timestamps": [
+     900
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 0,
+    "allowed": true,
+    "remaining": 5
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Request exactly at now is inside",
+   "input": {
+    "now_s": 1000,
+    "window_s": 100,
+    "limit": 5,
+    "timestamps": [
+     1000
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 1,
+    "allowed": true,
+    "remaining": 4
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Unsorted with repeats",
+   "input": {
+    "now_s": 500,
+    "window_s": 50,
+    "limit": 4,
+    "timestamps": [
+     499,
+     460,
+     499,
+     451,
+     450,
+     300
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 4,
+    "allowed": false,
+    "remaining": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Future timestamps ignored",
+   "input": {
+    "now_s": 10,
+    "window_s": 5,
+    "limit": 1,
+    "timestamps": [
+     11,
+     12,
+     1000
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 0,
+    "allowed": true,
+    "remaining": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "Count far above limit",
+   "input": {
+    "now_s": 100,
+    "window_s": 100,
+    "limit": 2,
+    "timestamps": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 7,
+    "allowed": false,
+    "remaining": 0
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "Exactly one below limit",
+   "input": {
+    "now_s": 100,
+    "window_s": 10,
+    "limit": 3,
+    "timestamps": [
+     95,
+     96
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 2,
+    "allowed": true,
+    "remaining": 1
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H7",
+   "name": "Negative window start",
+   "input": {
+    "now_s": 5,
+    "window_s": 10,
+    "limit": 3,
+    "timestamps": [
+     -5,
+     -4,
+     0,
+     5
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "count": 3,
+    "allowed": false,
+    "remaining": 0
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Request exactly window_s old is outside",
+   "input": {
+    "now_s": 200,
+    "window_s": 20,
+    "limit": 2,
+    "timestamps": [
+     180,
+     190
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "count": 1,
+    "allowed": true,
+    "remaining": 1
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Request exactly at now is inside",
+   "input": {
+    "now_s": 200,
+    "window_s": 20,
+    "limit": 2,
+    "timestamps": [
+     200,
+     150
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "count": 1,
+    "allowed": true,
+    "remaining": 1
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Unsorted interior timestamps",
+   "input": {
+    "now_s": 200,
+    "window_s": 20,
+    "limit": 9,
+    "timestamps": [
+     199,
+     185,
+     181,
+     100
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "count": 3,
+    "allowed": true,
+    "remaining": 6
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "Empty",
+   "input": {
+    "now_s": 200,
+    "window_s": 20,
+    "limit": 2,
+    "timestamps": []
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "count": 0,
+    "allowed": true,
+    "remaining": 2
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D5",
+   "name": "Start boundary decides allowed",
+   "input": {
+    "now_s": 60,
+    "window_s": 30,
+    "limit": 2,
+    "timestamps": [
+     30,
+     45,
+     61
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "count": 1,
+    "allowed": true,
+    "remaining": 1
+   }
+  }
+ ],
+ "reference_code": "def solve(payload):\n    now = payload[\"now_s\"]\n    limit = payload[\"limit\"]\n    window_start = now - payload[\"window_s\"]\n    count = 0\n    for t in payload[\"timestamps\"]:\n        if t > window_start and t <= now:\n            count += 1\n    return {\"count\": count, \"allowed\": count < limit, \"remaining\": max(0, limit - count)}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "window",
+     "start",
+     "lower",
+     "oldest"
+    ]
+   },
+   "description_private": "t > window_start becomes >=, counting the request exactly at the window start."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Lt",
+    "to": "LtE",
+    "involves": [
+     "window",
+     "start",
+     "lower",
+     "oldest"
+    ]
+   },
+   "description_private": "window_start < t becomes <=."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "def solve(payload):\n    now = payload[\"now_s\"]\n    limit = payload[\"limit\"]\n    window_start = now - payload[\"window_s\"]\n    count = 0\n    for t in payload[\"timestamps\"]:\n        if t >= window_start and t <= now:\n            count += 1\n    return {\"count\": count, \"allowed\": count < limit, \"remaining\": max(0, limit - count)}\n",
+   "description_private": "Prepared debug variant: reference with the window-start boundary included."
+  }
+ ]
+}

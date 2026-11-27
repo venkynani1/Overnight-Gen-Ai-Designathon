@@ -1,0 +1,12 @@
+FROM python:3.13-slim
+WORKDIR /app
+COPY services/api/requirements.lock /app/services/api/requirements.lock
+RUN pip install --no-cache-dir -r /app/services/api/requirements.lock
+COPY services/api /app/services/api
+COPY services/worker /app/services/worker
+COPY fixtures /app/fixtures
+WORKDIR /app/services/api
+RUN useradd -r forgeiq && chown -R forgeiq /app
+USER forgeiq
+EXPOSE 8100
+CMD ["uvicorn", "forgeiq.api:app", "--host", "0.0.0.0", "--port", "8100"]

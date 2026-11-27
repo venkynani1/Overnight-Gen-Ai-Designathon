@@ -1,0 +1,147 @@
+"""AC 1, 2, 3, 10, 11, 12, 16, 17 (backend journey): admin launch -> prompt/apply/run/refine -> debug -> submit -> review -> export."""
+import io
+
+from openpyxl import load_workbook
+from sqlalchemy import select
+
+from conftest import DEBUG_FIX, REFINE, VAGUE, apply_last, ask, launch, run
+from forgeiq import models as m
+from forgeiq import mutation
+from forgeiq.db import session_scope
+
+
+def test_full_assessment_journey(admin, evaluator):
+    aid, [(cand, sid)] = launch(admin)
+    pre = cand.get(f"/api/sessions/{sid}").json()
+    assert pre["status"] == "READY" and pre["mode"] == "REPLAY" and pre["code"] is None
+    st = cand.post(f"/api/sessions/{sid}/start").json()
+    assert st["status"] == "ACTIVE" and st["stage"] == "BUILD" and "Python" in st["runtime_label"]
+
+    # prompt-driven generation, explicit apply, real execution
+    prev = cand.post(f"/api/sessions/{sid}/ai/preview", {"text": VAGUE}).json()
+    assert prev["fits"] and prev["input_estimate"] > 0 and not prev["count_is_exact"]
+    r = ask(cand, sid, VAGUE)
+    assert r.status_code == 200 and r.json()["state"] == "COMPLETED", r.text
+    assert cand.get(f"/api/sessions/{sid}").json()["code_revision"] == 1  # nothing applied without the candidate
+    applied = apply_last(cand, sid)
+    assert applied["revision"] == 2
+    pub = run(cand, sid, "PUBLIC")
+    by = {t["key"]: t for t in pub["public"]}
+    assert by["P1"]["outcome"] == "FAIL" and by["P1"]["actual"]["count"] == 3 and by["P2"]["outcome"] == "PASS"
+    assert "hidden_aggregate" not in pub
+
+    # evidence-linked refinement
+    assert ask(cand, sid, REFINE).json()["state"] == "COMPLETED"
+    apply_last(cand, sid)
+    chk = run(cand, sid, "CHECK")
+    assert chk["all_passed"] and chk["hidden_aggregate"] == {"passed": 6, "total": 6}
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["build_passed"] and st["stage"] == "BUILD"
+
+    # reproducible bug injection after initial success
+    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    assert st["stage"] == "DEBUG" and st["status"] == "ACTIVE" and st["debug"]["public_failing_test"] == "D1"
+    assert st["code_origin"] == "MUTATED" and ">= cutoff" in st["code"]
+    with session_scope() as db:
+        mut = db.execute(select(m.MutationEvent).where(m.MutationEvent.session_id == sid)).scalar_one()
+        sess = db.get(m.Session, sid)
+        src = db.get(m.CodeSnapshot, sess.build_frozen_snapshot_id).content
+        # stored recipe + seed replays to the same hashes
+        assert mutation.sha(src) == mut.source_sha
+        assert mutation.sha(mutation.replay(src, mut.recipe, mut.seed)) == mut.mutated_sha
+        assert mut.fallback_type == "NONE" and mut.clean_validation == {f"D{i}": "PASS" for i in range(1, 6)}
+        assert mut.mutated_validation["D1"] == "FAIL" and mut.mutated_validation["D2"] == "PASS"
+    dbg = run(cand, sid, "PUBLIC")
+    assert {t["key"]: t["outcome"] for t in dbg["public"]} == {"D1": "FAIL", "D2": "PASS"}
+
+    # debug and resubmit
+    assert ask(cand, sid, DEBUG_FIX).json()["state"] == "COMPLETED"
+    apply_last(cand, sid)
+    assert run(cand, sid, "CHECK")["all_passed"]
+    r = cand.post(f"/api/sessions/{sid}/submit", {"reflection": {"what_failed": "D1", "what_changed": "cutoff comparison", "regression_check": "D2"}})
+    assert r.status_code == 200
+    res = cand.get(f"/api/sessions/{sid}/result").json()
+    comp = res["scorecard"]["components"]
+    assert res["status"] == "REVIEW_REQUIRED"  # replay heuristic is never auto-final
+    assert comp["TEST_CASES"] == {"points": 30.0, "max": 30.0} and comp["DEBUG_TEST_CASES"] == {"points": 20.0, "max": 20.0}
+    assert comp["PROMPT_QUALITY"]["max"] == 40 and comp["PROMPT_IMPROVEMENT"]["max"] == 10
+    assert cand.put(f"/api/sessions/{sid}/code", {"content": "x", "expected_revision": 99}).status_code == 409  # read-only now
+
+    # evaluator review with justified override; originals retained
+    ev = evaluator.get(f"/api/review/sessions/{sid}").json()
+    card = ev["scorecard"]
+    assert abs(card["total"] - sum(c["points"] for c in card["components"].values())) < 1e-6 and card["total"] <= 100
+    pq = card["components"]["PROMPT_QUALITY"]["criteria"]
+    assert all(e["type"] == "message" and e["excerpt"] is not None for c in pq for e in c["evidence"])
+    msg_ids = {x["id"] for x in ev["messages"]}
+    assert all(e["id"] in msg_ids for c in pq for e in c["evidence"])
+    tc = card["components"]["TEST_CASES"]["criteria"][0]
+    assert not evaluator.post(f"/api/review/sessions/{sid}/review", {"overrides": [{"criterion_id": tc["id"], "points": 10, "reason": "x"}]}).is_success
+    assert evaluator.post(f"/api/review/sessions/{sid}/review", {"overrides": [{"criterion_id": pq[0]["id"], "points": 11, "reason": "x"}]}).status_code == 422
+    assert evaluator.post(f"/api/review/sessions/{sid}/review", {"overrides": [{"criterion_id": pq[0]["id"], "points": 8, "reason": ""}]}).status_code == 422
+    r = evaluator.post(f"/api/review/sessions/{sid}/review", {"overrides": [{"criterion_id": pq[0]["id"], "points": 8, "reason": "Objective is clear and complete."}], "comment": "ok"})
+    assert r.status_code == 200, r.text
+    new = r.json()
+    assert new["status"] == "REVIEWED" and new["version"] == 2 and len(new["history"]) == 2
+    c0 = new["components"]["PROMPT_QUALITY"]["criteria"][0]
+    assert c0["points"] == 8 and c0["original_points"] == pq[0]["points"]
+    assert cand.get(f"/api/sessions/{sid}/result").json()["status"] == "COMPLETED"
+
+    # genuine workbook, values reconcile with persisted data
+    x = evaluator.get(f"/api/assessments/{aid}/export.xlsx")
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb.sheetnames == ["Candidate Summary", "Rubric Evidence", "Test Results", "Token Usage", "Session Events", "Read Me"]
+    row = [c.value for c in wb["Candidate Summary"][2]]
+    head = [c.value for c in wb["Candidate Summary"][1]]
+    d = dict(zip(head, row))
+    assert d["Data source"] == "REPLAY" and d["Total (100)"] == new["total"] and d["Test Cases (30)"] == 30 and d["Estimated cost"] == "Cost unavailable"
+    assert d["Tokens used"] == ev["session"]["tokens_used"] == cand.get(f"/api/sessions/{sid}/result").json()["budget"]["consumed"]
+    assert isinstance(d["Tokens used"], int) and wb["Candidate Summary"].freeze_panes == "A2" and wb["Candidate Summary"].auto_filter.ref
+
+
+def test_build_incomplete_is_partial_and_debug_not_reached(admin, evaluator):
+    """AC 11: partial build score, correctly labelled debug-not-reached zero."""
+    aid, [(cand, sid)] = launch(admin)
+    cand.post(f"/api/sessions/{sid}/start")
+    ask(cand, sid, VAGUE)
+    apply_last(cand, sid)
+    assert cand.post(f"/api/sessions/{sid}/debug/start").status_code == 409
+    cand.post(f"/api/sessions/{sid}/submit", {})
+    card = evaluator.get(f"/api/review/sessions/{sid}").json()["scorecard"]
+    t, d = card["components"]["TEST_CASES"], card["components"]["DEBUG_TEST_CASES"]
+    assert t["points"] == 18.0 and t["criteria"][0]["state"] == "Build incomplete"   # 6 of 10 equal-weight tests
+    assert d["points"] == 0 and d["criteria"][0]["state"] == "Debug not reached"
+
+
+def test_debug_failure_cannot_overwrite_frozen_build_score(admin, evaluator):
+    """AC 11: breaking everything in DEBUG keeps T = 30."""
+    aid, [(cand, sid)] = launch(admin)
+    cand.post(f"/api/sessions/{sid}/start")
+    ask(cand, sid, VAGUE + " Follow the statement for all the rules.")
+    apply_last(cand, sid)
+    assert run(cand, sid, "CHECK")["all_passed"]
+    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    r = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return {}\n", "expected_revision": st["code_revision"]})
+    assert r.status_code == 200
+    cand.post(f"/api/sessions/{sid}/submit", {})
+    card = evaluator.get(f"/api/review/sessions/{sid}").json()["scorecard"]
+    assert card["components"]["TEST_CASES"]["points"] == 30.0
+    assert card["components"]["DEBUG_TEST_CASES"]["points"] == 0.0
+    assert card["components"]["DEBUG_TEST_CASES"]["criteria"][0]["state"] == "Debug attempted"
+
+
+def test_restore_is_a_legitimate_recorded_repair(admin, evaluator):
+    aid, [(cand, sid)] = launch(admin)
+    cand.post(f"/api/sessions/{sid}/start")
+    ask(cand, sid, VAGUE + " Follow the statement for all the rules.")
+    apply_last(cand, sid)
+    run(cand, sid, "CHECK")
+    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    good = [s for s in cand.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
+    assert cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]}).status_code == 200
+    cand.post(f"/api/sessions/{sid}/submit", {})
+    ev = evaluator.get(f"/api/review/sessions/{sid}").json()
+    assert ev["scorecard"]["components"]["DEBUG_TEST_CASES"]["points"] == 20.0
+    assert any(i["type"] == "snapshot_restore" for i in ev["integrity"])
+    assert "not proof of independent diagnosis" in ev["scorecard"]["components"]["DEBUG_TEST_CASES"]["criteria"][0]["rationale"]

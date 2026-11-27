@@ -1,0 +1,983 @@
+"""ForgeIQ REST API. All business rules are enforced here; the frontend is never authoritative."""
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import timedelta
+
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from starlette.concurrency import run_in_threadpool
+
+from . import auth, ledger, service
+from . import models as m
+from .auth import Ctx, authorize_session, current, role
+from .config import get_settings
+from .db import get_db, session_scope
+from .events import emit, integrity
+from .providers import ProviderConfigError, default_provider_for_new_assessment, get_provider
+from .runner import get_runner
+from .service import DomainError, utcnow
+from .tasks import enqueue
+
+app = FastAPI(title="ForgeIQ API", version="1.0.0",
+              description="AI-assisted coding challenge assessment platform. See docs/API.md.")
+app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in get_settings().allowed_origins.split(",") if o.strip()],
+                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+MAX_BODY = 512 * 1024
+
+
+@app.middleware("http")
+async def limit_body(request: Request, call_next):
+    cl = request.headers.get("content-length")
+    if cl and int(cl) > MAX_BODY:
+        return JSONResponse({"error": {"code": "too_large", "message": "Request body is too large."}}, status_code=413)
+    return await call_next(request)
+
+
+@app.exception_handler(DomainError)
+async def domain_error(_: Request, e: DomainError):
+    return JSONResponse({"error": {"code": e.code, "message": e.message, **e.extra}}, status_code=e.status)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, e: RequestValidationError):
+    first = e.errors()[0] if e.errors() else {}
+    return JSONResponse({"error": {"code": "invalid_request", "message": f"Invalid request: {first.get('msg', '')} ({'.'.join(str(x) for x in first.get('loc', []))})"}}, status_code=422)
+
+
+@app.get("/api/health")
+def health(db=Depends(get_db)):
+    db.execute(select(1))
+    return {"ok": True, "time": utcnow().isoformat()}
+
+
+# ============================================================ auth
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=200)
+
+
+class JoinIn(BaseModel):
+    token: str = Field(max_length=200)
+
+
+def _me(ctx: Ctx):
+    u = ctx.user
+    return {"user": {"id": u.id, "email": u.email, "display_name": u.display_name, "role": u.role, "is_synthetic": u.is_synthetic},
+            "csrf_token": ctx.auth.csrf_token, "demo_mode": get_settings().demo_mode, "server_time": utcnow().isoformat()}
+
+
+@app.post("/api/auth/login")
+def login(body: LoginIn, request: Request, response: Response, db=Depends(get_db)):
+    auth.rate_limit(db, f"login:{request.client.host if request.client else '?'}", 20, 60)
+    auth.rate_limit(db, f"login-email:{body.email.lower()}", 10, 300)
+    u = db.execute(select(m.User).where(m.User.email == body.email.lower().strip())).scalar_one_or_none()
+    if u is None or u.is_synthetic or not auth.verify_password(u.password_hash, body.password):
+        raise DomainError(401, "bad_credentials", "Email or password is incorrect.")
+    tok, a = auth.create_auth_session(db, u)
+    db.commit()
+    auth.set_cookie(response, tok)
+    return _me(Ctx(u, a))
+
+
+@app.post("/api/auth/join")
+def join(body: JoinIn, request: Request, response: Response, db=Depends(get_db)):
+    """Single-use, expiring join token bound to exactly one candidate session."""
+    auth.rate_limit(db, f"join:{request.client.host if request.client else '?'}", 15, 60)
+    jt = db.execute(select(m.JoinToken).where(m.JoinToken.token_hash == auth.hash_token(body.token.strip())).with_for_update()).scalar_one_or_none()
+    if jt is None or jt.used_at is not None or jt.expires_at < utcnow():
+        raise DomainError(401, "bad_join_token", "This join link is invalid, expired or has already been used. Ask your administrator for a new one.")
+    jt.used_at = utcnow()
+    sess = db.get(m.Session, jt.session_id)
+    u = db.get(m.User, sess.candidate_id)
+    tok, a = auth.create_auth_session(db, u)
+    db.commit()
+    auth.set_cookie(response, tok)
+    return {**_me(Ctx(u, a)), "session_id": sess.id}
+
+
+@app.get("/api/auth/me")
+def me(ctx: Ctx = Depends(current)):
+    return _me(ctx)
+
+
+@app.post("/api/auth/logout")
+def logout(response: Response, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    db.delete(db.get(m.AuthSession, ctx.auth.id))
+    db.commit()
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/auth/demo-accounts")
+def demo_accounts(db=Depends(get_db)):
+    """Only in an explicitly marked demo environment: lists seeded account emails (never passwords)."""
+    if not get_settings().demo_mode:
+        return {"demo_mode": False, "accounts": []}
+    us = db.execute(select(m.User).where(m.User.is_synthetic.is_(False), m.User.password_hash.is_not(None)).order_by(m.User.role)).scalars()
+    return {"demo_mode": True, "accounts": [{"email": u.email, "role": u.role} for u in us]}
+
+
+# ============================================================ candidate session
+
+def _cv(db, sess) -> m.ChallengeVersion:
+    return db.get(m.ChallengeVersion, sess.challenge_version_id)
+
+
+def session_state(db, sess: m.Session, staff: bool = False) -> dict:
+    cv = _cv(db, sess)
+    asm = db.get(m.Assessment, sess.assessment_id)
+    snap = db.get(m.CodeSnapshot, sess.current_snapshot_id) if sess.current_snapshot_id else None
+    mut = db.execute(select(m.MutationEvent).where(m.MutationEvent.session_id == sess.id)).scalar_one_or_none()
+    public = [{"key": t.key, "name": t.name, "input": t.input, "expected": t.expected, "suite": t.suite}
+              for t in cv.tests if t.visibility == "PUBLIC" and t.suite == sess.stage]
+    counts = dict(db.execute(select(m.ExecutionRun.kind, func.count()).where(m.ExecutionRun.session_id == sess.id)
+                             .group_by(m.ExecutionRun.kind)).all())
+    s = get_settings()
+    active_req = db.execute(select(m.ModelRequest).where(m.ModelRequest.session_id == sess.id, m.ModelRequest.purpose == "WORKSPACE",
+                                                         m.ModelRequest.state.in_(["RESERVED", "STREAMING"]))).scalar_one_or_none()
+    return {
+        "id": sess.id, "title": asm.title, "stage": sess.stage, "status": sess.status, "mode": sess.mode,
+        "provider": sess.provider, "model": sess.model_id, "runtime_label": (sess.runtime_snapshot or {}).get("runtime_label"),
+        "server_time": utcnow().isoformat(), "started_at": sess.started_at.isoformat() if sess.started_at else None,
+        "deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None, "time_limit_s": sess.time_limit_s,
+        "code": snap.content if snap else None, "code_revision": sess.code_revision, "code_origin": snap.origin if snap else None,
+        "build_passed": bool(sess.build_frozen_snapshot_id), "debug_state": sess.debug_state,
+        "debug": ({"variant_label": "Prepared debug variant" if mut.fallback_type != "NONE" else "Your accepted code with one injected defect",
+                   "public_failing_test": mut.public_failing_key,
+                   "note": "A defect was introduced after your build passed. Find it, fix it and resubmit. Restoring an earlier version is allowed and is recorded."}
+                  if mut and sess.stage == "DEBUG" else None),
+        "challenge": {"slug": cv.challenge.slug, "title": cv.challenge.title, "version": cv.version, "difficulty": cv.challenge.difficulty,
+                      "statement_md": cv.statement_md, "language": cv.language, "public_tests": public,
+                      "ai_policy": cv.ai_policy, "scoring": {"Prompt Quality": 40, "Prompt Improvement": 10, "Test Cases": 30, "Debug Test Cases": 20}},
+        "budget": service.budget_view(db, sess) if sess.status != "READY" else
+        {"budget": sess.token_budget, "consumed": 0, "reserved": 0, "available": sess.token_budget, "history": [],
+         "warning": {"level": 0, "thresholds": sess.warn_thresholds, "text": None}},
+        "quotas": {"public_runs": {"used": counts.get("PUBLIC", 0), "limit": s.public_run_quota},
+                   "checks": {"used": counts.get("CHECK", 0), "limit": s.check_quota}},
+        "active_request_id": active_req.id if active_req else None,
+        "interruption_note": sess.interruption_note if staff else ("The platform interrupted this session. Your time is not being penalised; an administrator will resume it." if sess.status == "INTERRUPTED" else None),
+        "last_event_seq": sess.event_seq,
+        "policy": {"expiry": "At expiry the last version saved to the server before the deadline is submitted. Later local edits and late AI answers are not accepted.",
+                   "retention_days": asm.retention_days,
+                   "recorded": "Prompts, AI answers, code versions, test runs, token usage and workspace events (focus changes, large pastes, restores) are recorded for evaluators. No webcam, microphone or clipboard capture."},
+    }
+
+
+def _touch(db, sess: m.Session):
+    if service.expire_if_due(db, sess):
+        db.commit()
+        enqueue("finalize", sess.id)
+
+
+@app.get("/api/my/sessions")
+def my_sessions(ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    rows = db.execute(select(m.Session, m.Assessment).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
+                      .where(m.Session.candidate_id == ctx.user.id).order_by(m.Session.created_at.desc())).all()
+    return [{"id": s.id, "title": a.title, "status": s.status, "stage": s.stage, "mode": s.mode,
+             "time_limit_s": s.time_limit_s, "token_budget": s.token_budget} for s, a in rows]
+
+
+@app.get("/api/sessions/{sid}")
+def get_session(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    sess = authorize_session(db, ctx, sid)
+    _touch(db, sess)
+    return session_state(db, sess, staff=ctx.user.role != "CANDIDATE")
+
+
+@app.post("/api/sessions/{sid}/start")
+def start(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    if sess.status == "READY":
+        rv = get_runner().validate()
+        if not rv.get("ready"):
+            raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
+        service.start_session(db, sess, _cv(db, sess), rv.get("runtime_label"))
+    db.commit()
+    return session_state(db, sess)
+
+
+class CodeIn(BaseModel):
+    content: str = Field(max_length=60_000)
+    expected_revision: int
+
+
+@app.put("/api/sessions/{sid}/code")
+def autosave(sid: str, body: CodeIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    snap = service.save_code(db, sess, body.content, body.expected_revision)
+    db.commit()
+    return {"revision": sess.code_revision, "sha": snap.sha256[:12], "saved_at": utcnow().isoformat()}
+
+
+class ApplyIn(BaseModel):
+    message_id: str
+    expected_revision: int
+
+
+@app.post("/api/sessions/{sid}/apply")
+def apply_generated(sid: str, body: ApplyIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """Explicit Apply: creates the next code snapshot from an assistant proposal, labelled GENERATED."""
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    msg = db.get(m.PromptMessage, body.message_id)
+    if msg is None or msg.session_id != sid or msg.role != "assistant" or not msg.code_artifact:
+        raise DomainError(404, "not_found", "That assistant proposal has no code to apply.")
+    snap = service.save_code(db, sess, msg.code_artifact, body.expected_revision, origin="GENERATED", source_message_id=msg.id)
+    integrity(db, sid, "generated_code_applied", {"message_id": msg.id, "revision": snap.revision})
+    db.commit()
+    return {"revision": sess.code_revision, "content": snap.content, "sha": snap.sha256[:12]}
+
+
+class RestoreIn(BaseModel):
+    snapshot_id: str
+    expected_revision: int
+
+
+@app.post("/api/sessions/{sid}/restore")
+def restore(sid: str, body: RestoreIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    old = db.get(m.CodeSnapshot, body.snapshot_id)
+    if old is None or old.session_id != sid:
+        raise DomainError(404, "not_found", "Snapshot not found.")
+    snap = service.save_code(db, sess, old.content, body.expected_revision, origin="RESTORED", restored_from_id=old.id)
+    db.commit()
+    return {"revision": sess.code_revision, "content": snap.content}
+
+
+class PromptIn(BaseModel):
+    text: str = Field(max_length=8000)
+
+
+class AiIn(PromptIn):
+    idempotency_key: str = Field(min_length=8, max_length=80)
+
+
+@app.post("/api/sessions/{sid}/ai/preview")
+def ai_preview(sid: str, body: PromptIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    sess = authorize_session(db, ctx, sid)
+    service.require_active(db, sess)
+    auth.rate_limit(db, f"preview:{sid}", 60, 60)
+    return service.preview_ai(db, sess, _cv(db, sess), body.text)
+
+
+def _req_view(db, r: m.ModelRequest) -> dict:
+    return {"id": r.id, "state": r.state, "reserved": r.reserved_tokens, "input_estimate": r.input_estimate,
+            "max_output": r.max_output, "processed_tokens": r.processed_tokens, "error": r.error,
+            "candidate_message_id": r.candidate_message_id, "assistant_message_id": r.assistant_message_id}
+
+
+@app.post("/api/sessions/{sid}/ai/requests")
+def ai_submit(sid: str, body: AiIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    auth.rate_limit(db, f"ai:{sid}", 12, 60)
+    req, created = service.submit_ai(db, sid, body.text, body.idempotency_key)
+    db.commit()
+    if created:
+        enqueue("generate", req.id)
+        db.refresh(req)
+    return {**_req_view(db, req), "created": created}
+
+
+@app.get("/api/sessions/{sid}/ai/requests/{rid}")
+def ai_status(sid: str, rid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    r = db.get(m.ModelRequest, rid)
+    if r is None or r.session_id != sid:
+        raise DomainError(404, "not_found", "Request not found.")
+    return _req_view(db, r)
+
+
+@app.post("/api/sessions/{sid}/drafts")
+def draft(sid: str, body: PromptIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    msg = service.save_draft(db, sess, body.text)
+    db.commit()
+    return {"id": msg.id, "ordinal": msg.ordinal}
+
+
+def _msg_view(x: m.PromptMessage, applied: dict) -> dict:
+    return {"id": x.id, "ordinal": x.ordinal, "role": x.role, "kind": x.kind, "stage": x.stage, "text": x.text,
+            "code_artifact": x.code_artifact, "request_id": x.model_request_id, "evidence": x.evidence,
+            "applied_revision": applied.get(x.id), "created_at": x.created_at.isoformat()}
+
+
+def messages_view(db, sid: str) -> list[dict]:
+    applied = {s.source_message_id: s.revision for s in db.execute(select(m.CodeSnapshot).where(
+        m.CodeSnapshot.session_id == sid, m.CodeSnapshot.origin == "GENERATED")).scalars()}
+    return [_msg_view(x, applied) for x in db.execute(select(m.PromptMessage).where(m.PromptMessage.session_id == sid)
+                                                      .order_by(m.PromptMessage.ordinal)).scalars()]
+
+
+@app.get("/api/sessions/{sid}/messages")
+def messages(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    return messages_view(db, sid)
+
+
+def snapshots_view(db, sid: str, with_content: bool = False) -> list[dict]:
+    return [{"id": s.id, "revision": s.revision, "origin": s.origin, "stage": s.stage, "sha": s.sha256[:12],
+             "source_message_id": s.source_message_id, "restored_from_id": s.restored_from_id,
+             "created_at": s.created_at.isoformat(), **({"content": s.content} if with_content else {})}
+            for s in db.execute(select(m.CodeSnapshot).where(m.CodeSnapshot.session_id == sid).order_by(m.CodeSnapshot.revision)).scalars()]
+
+
+@app.get("/api/sessions/{sid}/snapshots")
+def snapshots(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    return snapshots_view(db, sid)
+
+
+@app.get("/api/sessions/{sid}/snapshots/{snap_id}")
+def snapshot(sid: str, snap_id: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    s = db.get(m.CodeSnapshot, snap_id)
+    if s is None or s.session_id != sid:
+        raise DomainError(404, "not_found", "Snapshot not found.")
+    return {"id": s.id, "revision": s.revision, "origin": s.origin, "stage": s.stage, "content": s.content, "sha": s.sha256[:12]}
+
+
+class RunIn(BaseModel):
+    kind: str = Field(pattern="^(PUBLIC|CHECK)$")
+
+
+@app.post("/api/sessions/{sid}/runs")
+def create_run(sid: str, body: RunIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    auth.rate_limit(db, f"run:{sid}", 20, 60)
+    sess = service.lock_session(db, sid)
+    run = service.create_run(db, sess, body.kind)
+    db.commit()
+    enqueue("execute_run", run.id)
+    db.refresh(run)
+    return service.run_view(db, run)
+
+
+@app.get("/api/sessions/{sid}/runs")
+def list_runs(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    runs = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid, m.ExecutionRun.kind.in_(["PUBLIC", "CHECK", "FINAL"]))
+                      .order_by(m.ExecutionRun.created_at.desc()).limit(40)).scalars()
+    return [service.run_view(db, r, private=ctx.user.role != "CANDIDATE") for r in runs]
+
+
+@app.get("/api/sessions/{sid}/runs/{rid}")
+def get_run(sid: str, rid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    r = db.get(m.ExecutionRun, rid)
+    if r is None or r.session_id != sid:
+        raise DomainError(404, "not_found", "Run not found.")
+    return service.run_view(db, r, private=ctx.user.role != "CANDIDATE")
+
+
+@app.post("/api/sessions/{sid}/debug/start")
+def debug_start(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    service.start_debug(db, sess)
+    db.commit()
+    enqueue("prepare_debug", sid)
+    db.refresh(sess)
+    return session_state(db, sess)
+
+
+class SubmitIn(BaseModel):
+    reflection: dict | None = None
+
+
+@app.post("/api/sessions/{sid}/submit")
+def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    service.submit(db, sess, body.reflection)
+    db.commit()
+    enqueue("finalize", sid)
+    db.refresh(sess)
+    return {"status": sess.status}
+
+
+class IntegrityIn(BaseModel):
+    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect)$")
+    meta: dict = Field(default_factory=dict)
+
+
+@app.post("/api/sessions/{sid}/integrity")
+def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """Review signals only (never automatic penalties). Paste CONTENT is never accepted, only its size."""
+    authorize_session(db, ctx, sid)
+    auth.rate_limit(db, f"integrity:{sid}", 120, 60)
+    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target") and isinstance(v, (int, str)) and len(str(v)) < 40}
+    integrity(db, sid, body.type, meta)
+    db.commit()
+    return {"ok": True}
+
+
+def _events_after(sid: str, after: int, limit: int = 200) -> list[dict]:
+    with session_scope() as db:
+        rows = db.execute(select(m.SessionEvent).where(m.SessionEvent.session_id == sid, m.SessionEvent.seq > after)
+                          .order_by(m.SessionEvent.seq).limit(limit)).scalars().all()
+        return [{"seq": e.seq, "type": e.type, "payload": e.payload, "at": e.created_at.isoformat()} for e in rows]
+
+
+@app.get("/api/sessions/{sid}/events/poll")
+def poll_events(sid: str, after: int = 0, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    """Bounded polling fallback. Reads the same persisted events; it is not a second state store."""
+    sess = authorize_session(db, ctx, sid)
+    _touch(db, sess)
+    return {"events": _events_after(sid, after), "server_time": utcnow().isoformat()}
+
+
+@app.get("/api/sessions/{sid}/events")
+async def stream_events(sid: str, request: Request, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    """Server-sent events with persisted IDs. Reconnecting with Last-Event-ID replays only THIS session's
+    events and never triggers another model request."""
+    authorize_session(db, ctx, sid)
+    last = int(request.headers.get("last-event-id") or request.query_params.get("after") or 0)
+
+    async def gen():
+        nonlocal last
+        idle = 0
+        yield "retry: 2000\n\n"
+        while not await request.is_disconnected():
+            evs = await run_in_threadpool(_events_after, sid, last)
+            for e in evs:
+                last = e["seq"]
+                yield f"id: {e['seq']}\nevent: {e['type']}\ndata: {json.dumps(e)}\n\n"
+            if evs:
+                idle = 0
+            else:
+                idle += 1
+                if idle % 30 == 0:
+                    yield ": keep-alive\n\n"
+            await asyncio.sleep(0.4)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/sessions/{sid}/result")
+def result(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    """Candidate-permitted result: status and component totals only (no hidden test detail, no reviewer notes)."""
+    sess = authorize_session(db, ctx, sid)
+    _touch(db, sess)
+    card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sid, m.Scorecard.is_current)).scalar_one_or_none()
+    out = {"status": sess.status, "stage": sess.stage, "mode": sess.mode, "submitted_at": sess.submitted_at.isoformat() if sess.submitted_at else None,
+           "debug_state": sess.debug_state, "budget": service.budget_view(db, sess) if sess.started_at else None, "scorecard": None,
+           "interruption_note": "The platform could not finish evaluating your submission. This is not a failed result; an administrator will resume it." if sess.status == "INTERRUPTED" else None}
+    if card:
+        comp: dict = {}
+        for c in card.criteria:
+            d = comp.setdefault(c.component, {"points": 0.0, "max": 0.0})
+            d["points"] += c.points
+            d["max"] += c.max_points
+        out["scorecard"] = {"status": card.status, "total": round(card.total, 1),
+                            "components": {k: {"points": round(v["points"], 1), "max": v["max"]} for k, v in comp.items()},
+                            "note": "Provisional until an evaluator has reviewed it." if card.status != "REVIEWED" else "Reviewed by an evaluator."}
+    return out
+
+
+# ============================================================ admin: challenges
+
+def _cv_admin(cv: m.ChallengeVersion) -> dict:
+    return {"id": cv.id, "challenge_id": cv.challenge_id, "slug": cv.challenge.slug, "title": cv.challenge.title,
+            "difficulty": cv.challenge.difficulty, "version": cv.version, "status": cv.status, "statement_md": cv.statement_md,
+            "starter_code": cv.starter_code, "language": cv.language, "time_limit_s": cv.time_limit_s, "token_budget": cv.token_budget,
+            "warn_thresholds": cv.warn_thresholds, "rubric": cv.rubric, "rubric_version": cv.rubric_version, "ai_policy": cv.ai_policy,
+            "validation_report": cv.validation_report, "published_at": cv.published_at.isoformat() if cv.published_at else None,
+            "tests": [{"suite": t.suite, "visibility": t.visibility, "key": t.key, "name": t.name, "input": t.input,
+                       "expected": t.expected, "weight": t.weight, "tags": t.tags} for t in cv.tests],
+            "reference_code": cv.reference.code if cv.reference else "",
+            "bug_recipes": [{"operator": r.operator, "params": r.params, "description_private": r.description_private,
+                             "variant_code": r.variant_code} for r in cv.bug_recipes]}
+
+
+@app.get("/api/challenges")
+def challenges(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    out = []
+    for c in db.execute(select(m.Challenge).where(m.Challenge.org_id == ctx.user.org_id).order_by(m.Challenge.created_at)).scalars():
+        out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty,
+                    "versions": [{"id": v.id, "version": v.version, "status": v.status, "language": v.language,
+                                  "tests": len(v.tests), "validated": bool((v.validation_report or {}).get("ok"))} for v in c.versions]})
+    return out
+
+
+def _own_cv(db, ctx: Ctx, vid: str) -> m.ChallengeVersion:
+    cv = db.get(m.ChallengeVersion, vid)
+    if cv is None or cv.challenge.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Challenge version not found.")
+    return cv
+
+
+@app.get("/api/challenge-versions/{vid}")
+def challenge_version(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    return _cv_admin(_own_cv(db, ctx, vid))
+
+
+class TestIn(BaseModel):
+    suite: str = Field(pattern="^(BUILD|DEBUG)$")
+    visibility: str = Field(pattern="^(PUBLIC|HIDDEN)$")
+    key: str = Field(max_length=12)
+    name: str = Field(max_length=200)
+    input: dict
+    expected: dict | list | int | str | bool | None
+    weight: float = Field(gt=0, default=1.0)
+    tags: list[str] = Field(default_factory=list)
+
+
+class RecipeIn(BaseModel):
+    operator: str = Field(pattern="^(cmp_swap|prepared_variant)$")
+    params: dict = Field(default_factory=dict)
+    description_private: str = ""
+    variant_code: str | None = None
+
+
+class VersionIn(BaseModel):
+    statement_md: str = Field(min_length=20, max_length=20000)
+    starter_code: str = Field(max_length=20000)
+    time_limit_s: int = Field(ge=300, le=4 * 3600)
+    token_budget: int = Field(ge=1000, le=500_000)
+    warn_thresholds: list[float] = Field(min_length=1, max_length=3)
+    tests: list[TestIn]
+    reference_code: str = Field(max_length=20000)
+    bug_recipes: list[RecipeIn]
+    language: str = Field(default="python", pattern="^python$")  # only implemented languages are selectable
+
+
+class ChallengeIn(BaseModel):
+    slug: str = Field(pattern="^[a-z0-9-]{3,60}$")
+    title: str = Field(min_length=3, max_length=200)
+    difficulty: str = Field(default="medium", pattern="^(easy|medium|hard)$")
+
+
+DEFAULT_RUBRIC_REF = "payment-settlement"
+
+
+@app.post("/api/challenges")
+def create_challenge(body: ChallengeIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    if db.execute(select(m.Challenge).where(m.Challenge.slug == body.slug)).first():
+        raise DomainError(409, "slug_taken", "A challenge with this slug already exists.")
+    c = m.Challenge(org_id=ctx.user.org_id, slug=body.slug, title=body.title, difficulty=body.difficulty)
+    db.add(c)
+    db.flush()
+    from .seed import DEFAULT_RUBRIC
+    cv = m.ChallengeVersion(challenge_id=c.id, version=1, statement_md="Describe the task, the `solve(payload)` input/output contract, rules and examples here.",
+                            starter_code="def solve(payload):\n    raise NotImplementedError\n", rubric=DEFAULT_RUBRIC,
+                            ai_policy={"BUILD": True, "DEBUG": True}, contract={"function": "solve", "io": "json"})
+    db.add(cv)
+    db.commit()
+    return {"id": c.id, "version_id": cv.id}
+
+
+@app.put("/api/challenge-versions/{vid}")
+def update_version(vid: str, body: VersionIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    cv = _own_cv(db, ctx, vid)
+    if cv.status != "DRAFT":
+        raise DomainError(409, "immutable", "Published versions are immutable. Create a new version to make changes.")
+    keys = [(t.suite, t.key) for t in body.tests]
+    if len(keys) != len(set(keys)):
+        raise DomainError(422, "duplicate_test", "Test keys must be unique within a suite.")
+    cv.statement_md, cv.starter_code = body.statement_md, body.starter_code
+    cv.time_limit_s, cv.token_budget, cv.warn_thresholds = body.time_limit_s, body.token_budget, sorted(body.warn_thresholds)
+    cv.tests.clear()
+    cv.bug_recipes.clear()
+    db.flush()
+    for i, t in enumerate(body.tests):
+        cv.tests.append(m.TestCase(suite=t.suite, visibility=t.visibility, key=t.key, name=t.name, input=t.input,
+                                   expected=t.expected, weight=t.weight, tags=t.tags, ordinal=i))
+    for i, r in enumerate(body.bug_recipes):
+        cv.bug_recipes.append(m.BugRecipe(ordinal=i, operator=r.operator, params=r.params,
+                                          description_private=r.description_private, variant_code=r.variant_code))
+    if cv.reference:
+        cv.reference.code = body.reference_code
+    else:
+        cv.reference = m.ReferenceSolution(code=body.reference_code)
+    cv.validation_report = None
+    db.commit()
+    return _cv_admin(cv)
+
+
+@app.post("/api/challenge-versions/{vid}/validate")
+def validate(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    from .validation import validate_version
+    cv = _own_cv(db, ctx, vid)
+    if cv.status != "DRAFT":
+        raise DomainError(409, "immutable", "This version is already published.")
+    cv.validation_report = validate_version(cv)
+    db.commit()
+    return cv.validation_report
+
+
+@app.post("/api/challenge-versions/{vid}/publish")
+def publish(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    from .validation import content_hash
+    cv = _own_cv(db, ctx, vid)
+    rep = cv.validation_report or {}
+    if cv.status != "DRAFT":
+        raise DomainError(409, "immutable", "This version is already published.")
+    if not rep.get("ok") or rep.get("content_hash") != content_hash(cv):
+        raise DomainError(409, "not_validated", "Run validation successfully on the current content before publishing.")
+    cv.status, cv.published_at = "PUBLISHED", utcnow()
+    db.commit()
+    return _cv_admin(cv)
+
+
+@app.post("/api/challenges/{cid}/versions")
+def new_version(cid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    c = db.get(m.Challenge, cid)
+    if c is None or c.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Challenge not found.")
+    if any(v.status == "DRAFT" for v in c.versions):
+        raise DomainError(409, "draft_exists", "This challenge already has a draft version.")
+    src = c.versions[-1]
+    cv = m.ChallengeVersion(challenge_id=c.id, version=src.version + 1, statement_md=src.statement_md, contract=src.contract,
+                            starter_code=src.starter_code, rubric=src.rubric, rubric_version=src.rubric_version,
+                            time_limit_s=src.time_limit_s, token_budget=src.token_budget, warn_thresholds=src.warn_thresholds,
+                            ai_policy=src.ai_policy, debug_policy=src.debug_policy)
+    for t in src.tests:
+        cv.tests.append(m.TestCase(suite=t.suite, visibility=t.visibility, key=t.key, name=t.name, input=t.input,
+                                   expected=t.expected, weight=t.weight, tags=t.tags, ordinal=t.ordinal))
+    for r in src.bug_recipes:
+        cv.bug_recipes.append(m.BugRecipe(ordinal=r.ordinal, operator=r.operator, params=r.params,
+                                          description_private=r.description_private, variant_code=r.variant_code))
+    if src.reference:
+        cv.reference = m.ReferenceSolution(code=src.reference.code)
+    db.add(cv)
+    db.commit()
+    return {"version_id": cv.id, "version": cv.version}
+
+
+# ============================================================ admin: assessments & operations
+
+class AssessmentIn(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    challenge_version_id: str
+    token_budget: int = Field(ge=1000, le=500_000)
+    time_limit_s: int = Field(ge=300, le=4 * 3600)
+    warn_thresholds: list[float] = Field(min_length=1, max_length=3)
+    candidate_emails: list[str] = Field(min_length=1, max_length=50)
+
+
+@app.post("/api/assessments")
+def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    cv = _own_cv(db, ctx, body.challenge_version_id)
+    if cv.status != "PUBLISHED":
+        raise DomainError(409, "not_published", "Only a published challenge version can be launched.")
+    if any(not 0 < t < 1 for t in body.warn_thresholds):
+        raise DomainError(422, "bad_threshold", "Warning thresholds must be fractions between 0 and 1.")
+    try:
+        provider, model, mode = default_provider_for_new_assessment()
+    except ProviderConfigError as e:
+        raise DomainError(503, "ai_not_configured", str(e))
+    a = m.Assessment(org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
+                     mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
+                     warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id)
+    db.add(a)
+    db.flush()
+    links = []
+    for email in {e.lower().strip() for e in body.candidate_emails if e.strip()}:
+        u = db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none()
+        if u is None:
+            u = m.User(org_id=ctx.user.org_id, email=email, display_name=email.split("@")[0], role="CANDIDATE")
+            db.add(u)
+            db.flush()
+        elif u.role != "CANDIDATE" or u.org_id != ctx.user.org_id:
+            raise DomainError(422, "bad_candidate", f"{email} is not a candidate account in this organization.")
+        # Settings are locked onto the session: later edits never silently change an attempt.
+        s = m.Session(assessment_id=a.id, candidate_id=u.id, challenge_version_id=cv.id, mode=mode, provider=provider,
+                      model_id=model, token_budget=a.token_budget, warn_thresholds=a.warn_thresholds, time_limit_s=a.time_limit_s)
+        db.add(s)
+        db.flush()
+        tok = auth.new_join_token(db, s.id)
+        links.append({"email": email, "session_id": s.id, "join_token": tok,
+                      "join_url": f"{get_settings().public_url}/login?join={tok}"})
+    db.commit()
+    return {"id": a.id, "mode": mode, "provider": provider, "model": model, "sessions": links,
+            "note": "Join tokens are shown once, are single-use and expire in 72 hours."}
+
+
+def _session_row(db, s: m.Session) -> dict:
+    u = db.get(m.User, s.candidate_id)
+    card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == s.id, m.Scorecard.is_current)).scalar_one_or_none()
+    comp = {"PROMPT_QUALITY": None, "PROMPT_IMPROVEMENT": None, "TEST_CASES": None, "DEBUG_TEST_CASES": None}
+    if card:
+        for c in card.criteria:
+            comp[c.component] = (comp[c.component] or 0.0) + c.points
+    led = db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == s.id, m.TokenLedger.entry_type.in_(["SETTLE", "ADJUST"]))).scalars().all()
+    ws = [e for e in led if e.purpose == "WORKSPACE"]
+    costs = [e.estimated_cost for e in led]
+    bal = ledger.balance(db, s.id, s.token_budget)
+    return {"session_id": s.id, "candidate": u.display_name, "email": u.email, "is_synthetic": s.mode == "SYNTHETIC",
+            "mode": s.mode, "stage": s.stage, "status": s.status, "debug_state": s.debug_state,
+            "scores": {k: (round(v, 2) if v is not None else None) for k, v in comp.items()},
+            "total": round(card.total, 2) if card else None, "review_status": card.status if card else None,
+            "correctness": round((comp["TEST_CASES"] or 0) + (comp["DEBUG_TEST_CASES"] or 0), 2) if card else None,
+            "token_budget": s.token_budget, "tokens_used": bal["consumed"], "tokens_reserved": bal["reserved"],
+            "ai_calls": sum(1 for e in ws if e.entry_type == "SETTLE"),
+            "input_tokens": sum(e.uncached_input_tokens + e.cache_read_input_tokens + e.cache_write_input_tokens for e in ws),
+            "output_tokens": sum(e.output_tokens for e in ws),
+            "cache_read_tokens": sum(e.cache_read_input_tokens for e in ws),
+            "platform_tokens": sum(e.processed_tokens for e in led if e.purpose != "WORKSPACE"),
+            "estimated_cost": round(sum(c for c in costs if c is not None), 6) if costs and all(c is not None for c in costs) else None,
+            "pricing_version": next((e.pricing_version for e in led if e.pricing_version), None),
+            "started_at": s.started_at.isoformat() if s.started_at else None}
+
+
+@app.get("/api/assessments")
+def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    out = []
+    for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == ctx.user.org_id).order_by(m.Assessment.created_at.desc())).scalars():
+        cv = db.get(m.ChallengeVersion, a.challenge_version_id)
+        ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id)).scalars().all()
+        for s in ss:
+            _touch(db, s)
+        st: dict = {}
+        for s in ss:
+            st[s.status] = st.get(s.status, 0) + 1
+        out.append({"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
+                    "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
+                    "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
+                    "created_at": a.created_at.isoformat()})
+    return out
+
+
+def _own_assessment(db, ctx: Ctx, aid: str) -> m.Assessment:
+    a = db.get(m.Assessment, aid)
+    if a is None or a.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Assessment not found.")
+    return a
+
+
+@app.get("/api/assessments/{aid}")
+def assessment_detail(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    """Cohort analytics. Candidates in one assessment share task version, runtime, model, budget and policy,
+    so they are comparable. No overall ranking is produced."""
+    a = _own_assessment(db, ctx, aid)
+    cv = db.get(m.ChallengeVersion, a.challenge_version_id)
+    ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id).order_by(m.Session.created_at)).scalars().all()
+    rows = sorted((_session_row(db, s) for s in ss), key=lambda r: r["candidate"])
+    pricing = ledger.pricing_for(db, a.provider, a.model_id)
+    return {"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
+            "is_synthetic": a.is_synthetic, "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget,
+            "time_limit_s": a.time_limit_s, "warn_thresholds": a.warn_thresholds, "rows": rows,
+            "pricing": ({"id": pricing.id, "currency": pricing.currency, "effective_date": pricing.effective_date,
+                         "is_synthetic": pricing.is_synthetic, "note": pricing.note} if pricing else None),
+            "comparability": "Same task version, runtime, model/tokenizer, budget and policies. Raw tokens are not comparable across providers.",
+            "note": "Correctness (Test Cases + Debug Test Cases, /50) is shown against workspace tokens. Token usage never changes the 100-point score."}
+
+
+@app.get("/api/admin/overview")
+def overview(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    ss = db.execute(select(m.Session).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
+                    .where(m.Assessment.org_id == ctx.user.org_id)).scalars().all()
+    led = db.execute(select(m.TokenLedger.purpose, func.sum(m.TokenLedger.processed_tokens), func.sum(m.TokenLedger.estimated_cost),
+                            func.count()).where(m.TokenLedger.entry_type == "SETTLE",
+                                                m.TokenLedger.session_id.in_([s.id for s in ss] or [""]))
+                     .group_by(m.TokenLedger.purpose)).all()
+    pending = db.execute(select(func.count()).select_from(m.ModelRequest).where(m.ModelRequest.state == "PENDING_RECONCILIATION")).scalar()
+    st: dict = {}
+    for s in ss:
+        st[s.status] = st.get(s.status, 0) + 1
+    return {"sessions_total": len(ss), "status_counts": st, "live_sessions": sum(1 for s in ss if s.mode != "SYNTHETIC"),
+            "synthetic_sessions": sum(1 for s in ss if s.mode == "SYNTHETIC"),
+            "usage_by_purpose": [{"purpose": p, "processed_tokens": int(t or 0), "estimated_cost": round(c, 6) if c is not None else None,
+                                  "requests": n} for p, t, c, n in led],
+            "pending_reconciliation": pending,
+            "interrupted": [{"session_id": s.id, "note": s.interruption_note} for s in ss if s.status == "INTERRUPTED"]}
+
+
+@app.get("/api/admin/status")
+def status(probe: bool = False, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    s = get_settings()
+    out = {"database": {"ready": True}, "demo_mode": s.demo_mode, "ai_mode": s.ai_mode,
+           "languages": [{"id": "python", "status": "ready"}, {"id": "javascript", "status": "not implemented"}, {"id": "java", "status": "not implemented"}]}
+    try:
+        import redis
+        redis.Redis.from_url(s.redis_url, socket_timeout=2).ping()
+        out["redis"] = {"ready": True}
+    except Exception as e:
+        out["redis"] = {"ready": False, "reason": f"{type(e).__name__}"}
+    if s.ai_mode == "replay":
+        out["ai"] = {**get_provider("replay").validate_configuration(), "mode": "REPLAY"}
+    else:
+        out["ai"] = {**get_provider("anthropic").validate_configuration(probe=probe), "mode": "LIVE"}
+    out["runner"] = get_runner().validate()
+    out["runner"]["configured_kind"] = s.runner_kind
+    return out
+
+
+class ResumeIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@app.post("/api/admin/sessions/{sid}/resume")
+def resume(sid: str, body: ResumeIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Explicit, recorded operational correction for a platform interruption. The lost time is returned visibly."""
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    if sess.status != "INTERRUPTED":
+        raise DomainError(409, "not_interrupted", "Only interrupted sessions can be resumed.")
+    last = db.execute(select(m.SessionEvent).where(m.SessionEvent.session_id == sid, m.SessionEvent.type == "session.interrupted")
+                      .order_by(m.SessionEvent.seq.desc())).scalars().first()
+    lost = (utcnow() - last.created_at) if last else timedelta(0)
+    job = None
+    if sess.final_snapshot_id:  # final evaluation failed
+        sess.status, job = "SCORING", "finalize"
+    else:
+        sess.deadline_at = sess.deadline_at + lost
+        sess.status, sess.debug_state, job = "TRANSITIONING", "NOT_REACHED", "prepare_debug"
+    integrity(db, sid, "admin_resume", {"by": ctx.user.email, "reason": body.reason, "seconds_returned": int(lost.total_seconds())})
+    emit(db, sid, "session.resumed", {"deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None,
+                                       "seconds_returned": int(lost.total_seconds())})
+    sess.interruption_note = None
+    db.commit()
+    enqueue(job, sid)
+    return {"status": sess.status, "seconds_returned": int(lost.total_seconds())}
+
+
+class ReconcileIn(BaseModel):
+    actual_processed_tokens: int = Field(ge=0, le=1_000_000)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@app.post("/api/admin/requests/{rid}/reconcile")
+def reconcile(rid: str, body: ReconcileIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Resolve a request whose usage was unknown, with an explicit reasoned ledger adjustment."""
+    req = db.execute(select(m.ModelRequest).where(m.ModelRequest.id == rid).with_for_update()).scalar_one_or_none()
+    if req is None:
+        raise DomainError(404, "not_found", "Request not found.")
+    authorize_session(db, ctx, req.session_id)
+    if req.state != "PENDING_RECONCILIATION":
+        raise DomainError(409, "not_pending", "This request is not pending reconciliation.")
+    ledger.adjust(db, req, body.actual_processed_tokens, -req.reserved_tokens, f"{body.reason} (by {ctx.user.email})")
+    req.state, req.processed_tokens, req.usage_source = "COMPLETED", body.actual_processed_tokens, "manual_adjustment"
+    emit(db, req.session_id, "budget.updated", {})
+    db.commit()
+    return {"ok": True}
+
+
+# ============================================================ evaluator review
+
+def scorecard_view(db, sess: m.Session) -> dict | None:
+    card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sess.id, m.Scorecard.is_current)).scalar_one_or_none()
+    if card is None:
+        return None
+    versions = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sess.id).order_by(m.Scorecard.version)).scalars().all()
+    acts = db.execute(select(m.ReviewAction, m.User).join(m.User, m.User.id == m.ReviewAction.reviewer_id)
+                      .where(m.ReviewAction.session_id == sess.id).order_by(m.ReviewAction.created_at)).all()
+    comp: dict = {}
+    for c in card.criteria:
+        d = comp.setdefault(c.component, {"points": 0.0, "max": MAXES[c.component], "criteria": []})
+        d["points"] += c.points
+        d["criteria"].append({"id": c.id, "dimension": c.dimension, "points": round(c.points, 2), "max": c.max_points,
+                              "original_points": c.original_points, "rationale": c.rationale, "evidence": c.evidence,
+                              "state": c.state_label, "source": c.source, "needs_review": c.needs_review})
+    for d in comp.values():
+        d["points"] = round(d["points"], 2)
+    return {"id": card.id, "version": card.version, "status": card.status, "total": round(card.total, 2),
+            "rubric_version": card.rubric_version, "evaluator_meta": card.evaluator_meta, "components": comp,
+            "created_at": card.created_at.isoformat(),
+            "history": [{"version": v.version, "status": v.status, "total": round(v.total, 2), "created_at": v.created_at.isoformat()} for v in versions],
+            "review_actions": [{"action": a.action, "reviewer": u.display_name, "component": a.component, "dimension": a.dimension,
+                                "old_points": a.old_points, "new_points": a.new_points, "reason": a.reason,
+                                "at": a.created_at.isoformat()} for a, u in acts],
+            "formula": "Total = Prompt Quality (0–40) + Prompt Improvement (0–10) + Test Cases (0–30) + Debug Test Cases (0–20). "
+                       "Token usage, integrity signals, reflections and cost are separate analytics and never change the total."}
+
+
+from .scoring import MAX as MAXES  # noqa: E402
+
+
+@app.get("/api/review/sessions/{sid}")
+def review_session(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    """Full evidence for authorised reviewers: scorecard, prompts, code versions, private test results,
+    mutation record, token ledger, integrity signals and the ordered event timeline."""
+    sess = authorize_session(db, ctx, sid)
+    _touch(db, sess)
+    cv = _cv(db, sess)
+    runs = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid).order_by(m.ExecutionRun.created_at)).scalars().all()
+    mut = db.execute(select(m.MutationEvent).where(m.MutationEvent.session_id == sid)).scalar_one_or_none()
+    led = db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == sid).order_by(m.TokenLedger.created_at)).scalars().all()
+    ctxs = db.execute(select(m.ContextSnapshot).where(m.ContextSnapshot.session_id == sid).order_by(m.ContextSnapshot.created_at)).scalars().all()
+    events = db.execute(select(m.SessionEvent).where(m.SessionEvent.session_id == sid, m.SessionEvent.type.not_in(["ai.delta", "budget.updated"]))
+                        .order_by(m.SessionEvent.seq)).scalars().all()
+    integ = db.execute(select(m.IntegrityEvent).where(m.IntegrityEvent.session_id == sid).order_by(m.IntegrityEvent.created_at)).scalars().all()
+    return {
+        "session": {**_session_row(db, sess), "title": db.get(m.Assessment, sess.assessment_id).title, "challenge": cv.challenge.title,
+                    "challenge_version": cv.version, "provider": sess.provider, "model": sess.model_id,
+                    "runtime": sess.runtime_snapshot, "reflection": sess.reflection, "interruption_note": sess.interruption_note,
+                    "build_frozen_snapshot_id": sess.build_frozen_snapshot_id, "final_snapshot_id": sess.final_snapshot_id,
+                    "deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None,
+                    "submitted_at": sess.submitted_at.isoformat() if sess.submitted_at else None},
+        "scorecard": scorecard_view(db, sess),
+        "messages": messages_view(db, sid),
+        "snapshots": snapshots_view(db, sid, with_content=True),
+        "runs": [service.run_view(db, r, private=True) | {"passed_count": r.passed_count, "total_count": r.total_count} for r in runs],
+        "mutation": ({"id": mut.id, "seed": mut.seed, "operator": mut.operator, "recipe": mut.recipe, "source_sha": mut.source_sha,
+                      "mutated_sha": mut.mutated_sha, "private_diff": mut.private_diff, "clean_validation": mut.clean_validation,
+                      "mutated_validation": mut.mutated_validation, "fallback_type": mut.fallback_type, "attempts": mut.attempts,
+                      "public_failing_key": mut.public_failing_key, "is_synthetic": mut.is_synthetic} if mut else None),
+        "ledger": [{"id": e.id, "request_id": e.model_request_id, "entry_type": e.entry_type, "purpose": e.purpose,
+                    "reserved_delta": e.reserved_delta, "consumed_delta": e.consumed_delta,
+                    "uncached_input_tokens": e.uncached_input_tokens, "cache_write_input_tokens": e.cache_write_input_tokens,
+                    "cache_read_input_tokens": e.cache_read_input_tokens, "output_tokens": e.output_tokens,
+                    "processed_tokens": e.processed_tokens, "usage_source": e.usage_source, "pricing_version": e.pricing_version,
+                    "estimated_cost": e.estimated_cost, "reconciliation_status": e.reconciliation_status, "reason": e.reason,
+                    "at": e.created_at.isoformat()} for e in led],
+        "contexts": [{"id": c.id, "packer_version": c.packer_version, "counting_method": c.counting_method,
+                      "full_history_estimate": c.full_history_estimate, "optimized_estimate": c.optimized_estimate,
+                      "retained": len(c.retained_message_ids), "omitted": len(c.omitted_message_ids),
+                      "outbound_hash": c.outbound_hash[:16], "at": c.created_at.isoformat()} for c in ctxs],
+        "events": [{"seq": e.seq, "type": e.type, "payload": e.payload, "at": e.created_at.isoformat()} for e in events],
+        "integrity": [{"type": i.type, "meta": i.meta, "at": i.created_at.isoformat()} for i in integ],
+        "integrity_note": "Signals are for review only. A tab switch or paste is not proof of misconduct and never subtracts points. Applying AI-generated code is expected behaviour.",
+    }
+
+
+class OverrideIn(BaseModel):
+    criterion_id: str
+    points: float
+    reason: str = Field(max_length=1000)
+
+
+class ReviewIn(BaseModel):
+    overrides: list[OverrideIn] = Field(default_factory=list)
+    comment: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/review/sessions/{sid}/review")
+def review(sid: str, body: ReviewIn, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    from .scoring import apply_review
+    authorize_session(db, ctx, sid)
+    sess = service.lock_session(db, sid)
+    if sess.status not in ("REVIEW_REQUIRED", "COMPLETED"):
+        raise DomainError(409, "not_scored", "This session has no scorecard to review yet.")
+    try:
+        apply_review(db, sess, ctx.user, [o.model_dump() for o in body.overrides], body.comment)
+    except ValueError as e:
+        db.rollback()
+        raise DomainError(422, "bad_review", str(e))
+    emit(db, sid, "review.updated", {"by": ctx.user.display_name})
+    db.commit()
+    return scorecard_view(db, sess)
+
+
+@app.get("/api/assessments/{aid}/export.xlsx")
+def export(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    from .export import build_workbook
+    a = _own_assessment(db, ctx, aid)
+    data = build_workbook(db, a)
+    import re
+    slug = re.sub(r"[^a-z0-9]+", "-", a.title.lower()).strip("-")[:40] or "assessment"
+    name = f"forgeiq-scorecards-{slug}.xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

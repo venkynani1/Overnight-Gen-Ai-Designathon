@@ -1,0 +1,32 @@
+# Application stack. Run from the repository root:  docker compose -f infra/docker-compose.yml --env-file services/api/.env up --build
+# NOTE: this file was authored but NOT executed in the build environment (no Docker daemon was available there).
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_USER: forgeiq, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}", POSTGRES_DB: forgeiq }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U forgeiq"], interval: 5s, timeout: 3s, retries: 10 }
+  redis:
+    image: redis:7
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 10 }
+  migrate:
+    build: { context: .., dockerfile: infra/Dockerfile.api }
+    env_file: ../services/api/.env
+    command: ["alembic", "upgrade", "head"]
+    depends_on: { postgres: { condition: service_healthy } }
+  api:
+    build: { context: .., dockerfile: infra/Dockerfile.api }
+    env_file: ../services/api/.env
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8100/api/health')"], interval: 10s, timeout: 5s, retries: 6 }
+  worker:
+    build: { context: .., dockerfile: infra/Dockerfile.api }
+    env_file: ../services/api/.env
+    command: ["sh", "/app/services/worker/run.sh"]
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+  web:
+    build: { context: .., dockerfile: infra/Dockerfile.web }
+    environment: { API_INTERNAL_URL: "http://api:8100" }
+    ports: ["3000:3000"]
+    depends_on: { api: { condition: service_healthy } }
+volumes: { pgdata: {} }

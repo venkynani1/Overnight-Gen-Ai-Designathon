@@ -1,0 +1,12 @@
+# Isolated runner — run this on a SEPARATE host/VM from the application stack and expose it only to the API/worker
+# over a private network. The container needs CAP_SYS_ADMIN to create namespaces/mounts for each execution; the
+# untrusted program itself runs as uid 65534 with no capabilities, no network and a read-only job directory.
+# NOTE: authored but NOT executed in the build environment (no Docker daemon). Verify with GET /v1/health?force=true.
+services:
+  runner:
+    build: { context: .., dockerfile: infra/Dockerfile.runner }
+    environment: { RUNNER_AUTH_TOKEN: "${RUNNER_AUTH_TOKEN:?set RUNNER_AUTH_TOKEN}", RUNNER_MAX_CONCURRENCY: "4" }
+    cap_add: [SYS_ADMIN]
+    security_opt: ["apparmor:unconfined", "seccomp:unconfined"]
+    ports: ["8101:8101"]
+    restart: unless-stopped

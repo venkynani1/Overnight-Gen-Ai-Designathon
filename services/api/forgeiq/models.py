@@ -1,0 +1,513 @@
+"""Data model. PostgreSQL is the authoritative store for sessions, immutable
+versions, scores, audit events and the token ledger."""
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer,
+                        String, Text, UniqueConstraint, text)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+J = JSON().with_variant(JSONB(), "postgresql")
+
+
+def uid() -> str:
+    return uuid.uuid4().hex
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def pk():
+    return mapped_column(String(32), primary_key=True, default=uid)
+
+
+def fk(target: str, **kw):
+    return mapped_column(String(32), ForeignKey(target), **kw)
+
+
+def ts(**kw):
+    return mapped_column(DateTime(timezone=True), **kw)
+
+
+def enum_check(col: str, e) -> CheckConstraint:
+    vals = ",".join(f"'{m.value}'" for m in e)
+    return CheckConstraint(f"{col} IN ({vals})", name=f"ck_{col}_enum")
+
+
+class Role(str, enum.Enum):
+    ADMIN = "ADMIN"; CANDIDATE = "CANDIDATE"; EVALUATOR = "EVALUATOR"
+
+
+class Stage(str, enum.Enum):
+    BUILD = "BUILD"; DEBUG = "DEBUG"
+
+
+class Lifecycle(str, enum.Enum):
+    READY = "READY"; ACTIVE = "ACTIVE"; TRANSITIONING = "TRANSITIONING"; SUBMITTED = "SUBMITTED"
+    EXPIRED = "EXPIRED"; SCORING = "SCORING"; REVIEW_REQUIRED = "REVIEW_REQUIRED"
+    COMPLETED = "COMPLETED"; INTERRUPTED = "INTERRUPTED"
+
+
+class Mode(str, enum.Enum):
+    LIVE = "LIVE"; SYNTHETIC = "SYNTHETIC"; REPLAY = "REPLAY"
+
+
+class DebugState(str, enum.Enum):
+    NOT_REACHED = "NOT_REACHED"; ATTEMPTED = "ATTEMPTED"; UNAVAILABLE = "UNAVAILABLE"
+
+
+class Origin(str, enum.Enum):
+    STARTER = "STARTER"; GENERATED = "GENERATED"; MANUAL = "MANUAL"; MUTATED = "MUTATED"
+    PREPARED_VARIANT = "PREPARED_VARIANT"; RESTORED = "RESTORED"
+
+
+class ReqState(str, enum.Enum):
+    RESERVED = "RESERVED"; STREAMING = "STREAMING"; COMPLETED = "COMPLETED"
+    FAILED_PRE_PROVIDER = "FAILED_PRE_PROVIDER"; PENDING_RECONCILIATION = "PENDING_RECONCILIATION"
+    REJECTED = "REJECTED"
+
+
+class LedgerType(str, enum.Enum):
+    RESERVE = "RESERVE"; SETTLE = "SETTLE"; RELEASE = "RELEASE"; ADJUST = "ADJUST"
+
+
+class RunStatus(str, enum.Enum):
+    QUEUED = "QUEUED"; RUNNING = "RUNNING"; COMPLETED = "COMPLETED"; INFRA_ERROR = "INFRA_ERROR"
+
+
+class Outcome(str, enum.Enum):
+    PASS = "PASS"; FAIL = "FAIL"; RUNTIME_ERROR = "RUNTIME_ERROR"; TIMEOUT = "TIMEOUT"
+    OUTPUT_LIMIT = "OUTPUT_LIMIT"; INVALID_OUTPUT = "INVALID_OUTPUT"; INFRA_ERROR = "INFRA_ERROR"
+
+
+class CardStatus(str, enum.Enum):
+    PROVISIONAL = "PROVISIONAL"; REVIEW_REQUIRED = "REVIEW_REQUIRED"; REVIEWED = "REVIEWED"
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    id: Mapped[str] = pk()
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (enum_check("role", Role),)
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id", index=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(16))
+    password_hash: Mapped[str | None] = mapped_column(String(300))
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    id: Mapped[str] = pk()
+    user_id: Mapped[str] = fk("users.id", index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = ts()
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class JoinToken(Base):
+    __tablename__ = "join_tokens"
+    id: Mapped[str] = pk()
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    expires_at: Mapped[datetime] = ts()
+    used_at: Mapped[datetime | None] = ts()
+
+
+class Challenge(Base):
+    __tablename__ = "challenges"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id", index=True)
+    slug: Mapped[str] = mapped_column(String(100), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    difficulty: Mapped[str] = mapped_column(String(20), default="medium")
+    created_at: Mapped[datetime] = ts(default=now)
+    versions: Mapped[list["ChallengeVersion"]] = relationship(back_populates="challenge", order_by="ChallengeVersion.version")
+
+
+class ChallengeVersion(Base):
+    __tablename__ = "challenge_versions"
+    __table_args__ = (UniqueConstraint("challenge_id", "version"),
+                      CheckConstraint("status IN ('DRAFT','PUBLISHED')", name="ck_cv_status"))
+    id: Mapped[str] = pk()
+    challenge_id: Mapped[str] = fk("challenges.id", index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="DRAFT")
+    statement_md: Mapped[str] = mapped_column(Text)
+    contract: Mapped[dict] = mapped_column(J, default=dict)
+    starter_code: Mapped[str] = mapped_column(Text)
+    language: Mapped[str] = mapped_column(String(20), default="python")
+    rubric: Mapped[dict] = mapped_column(J, default=dict)
+    rubric_version: Mapped[str] = mapped_column(String(40), default="forgeiq-rubric-1")
+    time_limit_s: Mapped[int] = mapped_column(Integer, default=2700)
+    token_budget: Mapped[int] = mapped_column(Integer, default=15000)
+    warn_thresholds: Mapped[list] = mapped_column(J, default=lambda: [0.7, 0.9])
+    ai_policy: Mapped[dict] = mapped_column(J, default=dict)
+    debug_policy: Mapped[dict] = mapped_column(J, default=dict)
+    validation_report: Mapped[dict | None] = mapped_column(J)
+    published_at: Mapped[datetime | None] = ts()
+    created_at: Mapped[datetime] = ts(default=now)
+    challenge: Mapped[Challenge] = relationship(back_populates="versions")
+    tests: Mapped[list["TestCase"]] = relationship(order_by="TestCase.ordinal", cascade="all, delete-orphan")
+    bug_recipes: Mapped[list["BugRecipe"]] = relationship(order_by="BugRecipe.ordinal", cascade="all, delete-orphan")
+    reference: Mapped["ReferenceSolution | None"] = relationship(uselist=False, cascade="all, delete-orphan")
+
+
+class TestCase(Base):
+    __tablename__ = "test_cases"
+    __table_args__ = (UniqueConstraint("challenge_version_id", "suite", "key"),
+                      CheckConstraint("weight > 0", name="ck_tc_weight"),
+                      CheckConstraint("suite IN ('BUILD','DEBUG')", name="ck_tc_suite"),
+                      CheckConstraint("visibility IN ('PUBLIC','HIDDEN')", name="ck_tc_vis"))
+    id: Mapped[str] = pk()
+    challenge_version_id: Mapped[str] = fk("challenge_versions.id", index=True)
+    suite: Mapped[str] = mapped_column(String(8))
+    visibility: Mapped[str] = mapped_column(String(8))
+    key: Mapped[str] = mapped_column(String(12))
+    name: Mapped[str] = mapped_column(String(200))
+    input: Mapped[dict] = mapped_column(J)
+    expected: Mapped[dict] = mapped_column(J)
+    weight: Mapped[float] = mapped_column(Float, default=1.0)
+    tags: Mapped[list] = mapped_column(J, default=list)
+    ordinal: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ReferenceSolution(Base):
+    __tablename__ = "reference_solutions"
+    id: Mapped[str] = pk()
+    challenge_version_id: Mapped[str] = fk("challenge_versions.id", unique=True)
+    code: Mapped[str] = mapped_column(Text)
+
+
+class BugRecipe(Base):
+    __tablename__ = "bug_recipes"
+    id: Mapped[str] = pk()
+    challenge_version_id: Mapped[str] = fk("challenge_versions.id", index=True)
+    ordinal: Mapped[int] = mapped_column(Integer, default=0)
+    operator: Mapped[str] = mapped_column(String(40))  # cmp_swap | prepared_variant
+    params: Mapped[dict] = mapped_column(J, default=dict)
+    description_private: Mapped[str] = mapped_column(Text, default="")
+    variant_code: Mapped[str | None] = mapped_column(Text)
+
+
+class Assessment(Base):
+    __tablename__ = "assessments"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id", index=True)
+    challenge_version_id: Mapped[str] = fk("challenge_versions.id", index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    provider: Mapped[str] = mapped_column(String(40))
+    model_id: Mapped[str] = mapped_column(String(100))
+    mode: Mapped[str] = mapped_column(String(12))
+    token_budget: Mapped[int] = mapped_column(Integer)
+    time_limit_s: Mapped[int] = mapped_column(Integer)
+    warn_thresholds: Mapped[list] = mapped_column(J)
+    retention_days: Mapped[int] = mapped_column(Integer, default=90)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str | None] = fk("users.id")
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+    __table_args__ = (UniqueConstraint("assessment_id", "candidate_id"),
+                      enum_check("stage", Stage), enum_check("status", Lifecycle), enum_check("mode", Mode))
+    id: Mapped[str] = pk()
+    assessment_id: Mapped[str] = fk("assessments.id", index=True)
+    candidate_id: Mapped[str] = fk("users.id", index=True)
+    challenge_version_id: Mapped[str] = fk("challenge_versions.id")
+    stage: Mapped[str] = mapped_column(String(8), default=Stage.BUILD.value)
+    status: Mapped[str] = mapped_column(String(20), default=Lifecycle.READY.value)
+    mode: Mapped[str] = mapped_column(String(12))
+    provider: Mapped[str] = mapped_column(String(40))
+    model_id: Mapped[str] = mapped_column(String(100))
+    runtime_snapshot: Mapped[dict] = mapped_column(J, default=dict)
+    token_budget: Mapped[int] = mapped_column(Integer)
+    warn_thresholds: Mapped[list] = mapped_column(J)
+    time_limit_s: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime | None] = ts()
+    deadline_at: Mapped[datetime | None] = ts()
+    submitted_at: Mapped[datetime | None] = ts()
+    current_snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    build_frozen_snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    final_snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    build_passed_at: Mapped[datetime | None] = ts()
+    debug_state: Mapped[str] = mapped_column(String(16), default=DebugState.NOT_REACHED.value)
+    code_revision: Mapped[int] = mapped_column(Integer, default=0)
+    event_seq: Mapped[int] = mapped_column(Integer, default=0)
+    ai_blocked_reason: Mapped[str | None] = mapped_column(String(200))
+    reflection: Mapped[dict | None] = mapped_column(J)
+    interruption_note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class PromptMessage(Base):
+    __tablename__ = "prompt_messages"
+    __table_args__ = (UniqueConstraint("session_id", "ordinal"),)
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(String(12))  # candidate | assistant
+    kind: Mapped[str] = mapped_column(String(8), default="SENT")  # SENT | DRAFT
+    stage: Mapped[str] = mapped_column(String(8))
+    text: Mapped[str] = mapped_column(Text)
+    code_artifact: Mapped[str | None] = mapped_column(Text)
+    model_request_id: Mapped[str | None] = mapped_column(String(32))
+    parent_id: Mapped[str | None] = mapped_column(String(32))
+    evidence: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class CodeSnapshot(Base):
+    __tablename__ = "code_snapshots"
+    __table_args__ = (UniqueConstraint("session_id", "revision"), enum_check("origin", Origin))
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    parent_id: Mapped[str | None] = mapped_column(String(32))
+    origin: Mapped[str] = mapped_column(String(20))
+    stage: Mapped[str] = mapped_column(String(8))
+    source_message_id: Mapped[str | None] = mapped_column(String(32))
+    restored_from_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class ContextSnapshot(Base):
+    __tablename__ = "context_snapshots"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    code_sha: Mapped[str] = mapped_column(String(64))
+    packer_version: Mapped[str] = mapped_column(String(40))
+    retained_message_ids: Mapped[list] = mapped_column(J)
+    omitted_message_ids: Mapped[list] = mapped_column(J)
+    compact_state: Mapped[dict] = mapped_column(J)
+    public_evidence: Mapped[dict] = mapped_column(J)
+    counting_method: Mapped[str] = mapped_column(String(60))
+    full_history_estimate: Mapped[int] = mapped_column(Integer)
+    optimized_estimate: Mapped[int] = mapped_column(Integer)
+    outbound: Mapped[dict] = mapped_column(J)
+    outbound_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class ModelRequest(Base):
+    __tablename__ = "model_requests"
+    __table_args__ = (UniqueConstraint("session_id", "idempotency_key"), enum_check("state", ReqState))
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(80))
+    purpose: Mapped[str] = mapped_column(String(20), default="WORKSPACE")
+    provider: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(100))
+    settings: Mapped[dict] = mapped_column(J, default=dict)
+    state: Mapped[str] = mapped_column(String(24))
+    provider_request_id: Mapped[str | None] = mapped_column(String(100))
+    context_snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    candidate_message_id: Mapped[str | None] = mapped_column(String(32))
+    assistant_message_id: Mapped[str | None] = mapped_column(String(32))
+    input_estimate: Mapped[int] = mapped_column(Integer, default=0)
+    max_output: Mapped[int] = mapped_column(Integer, default=0)
+    reserved_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    provisional_output: Mapped[int] = mapped_column(Integer, default=0)
+    raw_usage: Mapped[dict | None] = mapped_column(J)
+    processed_tokens: Mapped[int | None] = mapped_column(Integer)
+    usage_source: Mapped[str | None] = mapped_column(String(30))
+    error: Mapped[str | None] = mapped_column(Text)
+    requested_at: Mapped[datetime] = ts(default=now)
+    completed_at: Mapped[datetime | None] = ts()
+
+
+class TokenLedger(Base):
+    """Append-only. Balances are always derived by summing this table."""
+    __tablename__ = "token_ledger"
+    __table_args__ = (
+        enum_check("entry_type", LedgerType),
+        Index("uq_ledger_once_per_request", "model_request_id", "entry_type", unique=True,
+              postgresql_where=text("entry_type <> 'ADJUST'")),
+    )
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    model_request_id: Mapped[str | None] = fk("model_requests.id")
+    entry_type: Mapped[str] = mapped_column(String(10))
+    purpose: Mapped[str] = mapped_column(String(20))
+    reserved_delta: Mapped[int] = mapped_column(Integer, default=0)
+    consumed_delta: Mapped[int] = mapped_column(Integer, default=0)
+    raw_usage: Mapped[dict | None] = mapped_column(J)
+    uncached_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    processed_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    usage_source: Mapped[str] = mapped_column(String(30), default="n/a")
+    pricing_version: Mapped[str | None] = mapped_column(String(60))
+    estimated_cost: Mapped[float | None] = mapped_column(Float)
+    reconciliation_status: Mapped[str] = mapped_column(String(24), default="n/a")
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class PricingVersion(Base):
+    __tablename__ = "pricing_versions"
+    id: Mapped[str] = mapped_column(String(60), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(100))
+    currency: Mapped[str] = mapped_column(String(8))
+    effective_date: Mapped[str] = mapped_column(String(10))
+    input_per_mtok: Mapped[float] = mapped_column(Float)
+    output_per_mtok: Mapped[float] = mapped_column(Float)
+    cache_read_per_mtok: Mapped[float] = mapped_column(Float)
+    cache_write_per_mtok: Mapped[float] = mapped_column(Float)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class ExecutionRun(Base):
+    __tablename__ = "execution_runs"
+    __table_args__ = (enum_check("status", RunStatus),
+                      Index("uq_one_final_run", "session_id", unique=True, postgresql_where=text("kind = 'FINAL'")))
+    id: Mapped[str] = pk()
+    session_id: Mapped[str | None] = fk("sessions.id", index=True)
+    snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    code_sha: Mapped[str] = mapped_column(String(64))
+    challenge_version_id: Mapped[str] = fk("challenge_versions.id")
+    suite: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(12))  # PUBLIC | CHECK | FINAL | VALIDATION
+    stage: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(12), default=RunStatus.QUEUED.value)
+    passed_weight: Mapped[float | None] = mapped_column(Float)
+    total_weight: Mapped[float | None] = mapped_column(Float)
+    passed_count: Mapped[int | None] = mapped_column(Integer)
+    total_count: Mapped[int | None] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    infra_error: Mapped[str | None] = mapped_column(Text)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = ts(default=now)
+    completed_at: Mapped[datetime | None] = ts()
+    results: Mapped[list["TestResult"]] = relationship(cascade="all, delete-orphan")
+
+
+class TestResult(Base):
+    __tablename__ = "test_results"
+    __table_args__ = (UniqueConstraint("run_id", "test_case_id"), enum_check("outcome", Outcome))
+    id: Mapped[str] = pk()
+    run_id: Mapped[str] = fk("execution_runs.id", index=True)
+    test_case_id: Mapped[str] = fk("test_cases.id")
+    outcome: Mapped[str] = mapped_column(String(16))
+    actual: Mapped[dict | None] = mapped_column(J)      # private for hidden tests
+    stdout: Mapped[str] = mapped_column(Text, default="")  # private for hidden tests
+    stderr: Mapped[str] = mapped_column(Text, default="")  # private for hidden tests
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class MutationEvent(Base):
+    __tablename__ = "mutation_events"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", unique=True)
+    seed: Mapped[int] = mapped_column(Integer)
+    operator: Mapped[str] = mapped_column(String(40))
+    recipe: Mapped[dict] = mapped_column(J)
+    source_sha: Mapped[str] = mapped_column(String(64))
+    mutated_sha: Mapped[str] = mapped_column(String(64))
+    private_diff: Mapped[str] = mapped_column(Text)
+    clean_validation: Mapped[dict] = mapped_column(J)
+    mutated_validation: Mapped[dict] = mapped_column(J)
+    fallback_type: Mapped[str] = mapped_column(String(24), default="NONE")
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    public_failing_key: Mapped[str | None] = mapped_column(String(12))
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class Scorecard(Base):
+    __tablename__ = "scorecards"
+    __table_args__ = (UniqueConstraint("session_id", "version"), enum_check("status", CardStatus),
+                      CheckConstraint("total >= 0 AND total <= 100", name="ck_total_bounds"),
+                      Index("uq_one_current_scorecard", "session_id", unique=True, postgresql_where=text("is_current")))
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20))
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    total: Mapped[float] = mapped_column(Float)
+    rubric_version: Mapped[str] = mapped_column(String(40))
+    evaluator_meta: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+    criteria: Mapped[list["ScoreCriterion"]] = relationship(cascade="all, delete-orphan", order_by="ScoreCriterion.ordinal")
+
+
+class ScoreCriterion(Base):
+    __tablename__ = "score_criteria"
+    __table_args__ = (CheckConstraint("points >= 0 AND points <= max_points", name="ck_points_bounds"),)
+    id: Mapped[str] = pk()
+    scorecard_id: Mapped[str] = fk("scorecards.id", index=True)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    component: Mapped[str] = mapped_column(String(24))
+    dimension: Mapped[str] = mapped_column(String(120))
+    points: Mapped[float] = mapped_column(Float)
+    max_points: Mapped[float] = mapped_column(Float)
+    original_points: Mapped[float | None] = mapped_column(Float)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    evidence: Mapped[list] = mapped_column(J, default=list)  # [{type,id,excerpt,label}]
+    state_label: Mapped[str] = mapped_column(String(40), default="")
+    source: Mapped[str] = mapped_column(String(40), default="deterministic")
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ReviewAction(Base):
+    __tablename__ = "review_actions"
+    id: Mapped[str] = pk()
+    scorecard_id: Mapped[str] = fk("scorecards.id", index=True)
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    reviewer_id: Mapped[str] = fk("users.id")
+    action: Mapped[str] = mapped_column(String(12))  # CONFIRM | OVERRIDE | COMMENT
+    component: Mapped[str | None] = mapped_column(String(24))
+    dimension: Mapped[str | None] = mapped_column(String(120))
+    old_points: Mapped[float | None] = mapped_column(Float)
+    new_points: Mapped[float | None] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class IntegrityEvent(Base):
+    __tablename__ = "integrity_events"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    type: Mapped[str] = mapped_column(String(40))
+    meta: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class SessionEvent(Base):
+    __tablename__ = "session_events"
+    __table_args__ = (UniqueConstraint("session_id", "seq"),)
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    type: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class RateBucket(Base):
+    """PostgreSQL-backed fixed-window rate limiter (authoritative even if Redis restarts)."""
+    __tablename__ = "rate_buckets"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    window_start: Mapped[int] = mapped_column(Integer, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)

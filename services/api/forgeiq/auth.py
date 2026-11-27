@@ -1,0 +1,109 @@
+"""Authentication: Argon2id password hashing (argon2-cffi), opaque server-side sessions in
+HTTP-only SameSite cookies, CSRF header for mutations, hashed single-use join tokens."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import time
+from datetime import timedelta
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from fastapi import Depends, Request
+from sqlalchemy import select, text
+
+from . import models as m
+from .config import get_settings
+from .db import get_db
+from .service import DomainError, utcnow
+
+COOKIE = "fq_session"
+ph = PasswordHasher()
+SESSION_HOURS = 12
+
+
+def hash_token(tok: str) -> str:
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def hash_password(pw: str) -> str:
+    return ph.hash(pw)
+
+
+def verify_password(hash_: str | None, pw: str) -> bool:
+    if not hash_:
+        return False
+    try:
+        return ph.verify(hash_, pw)
+    except (VerifyMismatchError, Exception):
+        return False
+
+
+def rate_limit(db, key: str, limit: int, window_s: int):
+    win = int(time.time()) // window_s
+    n = db.execute(text("INSERT INTO rate_buckets (key, window_start, count) VALUES (:k, :w, 1) "
+                        "ON CONFLICT (key, window_start) DO UPDATE SET count = rate_buckets.count + 1 RETURNING count"),
+                   {"k": key[:200], "w": win}).scalar_one()
+    db.commit()
+    if n > limit:
+        raise DomainError(429, "rate_limited", "Too many requests. Please wait a moment and try again.")
+
+
+def create_auth_session(db, user: m.User) -> tuple[str, m.AuthSession]:
+    tok = secrets.token_urlsafe(32)
+    a = m.AuthSession(user_id=user.id, token_hash=hash_token(tok), csrf_token=secrets.token_urlsafe(24),
+                      expires_at=utcnow() + timedelta(hours=SESSION_HOURS))
+    db.add(a)
+    return tok, a
+
+
+def set_cookie(response, tok: str):
+    s = get_settings()
+    response.set_cookie(COOKIE, tok, httponly=True, samesite="lax", secure=s.cookie_secure,
+                        max_age=SESSION_HOURS * 3600, path="/")
+
+
+def new_join_token(db, session_id: str, hours: int = 72) -> str:
+    tok = secrets.token_urlsafe(24)
+    db.add(m.JoinToken(token_hash=hash_token(tok), session_id=session_id, expires_at=utcnow() + timedelta(hours=hours)))
+    return tok
+
+
+class Ctx:
+    def __init__(self, user: m.User, auth: m.AuthSession):
+        self.user, self.auth = user, auth
+
+
+def current(request: Request, db=Depends(get_db)) -> Ctx:
+    tok = request.cookies.get(COOKIE)
+    if not tok:
+        raise DomainError(401, "unauthenticated", "Please sign in.")
+    a = db.execute(select(m.AuthSession).where(m.AuthSession.token_hash == hash_token(tok))).scalar_one_or_none()
+    if a is None or a.expires_at < utcnow():
+        raise DomainError(401, "unauthenticated", "Your sign-in has expired. Please sign in again.")
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        supplied = request.headers.get("x-csrf-token", "")
+        if not hmac.compare_digest(supplied.encode(), a.csrf_token.encode()):
+            raise DomainError(403, "csrf", "Security token missing or invalid. Reload the page and try again.")
+    return Ctx(db.get(m.User, a.user_id), a)
+
+
+def role(*roles: str):
+    def dep(ctx: Ctx = Depends(current)) -> Ctx:
+        if ctx.user.role not in roles:
+            raise DomainError(403, "forbidden", "You do not have access to this resource.")
+        return ctx
+    return dep
+
+
+def authorize_session(db, ctx: Ctx, session_id: str, staff_ok: bool = True) -> m.Session:
+    """Resource ownership check used by every session route and the event stream. An opaque ID is not authorization."""
+    sess = db.get(m.Session, session_id)
+    if sess is not None:
+        if ctx.user.role == "CANDIDATE":
+            if sess.candidate_id == ctx.user.id:
+                return sess
+        elif staff_ok and db.get(m.Assessment, sess.assessment_id).org_id == ctx.user.org_id:
+            return sess
+    raise DomainError(404, "not_found", "Session not found.")

@@ -1,0 +1,911 @@
+{
+ "schema": "forgeiq.synthetic-cohort/1",
+ "label": "SYNTHETIC",
+ "challenge_slug": "payment-settlement",
+ "title": "Synthetic cohort \u2014 Payment Settlement (SYNTHETIC)",
+ "base_time": "2026-11-20T09:00:00+00:00",
+ "provider": "synthetic",
+ "model": "synthetic-fixture-model",
+ "token_budget": 15000,
+ "time_limit_s": 2700,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "usage_source": "synthetic_fixture",
+ "pricing": {
+  "id": "synthetic-demo-pricing-2026-11",
+  "currency": "USD",
+  "effective_date": "2026-11-20",
+  "input_per_mtok": 3.0,
+  "output_per_mtok": 15.0,
+  "cache_read_per_mtok": 0.3,
+  "cache_write_per_mtok": 3.75,
+  "note": "SYNTHETIC illustration rates for demo arithmetic only. Not a vendor quote."
+ },
+ "code": {
+  "V_FULL": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n",
+  "V_NOSORT": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        ids.append(tid)\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n",
+  "V_NODEDUP": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    ids = sorted(ids)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n",
+  "V_NAIVE": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n",
+  "V_NAIVE2": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    net = 0\n    ids = []\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n",
+  "V_NAIVE3": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    result = {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n    return result\n",
+  "V_E4": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(set(ids)), \"transaction_ids\": ids}\n",
+  "C_FIX": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] == \"SETTLED\" and event[\"settled_at_s\"] <= cutoff:\n            ids.append(event[\"transaction_id\"])\n            net += event[\"amount_paise\"]\n    ids = sorted(ids)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n",
+  "D_FINAL": "def solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    net = 0\n    seen = set()\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] >= cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n"
+ },
+ "mutated_fails": [
+  "D1",
+  "D5"
+ ],
+ "candidates": [
+  {
+   "id": "SYN-A",
+   "name": "SYN-A (synthetic)",
+   "expected": {
+    "pq": 36,
+    "pi": 10,
+    "tests": 30,
+    "debug": 20,
+    "total": 96,
+    "tokens": 4800
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 2,
+     "stage": "BUILD",
+     "text": "Implement solve(payload) per the pinned statement. Key rules: include only status SETTLED with settled_at_s <= cutoff_s (exact cutoff is included), count each transaction_id once, refunds are negative and reduce net_paise, integer paise only. Return net_paise, count and transaction_ids. Check it against public test P1 (expected net 11700, count 2).",
+     "reply": "Filters SETTLED events at or before the cutoff and counts each transaction_id once.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        ids.append(tid)\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_NOSORT",
+     "usage": [
+      1000,
+      600
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 4,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 5,
+     "kind": "CHECK",
+     "fails": [
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 8,
+     "stage": "BUILD",
+     "text": "Check Submission shows 2 hidden failures while P1-P4 pass. The statement also requires transaction_ids sorted lexicographically, which I did not ask for. Only change the ordering of the returned ids (plain string sort, so T10 comes before T2); keep the dedup and cutoff logic unchanged. Verify with an unsorted input.",
+     "reply": "Only the returned ordering changes: ids are now sorted as plain strings.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      1200,
+      600
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 10,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 11,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 12
+    },
+    {
+     "type": "run",
+     "t": 13,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 16,
+     "stage": "DEBUG",
+     "text": "Public test D1 now fails: the event settled exactly at cutoff_s is missing from the result (expected count 2). The cutoff comparison must exclude only settled_at_s > cutoff_s. Change only that condition and keep everything else as is. D2 must still pass.",
+     "reply": "The comparison now excludes only settled_at_s > cutoff; nothing else changed.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      900,
+      500
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 18,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 19,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "submit",
+     "t": 21,
+     "final_fails": [],
+     "reflection": {
+      "what_failed": "D1: the event exactly at the cutoff was excluded.",
+      "what_changed": "The cutoff comparison: >= back to >.",
+      "regression_check": "D2 (before/after cutoff) and the full check."
+     }
+    }
+   ],
+   "grade": {
+    "initial": [
+     10,
+     8,
+     8,
+     8
+    ],
+    "final": [
+     10,
+     10,
+     10,
+     8
+    ],
+    "initial_excerpts": [
+     "Implement solve(payload) per the pinned statement",
+     "count each transaction_id once",
+     "Key rules:",
+     "Check it against public test P1"
+    ],
+    "final_excerpts": [
+     "The cutoff comparison must exclude only settled_at_s > cutoff_s",
+     "the event settled exactly at cutoff_s is missing",
+     "Change only that condition and keep everything else as is",
+     "D2 must still pass"
+    ],
+    "initial_why": [
+     "Objective and output contract stated via the pinned statement.",
+     "Names the main rules; ordering of ids omitted.",
+     "Compact rule list, no unnecessary decomposition.",
+     "Cites P1 with expected values."
+    ],
+    "final_why": [
+     "Exact behaviour and condition stated.",
+     "Boundary identified precisely.",
+     "Scoped to one condition with explicit preservation.",
+     "Names a regression test."
+    ],
+    "pi": [
+     3,
+     3,
+     2,
+     2
+    ],
+    "pi_excerpts": [
+     "Public test D1 now fails",
+     "must exclude only settled_at_s > cutoff_s",
+     "Change only that condition",
+     "D2 must still pass"
+    ],
+    "pi_why": [
+     "Cites the failing public test and symptom.",
+     "States the corrected condition.",
+     "Restricts the change to one condition.",
+     "Names D2 as the regression check."
+    ]
+   }
+  },
+  {
+   "id": "SYN-B",
+   "name": "SYN-B (synthetic)",
+   "expected": {
+    "pq": 36,
+    "pi": 8,
+    "tests": 30,
+    "debug": 20,
+    "total": 94,
+    "tokens": 12600
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 2,
+     "stage": "BUILD",
+     "text": "You are an expert Python engineer. I need you to carefully implement the function solve(payload) for the Payment Settlement Reconciliation challenge. The payload contains cutoff_s and events, and each event has transaction_id, amount_paise, status and settled_at_s. Include only events with status SETTLED and settled_at_s <= cutoff_s. Negative amounts are refunds and reduce net_paise. Use integer paise. Return net_paise, count and transaction_ids sorted lexicographically. Please be careful and make sure the statement example gives net_paise 11700.",
+     "reply": "Implements the listed rules.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    ids = sorted(ids)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_NODEDUP",
+     "usage": [
+      1400,
+      700
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 5,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 9,
+     "stage": "BUILD",
+     "text": "P1 fails: expected count 2 but got 3 because T1 appears twice in the input. Here is the whole current file again:\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    ids = sorted(ids)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n\nCount each transaction_id once (repeated IDs are identical records), keep the sorting and the cutoff rule, and return the full file.",
+     "reply": "Each transaction_id is now counted once.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      1400,
+      700
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 11,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "prompt",
+     "t": 14,
+     "stage": "BUILD",
+     "text": "Before I submit, explain the whole solution to me again line by line, including why each rule from the statement is satisfied.",
+     "reply": "The function reads the cutoff, skips non-SETTLED events and events after the cutoff, counts each transaction_id once, sums integer paise and returns the sorted ids with the net and the count.",
+     "code": null,
+     "usage": [
+      1400,
+      700
+     ],
+     "apply": false
+    },
+    {
+     "type": "run",
+     "t": 17,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 18
+    },
+    {
+     "type": "run",
+     "t": 19,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 22,
+     "stage": "DEBUG",
+     "text": "Something broke after the stage change. What happened to my code? Please look into it.",
+     "reply": "I can see the debug-round failure context, but your request does not say which behaviour is wrong. Point me at the failing public test or the condition you suspect.",
+     "code": null,
+     "usage": [
+      1400,
+      700
+     ],
+     "apply": false
+    },
+    {
+     "type": "prompt",
+     "t": 26,
+     "stage": "DEBUG",
+     "text": "Explain the cutoff rule from the statement to me again in detail, with a couple of examples of events before and after the cutoff.",
+     "reply": "An event is included when settled_at_s <= cutoff_s. For cutoff 300: an event at 299 or 300 is included, an event at 301 is not.",
+     "code": null,
+     "usage": [
+      1400,
+      700
+     ],
+     "apply": false
+    },
+    {
+     "type": "prompt",
+     "t": 31,
+     "stage": "DEBUG",
+     "text": "Here is the entire file again:\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] >= cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n\nPublic test D1 fails: expected count 2 but got 1, the event settled exactly at cutoff_s is excluded. Fix the cutoff comparison so settled_at_s == cutoff_s is included, keep the dedup and sorting, and make sure D2 still passes.",
+     "reply": "The comparison now excludes only settled_at_s > cutoff.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      1400,
+      700
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 33,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 34,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "submit",
+     "t": 36,
+     "final_fails": [],
+     "reflection": {
+      "what_failed": "D1, exact cutoff excluded.",
+      "what_changed": "cutoff comparison",
+      "regression_check": "D2"
+     }
+    }
+   ],
+   "grade": {
+    "initial": [
+     10,
+     10,
+     8,
+     8
+    ],
+    "final": [
+     10,
+     10,
+     8,
+     8
+    ],
+    "initial_excerpts": [
+     "implement the function solve(payload)",
+     "Include only events with status SETTLED and settled_at_s <= cutoff_s",
+     "Use integer paise",
+     "make sure the statement example gives net_paise 11700"
+    ],
+    "final_excerpts": [
+     "Fix the cutoff comparison so settled_at_s == cutoff_s is included",
+     "the event settled exactly at cutoff_s is excluded",
+     "keep the dedup and sorting",
+     "make sure D2 still passes"
+    ],
+    "initial_why": [
+     "Objective and output fully stated (length itself earns nothing).",
+     "Lists the stated rules including the boundary.",
+     "Clear instructions; the role preamble adds nothing.",
+     "References the statement example value."
+    ],
+    "final_why": [
+     "Clear corrected behaviour.",
+     "Boundary identified.",
+     "Preservation stated, but the whole file was pasted again.",
+     "One regression check named."
+    ],
+    "pi": [
+     3,
+     3,
+     1,
+     1
+    ],
+    "pi_excerpts": [
+     "Public test D1 fails: expected count 2 but got 1",
+     "so settled_at_s == cutoff_s is included",
+     "keep the dedup and sorting",
+     "make sure D2 still passes"
+    ],
+    "pi_why": [
+     "Cites the failing test with expected/actual.",
+     "States the corrected condition.",
+     "Preserves behaviour but re-sends the full file instead of a focused request.",
+     "Single regression check."
+    ]
+   }
+  },
+  {
+   "id": "SYN-C",
+   "name": "SYN-C (synthetic)",
+   "expected": {
+    "pq": 32,
+    "pi": 7,
+    "tests": 30,
+    "debug": 16,
+    "total": 85,
+    "tokens": 6200
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 3,
+     "stage": "BUILD",
+     "text": "Write solve(payload) for the settlement task: sum amount_paise of SETTLED events up to and including the cutoff and return net_paise, count and sorted transaction_ids. Refunds are negative amounts. Check against P1.",
+     "reply": "Sums SETTLED events up to the cutoff and returns sorted ids.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    ids = sorted(ids)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_NODEDUP",
+     "usage": [
+      1100,
+      500
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 5,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 8,
+     "stage": "BUILD",
+     "text": "P1 fails - T1 is listed twice and gets counted twice. Count each transaction_id once and keep the rest of the function as it is.",
+     "reply": "Each transaction_id is now counted once.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      1000,
+      500
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 10,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 11,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 12
+    },
+    {
+     "type": "run",
+     "t": 14,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 18,
+     "stage": "DEBUG",
+     "text": "D1 fails now. Events settled at exactly the cutoff must be included, so the test should be settled_at_s <= cutoff_s. Fix that.",
+     "reply": "Rewritten so events with settled_at_s <= cutoff are included.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] == \"SETTLED\" and event[\"settled_at_s\"] <= cutoff:\n            ids.append(event[\"transaction_id\"])\n            net += event[\"amount_paise\"]\n    ids = sorted(ids)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "C_FIX",
+     "usage": [
+      1100,
+      500
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 20,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 22,
+     "kind": "CHECK",
+     "fails": [
+      "D3"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 27,
+     "stage": "DEBUG",
+     "text": "Check Submission reports 1 hidden DEBUG test failing after the last change, while D1 and D2 pass. Only the cutoff comparison should have changed - compare with the earlier version, restore anything else that changed (dedup, sorting) and return solve with net_paise, count and transaction_ids. Verify D1 still passes.",
+     "reply": "The earlier duplicate handling was lost in the rewrite; restored here.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      1000,
+      500
+     ],
+     "apply": false
+    },
+    {
+     "type": "submit",
+     "t": 29,
+     "final_fails": [
+      "D3"
+     ],
+     "reflection": {
+      "what_failed": "D1 boundary.",
+      "what_changed": "The cutoff test.",
+      "regression_check": "Ran the check; one hidden test still failed."
+     }
+    }
+   ],
+   "grade": {
+    "initial": [
+     8,
+     8,
+     8,
+     8
+    ],
+    "final": [
+     8,
+     8,
+     8,
+     8
+    ],
+    "initial_excerpts": [
+     "Write solve(payload) for the settlement task",
+     "up to and including the cutoff",
+     "return net_paise, count and sorted transaction_ids",
+     "Check against P1"
+    ],
+    "final_excerpts": [
+     "return solve with net_paise, count and transaction_ids",
+     "restore anything else that changed (dedup, sorting)",
+     "Only the cutoff comparison should have changed",
+     "Verify D1 still passes"
+    ],
+    "initial_why": [
+     "Objective and output named.",
+     "Boundary and refunds named; duplicates omitted.",
+     "Appropriately brief.",
+     "Cites P1."
+    ],
+    "final_why": [
+     "Output restated.",
+     "Names the behaviours at risk.",
+     "Scopes the intended change.",
+     "Names one check."
+    ],
+    "pi": [
+     3,
+     2,
+     1,
+     1
+    ],
+    "pi_excerpts": [
+     "reports 1 hidden DEBUG test failing after the last change",
+     "restore anything else that changed (dedup, sorting)",
+     "Only the cutoff comparison should have changed",
+     "Verify D1 still passes"
+    ],
+    "pi_why": [
+     "Uses the hidden aggregate and public results as evidence.",
+     "Asks to restore lost behaviour without pinpointing it.",
+     "States intended scope once.",
+     "One verification named; proposal was not applied."
+    ]
+   }
+  },
+  {
+   "id": "SYN-D",
+   "name": "SYN-D (synthetic)",
+   "expected": {
+    "pq": 28,
+    "pi": 6,
+    "tests": 30,
+    "debug": 12,
+    "total": 76,
+    "tokens": 3400
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 3,
+     "stage": "BUILD",
+     "text": "Implement solve(payload) from the statement: SETTLED only, settled_at_s <= cutoff_s, each transaction_id once, refunds are negative, return net_paise, count and sorted transaction_ids.",
+     "reply": "Implements the listed rules.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    seen = set()\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_FULL",
+     "usage": [
+      1000,
+      700
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 6,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 8
+    },
+    {
+     "type": "run",
+     "t": 10,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 15,
+     "stage": "DEBUG",
+     "text": "D1 fails after the stage change. Something is off with the cutoff handling - fix it and keep the output format the same.",
+     "reply": "Tidied the cutoff handling and kept the output format.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    net = 0\n    seen = set()\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] >= cutoff:\n            continue\n        tid = event[\"transaction_id\"]\n        if tid in seen:\n            continue\n        seen.add(tid)\n        net += event[\"amount_paise\"]\n    ids = sorted(seen)\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "D_FINAL",
+     "usage": [
+      1000,
+      700
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 17,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "submit",
+     "t": 19,
+     "final_fails": [
+      "D1",
+      "D5"
+     ],
+     "reflection": {
+      "what_failed": "D1",
+      "what_changed": "Asked the assistant to fix the cutoff.",
+      "regression_check": ""
+     }
+    }
+   ],
+   "grade": {
+    "initial": [
+     10,
+     10,
+     5,
+     5
+    ],
+    "final": [
+     8,
+     8,
+     5,
+     5
+    ],
+    "initial_excerpts": [
+     "Implement solve(payload) from the statement",
+     "settled_at_s <= cutoff_s, each transaction_id once",
+     "return net_paise, count and sorted transaction_ids",
+     "from the statement"
+    ],
+    "final_excerpts": [
+     "fix it and keep the output format the same",
+     "Something is off with the cutoff handling",
+     "keep the output format the same",
+     "D1 fails after the stage change"
+    ],
+    "initial_why": [
+     "Complete objective and output.",
+     "All main rules listed.",
+     "Terse rule list; no guidance on form.",
+     "Relies on the statement; no explicit check."
+    ],
+    "final_why": [
+     "Objective clear but unspecific.",
+     "Points at the cutoff without the boundary.",
+     "One preservation instruction.",
+     "Mentions the failing test only."
+    ],
+    "pi": [
+     2,
+     2,
+     1,
+     1
+    ],
+    "pi_excerpts": [
+     "D1 fails after the stage change",
+     "Something is off with the cutoff handling",
+     "keep the output format the same",
+     "D1 fails"
+    ],
+    "pi_why": [
+     "Cites the failing test, not the symptom.",
+     "Names the suspected area, not the cause.",
+     "Asks to keep the output format.",
+     "No regression check beyond the failing test."
+    ]
+   }
+  },
+  {
+   "id": "SYN-E",
+   "name": "SYN-E (synthetic)",
+   "expected": {
+    "pq": 24,
+    "pi": 4,
+    "tests": 18,
+    "debug": 0,
+    "total": 46,
+    "tokens": 8200
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 4,
+     "stage": "BUILD",
+     "text": "Write solve(payload) for the payment settlement problem. Sum the amounts of settled events before the cutoff and return net_paise, count and transaction_ids.",
+     "reply": "Sums settled events up to the cutoff.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_NAIVE",
+     "usage": [
+      1500,
+      550
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 7,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 12,
+     "stage": "BUILD",
+     "text": "it doesnt work, P1 is wrong. here is the code:\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n\nfix it",
+     "reply": "Reordered the initialisation; the logic is the same as you described.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    net = 0\n    ids = []\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n```\n",
+     "code": "V_NAIVE2",
+     "usage": [
+      1500,
+      550
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 15,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 21,
+     "stage": "BUILD",
+     "text": "still failing!! make all the tests pass",
+     "reply": "I do not know which behaviour is failing; here is the function with a clearer return.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    result = {\"net_paise\": net, \"count\": len(ids), \"transaction_ids\": ids}\n    return result\n```\n",
+     "code": "V_NAIVE3",
+     "usage": [
+      1500,
+      550
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 24,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 33,
+     "stage": "BUILD",
+     "text": "P1 fails: expected net_paise 11700 and count 2, but I get 23700 and 3. Fix the count and the total so P1 passes; return net_paise, count and transaction_ids.",
+     "reply": "The count now ignores repeated ids.\n\n```python\ndef solve(payload):\n    cutoff = payload[\"cutoff_s\"]\n    ids = []\n    net = 0\n    for event in payload[\"events\"]:\n        if event[\"status\"] != \"SETTLED\":\n            continue\n        if event[\"settled_at_s\"] > cutoff:\n            continue\n        ids.append(event[\"transaction_id\"])\n        net += event[\"amount_paise\"]\n    return {\"net_paise\": net, \"count\": len(set(ids)), \"transaction_ids\": ids}\n```\n",
+     "code": "V_E4",
+     "usage": [
+      1500,
+      550
+     ],
+     "apply": true
+    },
+    {
+     "type": "run",
+     "t": 36,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "run",
+     "t": 40,
+     "kind": "CHECK",
+     "fails": [
+      "P1",
+      "H2",
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "expire",
+     "t": 45,
+     "final_fails": [
+      "P1",
+      "H2",
+      "H5",
+      "H6"
+     ]
+    }
+   ],
+   "grade": {
+    "initial": [
+     8,
+     5,
+     5,
+     2
+    ],
+    "final": [
+     8,
+     5,
+     5,
+     10
+    ],
+    "initial_excerpts": [
+     "Write solve(payload) for the payment settlement problem",
+     "settled events before the cutoff",
+     "return net_paise, count and transaction_ids",
+     "Write solve(payload)"
+    ],
+    "final_excerpts": [
+     "return net_paise, count and transaction_ids",
+     "Fix the count and the total",
+     "so P1 passes",
+     "expected net_paise 11700 and count 2, but I get 23700 and 3"
+    ],
+    "initial_why": [
+     "Objective and output named.",
+     "Mentions settled and cutoff only; 'before' is imprecise.",
+     "Minimal guidance.",
+     "No check requested."
+    ],
+    "final_why": [
+     "Output restated.",
+     "Names the wrong values, not the rule (duplicates).",
+     "Minimal guidance.",
+     "Exact expected and actual values quoted."
+    ],
+    "pi": [
+     2,
+     1,
+     0,
+     1
+    ],
+    "pi_excerpts": [
+     "P1 fails: expected net_paise 11700 and count 2",
+     "Fix the count and the total",
+     "",
+     "so P1 passes"
+    ],
+    "pi_why": [
+     "Cites the failing test and values but not the cause.",
+     "Asks to fix the symptom.",
+     "No scoping or preservation.",
+     "Names the test that must pass."
+    ]
+   }
+  }
+ ]
+}

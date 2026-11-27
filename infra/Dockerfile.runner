@@ -1,0 +1,9 @@
+# Isolated runner. Deploy on a host SEPARATE from the application; give it no application secrets.
+FROM python:3.13-slim
+RUN apt-get update && apt-get install -y --no-install-recommends util-linux && rm -rf /var/lib/apt/lists/*
+WORKDIR /runner
+COPY services/runner/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY services/runner/runner_app.py .
+EXPOSE 8101
+CMD ["uvicorn", "runner_app:app", "--host", "0.0.0.0", "--port", "8101"]

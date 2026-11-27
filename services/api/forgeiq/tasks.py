@@ -1,0 +1,313 @@
+"""Background jobs (Celery + Redis). Durable job state and idempotency live in PostgreSQL:
+every task re-checks the row state under a lock, so retries and duplicate deliveries are no-ops."""
+from __future__ import annotations
+
+import logging
+import time
+import zlib
+
+from celery import Celery
+from sqlalchemy import select
+
+from . import ledger, mutation
+from . import models as m
+from .config import get_settings
+from .db import session_scope
+from .events import emit, integrity
+from .providers import ProviderConfigError, ProviderRejected, extract_code, get_provider
+from .runner import RunnerUnavailable, get_runner, run_one
+
+log = logging.getLogger("forgeiq.tasks")
+celery_app = Celery("forgeiq", broker=get_settings().redis_url)
+celery_app.conf.update(task_acks_late=True, worker_prefetch_multiplier=1, task_ignore_result=True,
+                       broker_connection_retry_on_startup=True)
+INFRA_RETRIES = 3
+
+
+def enqueue(name: str, *args):
+    fn = {"execute_run": execute_run, "generate": generate, "prepare_debug": prepare_debug, "finalize": finalize}[name]
+    if get_settings().tasks_eager:
+        fn(*args)
+    else:
+        celery_app.send_task(f"forgeiq.{name}", args=list(args))
+
+
+def run_suite(code: str, tests: list[m.TestCase]) -> list[dict]:
+    """Run each test separately (one input per sandbox execution). Bounded retries on infra errors only."""
+    runner = get_runner()
+    results = []
+    for t in tests:
+        for attempt in range(INFRA_RETRIES):
+            try:
+                results.append({"test": t, **run_one(runner, code, t.input, t.expected)})
+                break
+            except RunnerUnavailable:
+                if attempt == INFRA_RETRIES - 1:
+                    raise
+                time.sleep(0.4 * (attempt + 1))
+    return results
+
+
+def weights(results: list[dict]) -> tuple[float, float, int]:
+    total = sum(r["test"].weight for r in results)
+    passed = sum(r["test"].weight for r in results if r["outcome"] == "PASS")
+    return passed, total, sum(1 for r in results if r["outcome"] == "PASS")
+
+
+def _store_run(db, run: m.ExecutionRun, results: list[dict]):
+    for r in results:
+        db.add(m.TestResult(run_id=run.id, test_case_id=r["test"].id, outcome=r["outcome"], actual=r["actual"],
+                            stdout=r["stdout"], stderr=r["stderr"], duration_ms=r["duration_ms"]))
+    run.passed_weight, run.total_weight, run.passed_count = weights(results)
+    run.total_count = len(results)
+    run.status = "COMPLETED"
+    run.completed_at = m.now()
+
+
+def _tests_for(db, run: m.ExecutionRun) -> list[m.TestCase]:
+    q = select(m.TestCase).where(m.TestCase.challenge_version_id == run.challenge_version_id,
+                                 m.TestCase.suite == run.suite).order_by(m.TestCase.ordinal)
+    if run.kind == "PUBLIC":
+        q = q.where(m.TestCase.visibility == "PUBLIC")
+    return list(db.execute(q).scalars())
+
+
+@celery_app.task(name="forgeiq.execute_run")
+def execute_run(run_id: str):
+    with session_scope() as db:
+        run = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.id == run_id).with_for_update()).scalar_one()
+        if run.status != "QUEUED":
+            return
+        run.status = "RUNNING"
+        run.attempts += 1
+        code = db.get(m.CodeSnapshot, run.snapshot_id).content
+        tests = _tests_for(db, run)
+        db.expunge_all()
+    try:
+        results = run_suite(code, tests)
+        infra = None
+    except RunnerUnavailable as e:
+        results, infra = None, str(e)
+    with session_scope() as db:
+        run = db.get(m.ExecutionRun, run_id)
+        sess = db.execute(select(m.Session).where(m.Session.id == run.session_id).with_for_update()).scalar_one()
+        if infra:
+            run.status, run.infra_error, run.completed_at = "INFRA_ERROR", infra[:500], m.now()
+            log.warning("run %s infra error: %s", run_id, infra)
+        else:
+            _store_run(db, run, results)
+            if (run.kind == "CHECK" and run.stage == "BUILD" and run.passed_count == run.total_count
+                    and not sess.build_frozen_snapshot_id):
+                # Freeze the successful build snapshot and its 30-point component.
+                sess.build_frozen_snapshot_id = run.snapshot_id
+                sess.build_passed_at = m.now()
+                emit(db, sess.id, "build.passed", {"snapshot_id": run.snapshot_id, "run_id": run.id})
+        emit(db, sess.id, "run.completed", {"run_id": run.id, "kind": run.kind, "status": run.status})
+
+
+@celery_app.task(name="forgeiq.generate")
+def generate(request_id: str):
+    with session_scope() as db:
+        req = db.execute(select(m.ModelRequest).where(m.ModelRequest.id == request_id).with_for_update()).scalar_one()
+        if req.state != "RESERVED":
+            return  # already claimed: a retry must never start a second paid generation
+        req.state = "STREAMING"
+        sess = db.get(m.Session, req.session_id)
+        cv = db.get(m.ChallengeVersion, sess.challenge_version_id)
+        ctx = db.get(m.ContextSnapshot, req.context_snapshot_id)
+        outbound, max_out, session_id = ctx.outbound, req.max_output, sess.id
+        cand = [x.text for x in db.execute(select(m.PromptMessage).where(
+            m.PromptMessage.session_id == sess.id, m.PromptMessage.role == "candidate",
+            m.PromptMessage.kind == "SENT").order_by(m.PromptMessage.ordinal)).scalars()]
+        meta = {"slug": cv.challenge.slug, "stage": sess.stage, "candidate_texts": cand, "current_request": cand[-1] if cand else ""}
+        provider = get_provider(req.provider, req.model)
+    parts, final, reached, error, pre_provider = [], None, False, None, False
+    buf, last_flush = "", time.monotonic()
+
+    def flush(force=False):
+        nonlocal buf, last_flush
+        if buf and (force or len(buf) >= 240 or time.monotonic() - last_flush > 0.25):
+            with session_scope() as db:
+                emit(db, session_id, "ai.delta", {"request_id": request_id, "text": buf})
+            buf, last_flush = "", time.monotonic()
+
+    try:
+        for ev in provider.stream_completion(outbound["system"], outbound["messages"], max_out, meta):
+            reached = True
+            if ev["type"] == "delta":
+                parts.append(ev["text"])
+                buf += ev["text"]
+                flush()
+            elif ev["type"] in ("start", "usage"):
+                with session_scope() as db:
+                    r = db.get(m.ModelRequest, request_id)
+                    if ev.get("request_id"):
+                        r.provider_request_id = ev["request_id"]
+                    # cumulative figure REPLACES the provisional count; it is informational inside Reserved
+                    r.provisional_output = int(ev["usage"].get("output_tokens") or 0)
+                    emit(db, session_id, "budget.updated", {"provisional": True})
+            elif ev["type"] == "final":
+                final = ev
+        flush(force=True)
+    except (ProviderConfigError, ProviderRejected) as e:
+        error, pre_provider = str(e), True
+    except Exception as e:  # ambiguous: the provider may have consumed tokens
+        log.exception("generation %s failed", request_id)
+        error = f"{type(e).__name__}: {str(e)[:300]}"
+    with session_scope() as db:
+        req = db.execute(select(m.ModelRequest).where(m.ModelRequest.id == request_id).with_for_update()).scalar_one()
+        sess = db.execute(select(m.Session).where(m.Session.id == req.session_id).with_for_update()).scalar_one()
+        req.completed_at = m.now()
+        if error and pre_provider and not reached:
+            req.state, req.error = "FAILED_PRE_PROVIDER", error
+            ledger.release(db, req, "Request did not reach the provider; reservation released.")
+            emit(db, sess.id, "ai.failed", {"request_id": req.id, "charged": False,
+                                             "message": "The assistant could not be reached. Nothing was charged. " + error})
+        elif error or final is None:
+            # Unknown consumption: keep a conservative reservation; never claim zero cost.
+            req.state, req.error = "PENDING_RECONCILIATION", (error or "stream ended without final usage")
+            emit(db, sess.id, "ai.failed", {"request_id": req.id, "charged": "pending",
+                                             "message": "The assistant's answer was interrupted. Its token usage is unknown, so the "
+                                                        "reserved tokens stay held pending reconciliation. Do not resend automatically."})
+        else:
+            text = "".join(parts)
+            norm = provider.normalize_usage(final["usage"])
+            ordinal = (db.execute(select(m.PromptMessage.ordinal).where(m.PromptMessage.session_id == sess.id)
+                                  .order_by(m.PromptMessage.ordinal.desc())).scalars().first() or 0) + 1
+            late = sess.status != "ACTIVE" or (sess.deadline_at and m.now() > sess.deadline_at)
+            amsg = m.PromptMessage(session_id=sess.id, ordinal=ordinal, role="assistant", kind="SENT", stage=sess.stage,
+                                   text=text, code_artifact=extract_code(text), model_request_id=req.id,
+                                   parent_id=req.candidate_message_id, evidence={"late": bool(late), "stop_reason": final.get("stop_reason")})
+            db.add(amsg)
+            db.flush()
+            req.assistant_message_id, req.state = amsg.id, "COMPLETED"
+            req.provider_request_id = final.get("request_id") or req.provider_request_id
+            before = ledger.balance(db, sess.id, sess.token_budget)
+            ledger.settle(db, req, final["usage"], norm, provider.usage_source)
+            db.flush()
+            after = ledger.balance(db, sess.id, sess.token_budget)
+            if norm["processed_tokens"] > req.reserved_tokens:
+                sess.ai_blocked_reason = ("Accounting exception: a request used more tokens than were reserved "
+                                          f"({norm['processed_tokens']} > {req.reserved_tokens}). New AI requests are paused for review.")
+                emit(db, sess.id, "budget.exception", {"request_id": req.id, "actual": norm["processed_tokens"], "reserved": req.reserved_tokens})
+            from .service import warn_level
+            lvl = lambda b: warn_level(sess, {**b, "reserved": 0})["level"]
+            if lvl(after) > lvl(before) or after["available"] <= 0:
+                emit(db, sess.id, "budget.warning", warn_level(sess, after))
+            emit(db, sess.id, "ai.completed", {"request_id": req.id, "message_id": amsg.id, "has_code": bool(amsg.code_artifact),
+                                                "usage": norm, "late": bool(late)})
+        emit(db, sess.id, "budget.updated", {})
+
+
+@celery_app.task(name="forgeiq.prepare_debug")
+def prepare_debug(session_id: str):
+    """Validate a reproducible mutation while TRANSITIONING; enter DEBUG only after validation."""
+    with session_scope() as db:
+        sess = db.execute(select(m.Session).where(m.Session.id == session_id).with_for_update()).scalar_one()
+        if sess.status != "TRANSITIONING" or sess.stage != "BUILD":
+            return
+        cv = db.get(m.ChallengeVersion, sess.challenge_version_id)
+        source = db.get(m.CodeSnapshot, sess.build_frozen_snapshot_id).content
+        recipes = [{"operator": r.operator, "params": r.params, "variant_code": r.variant_code, "ordinal": r.ordinal} for r in cv.bug_recipes]
+        tests = list(db.execute(select(m.TestCase).where(m.TestCase.challenge_version_id == cv.id, m.TestCase.suite == "DEBUG")
+                                .order_by(m.TestCase.ordinal)).scalars())
+        db.expunge_all()
+    seed = zlib.crc32(session_id.encode()) & 0x7FFFFFFF
+    chosen, attempts, infra = None, 0, None
+    try:
+        clean = run_suite(source, tests)
+        clean_ok = all(r["outcome"] == "PASS" for r in clean)
+        clean_summary = {r["test"].key: r["outcome"] for r in clean}
+        for op, recipe, mutated, fallback in mutation.candidates(source, recipes, seed):
+            attempts += 1
+            if op == "cmp_swap" and not clean_ok:
+                continue  # baseline must pass the debug suite before its own source may be mutated
+            res = run_suite(mutated, tests)
+            v = validate_mutant(res)
+            if v["valid"]:
+                chosen = (op, recipe, mutated, fallback, {r["test"].key: r["outcome"] for r in res}, v)
+                break
+    except RunnerUnavailable as e:
+        infra = str(e)
+    with session_scope() as db:
+        sess = db.execute(select(m.Session).where(m.Session.id == session_id).with_for_update()).scalar_one()
+        if sess.status != "TRANSITIONING":
+            return
+        if chosen is None:
+            # Never penalise the candidate for a platform problem: interrupt for an explicit reviewed resume.
+            sess.status, sess.debug_state = "INTERRUPTED", "UNAVAILABLE"
+            sess.interruption_note = ("Debug round could not be prepared: " + (f"runner unavailable ({infra})" if infra
+                                      else "no validated mutation or prepared variant was available") + f" at {m.now().isoformat()}")
+            emit(db, sess.id, "session.interrupted", {"reason": "debug_unavailable"})
+            return
+        op, recipe, mutated, fallback, mut_summary, v = chosen
+        from .service import add_snapshot
+        sess.stage = "DEBUG"
+        snap = add_snapshot(db, sess, mutated, "PREPARED_VARIANT" if fallback != "NONE" else "MUTATED")
+        db.add(m.MutationEvent(session_id=sess.id, seed=seed, operator=op, recipe=recipe, source_sha=mutation.sha(source),
+                               mutated_sha=mutation.sha(mutated), private_diff=mutation.unified(source, mutated),
+                               clean_validation=clean_summary, mutated_validation=mut_summary, fallback_type=fallback,
+                               attempts=attempts, public_failing_key=v["public_failing"]))
+        sess.status, sess.debug_state = "ACTIVE", "ATTEMPTED"
+        emit(db, sess.id, "stage.changed", {"stage": "DEBUG", "revision": snap.revision,
+                                             "variant": "Prepared debug variant" if fallback != "NONE" else "Your accepted code, with one injected defect",
+                                             "public_failing_test": v["public_failing"]})
+        integrity(db, sess.id, "stage_change", {"to": "DEBUG", "fallback": fallback})
+
+
+def validate_mutant(results: list[dict]) -> dict:
+    """A mutant is valid when it runs, fails >=1 designated defect test and keeps every 'stable' regression test passing."""
+    defect_fail = [r["test"].key for r in results if "defect" in (r["test"].tags or []) and r["outcome"] == "FAIL"]
+    stable_broken = [r["test"].key for r in results if "stable" in (r["test"].tags or []) and r["outcome"] != "PASS"]
+    crashed = [r["test"].key for r in results if r["outcome"] not in ("PASS", "FAIL")]
+    public_failing = next((r["test"].key for r in results if r["test"].visibility == "PUBLIC" and r["outcome"] == "FAIL"), None)
+    return {"valid": bool(defect_fail) and not stable_broken and not crashed and public_failing is not None,
+            "defect_fail": defect_fail, "stable_broken": stable_broken, "crashed": crashed, "public_failing": public_failing}
+
+
+@celery_app.task(name="forgeiq.finalize")
+def finalize(session_id: str):
+    """Evaluate the exact frozen final snapshot and produce a provisional scorecard."""
+    with session_scope() as db:
+        sess = db.execute(select(m.Session).where(m.Session.id == session_id).with_for_update()).scalar_one()
+        if sess.status not in ("SUBMITTED", "EXPIRED", "SCORING"):
+            return
+        sess.status = "SCORING"
+        run = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == session_id, m.ExecutionRun.kind == "FINAL")).scalar_one_or_none()
+        if run is None:
+            snap = db.get(m.CodeSnapshot, sess.final_snapshot_id)
+            run = m.ExecutionRun(session_id=sess.id, snapshot_id=snap.id, code_sha=snap.sha256, kind="FINAL",
+                                 challenge_version_id=sess.challenge_version_id, suite=sess.stage, stage=sess.stage)
+            db.add(run)
+            db.flush()
+        elif run.status == "INFRA_ERROR":
+            run.status = "QUEUED"
+        run_id, status = run.id, run.status
+    if status != "COMPLETED":
+        with session_scope() as db:
+            run = db.get(m.ExecutionRun, run_id)
+            code = db.get(m.CodeSnapshot, run.snapshot_id).content
+            tests = _tests_for(db, run)
+            db.expunge_all()
+        try:
+            results, infra = run_suite(code, tests), None
+        except RunnerUnavailable as e:
+            results, infra = None, str(e)
+        with session_scope() as db:
+            run = db.get(m.ExecutionRun, run_id)
+            if infra:
+                sess = db.get(m.Session, session_id)
+                run.status, run.infra_error = "INFRA_ERROR", infra[:500]
+                sess.status = "INTERRUPTED"
+                sess.interruption_note = f"Final evaluation could not run (runner unavailable). No score was produced. {infra[:200]}"
+                emit(db, session_id, "session.interrupted", {"reason": "final_evaluation_unavailable"})
+                return
+            _store_run(db, run, results)
+    from .scoring import build_scorecard
+    with session_scope() as db:
+        sess = db.execute(select(m.Session).where(m.Session.id == session_id).with_for_update()).scalar_one()
+        if sess.status != "SCORING":
+            return
+        card = build_scorecard(db, sess)
+        sess.status = "REVIEW_REQUIRED" if card.status == "REVIEW_REQUIRED" else "COMPLETED"
+        emit(db, session_id, "score.ready", {"scorecard_id": card.id, "status": card.status})

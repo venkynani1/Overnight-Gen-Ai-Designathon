@@ -1,0 +1,446 @@
+"use client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import clsx from "clsx";
+import { AlertTriangle, Check, CloudOff, Lightbulb, Loader2, Maximize2, Minimize2, Play, Send, ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError, clock, fmt, when } from "@/lib/api";
+import { CodeEditor } from "@/components/code-editor";
+import { DiffView } from "@/components/diff-view";
+import { useMe } from "@/components/shell";
+import { MeterBar, TokenPanel } from "@/components/token-meter";
+import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spinner, Tabs } from "@/components/ui";
+
+const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai.failed", "ai.rejected", "budget.updated", "budget.warning", "budget.exception",
+  "run.queued", "run.completed", "build.passed", "stage.transitioning", "stage.changed", "deadline.expired", "session.submitted", "session.interrupted",
+  "session.resumed", "score.ready", "review.updated", "prompt.draft_saved", "session.started"];
+const OUTCOME_TONE: Record<string, string> = { PASS: "teal", FAIL: "red", RUNTIME_ERROR: "red", TIMEOUT: "amber", OUTPUT_LIMIT: "amber", INVALID_OUTPUT: "red" };
+const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI-generated (applied)", MANUAL: "Manual edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
+
+export default function Workspace() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const qc = useQueryClient();
+  useMe(["CANDIDATE"]);
+  const sq = useQuery({ queryKey: ["session", id], queryFn: () => api(`/sessions/${id}`) });
+  const mq = useQuery({ queryKey: ["messages", id], queryFn: () => api<any[]>(`/sessions/${id}/messages`) });
+  const rq = useQuery({ queryKey: ["runs", id], queryFn: () => api<any[]>(`/sessions/${id}/runs`) });
+  const nq = useQuery({ queryKey: ["snapshots", id], queryFn: () => api<any[]>(`/sessions/${id}/snapshots`) });
+  const s = sq.data;
+
+  const [code, setCode] = useState("");
+  const codeRef = useRef(""); const revRef = useRef(0); const dirtyRef = useRef(false); const loadedRef = useRef(false); const forceLoad = useRef(false);
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty" | "offline" | "conflict">("saved");
+  const [conflict, setConflict] = useState<{ server_revision: number; server_content: string } | null>(null);
+  const [conn, setConn] = useState<"connecting" | "live" | "polling" | "offline">("connecting");
+  const seq = useRef(0);
+  const [stream, setStream] = useState<{ id: string; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "info" | "warn" | "error" | "ok"; text: string } | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [preview, setPreview] = useState<any>(null);
+  const [showCtx, setShowCtx] = useState(false);
+  const [sending, setSending] = useState(false);
+  const pendingKey = useRef<string | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  const [tab, setTab] = useState<"public" | "check" | "output" | "history">("public");
+  const [diffMsg, setDiffMsg] = useState<any>(null);
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [reflection, setReflection] = useState({ what_failed: "", what_changed: "", regression_check: "" });
+  const [fontSize, setFontSize] = useState(13);
+  const [focus, setFocus] = useState(false);
+  const [pane, setPane] = useState<"task" | "code" | "ai">("code");
+  const [widths, setWidths] = useState({ left: 340, right: 400 });
+  const [now, setNow] = useState(Date.now());
+  const offset = useRef(0);
+  const chatEnd = useRef<HTMLDivElement>(null);
+  const active = s?.status === "ACTIVE";
+
+  // ---- server state -> editor
+  useEffect(() => {
+    if (!s) return;
+    offset.current = Date.parse(s.server_time) - Date.now();
+    if (s.status === "READY") { router.replace(`/session/${id}/preflight`); return; }
+    if (["SUBMITTED", "EXPIRED", "SCORING", "REVIEW_REQUIRED", "COMPLETED"].includes(s.status)) { router.replace(`/session/${id}/result`); return; }
+    if (!loadedRef.current || forceLoad.current || (!dirtyRef.current && s.code_revision > revRef.current)) {
+      if (!loadedRef.current) seq.current = s.last_event_seq;
+      loadedRef.current = true; forceLoad.current = false;
+      codeRef.current = s.code ?? ""; setCode(s.code ?? ""); revRef.current = s.code_revision; dirtyRef.current = false; setSaveState("saved");
+    }
+    if (!s.active_request_id) setStream(null);
+  }, [s, id, router]);
+
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const remaining = s?.deadline_at ? (Date.parse(s.deadline_at) - (now + offset.current)) / 1000 : 0;
+  useEffect(() => { if (active && s?.deadline_at && remaining <= 0) qc.invalidateQueries({ queryKey: ["session", id] }); }, [remaining <= 0, active]); // eslint-disable-line
+
+  // ---- autosave with optimistic concurrency
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!dirtyRef.current) return true;
+    const sent = codeRef.current;
+    setSaveState("saving");
+    try {
+      const r = await api(`/sessions/${id}/code`, { method: "PUT", body: { content: sent, expected_revision: revRef.current } });
+      revRef.current = r.revision;
+      if (codeRef.current === sent) { dirtyRef.current = false; setSaveState("saved"); } else setSaveState("dirty");
+      return true;
+    } catch (e) {
+      const x = e as ApiError;
+      if (x.code === "conflict") { setConflict({ server_revision: x.extra.server_revision, server_content: x.extra.server_content }); setSaveState("conflict"); }
+      else if (x.status === 0) setSaveState("offline");
+      else { setSaveState("dirty"); setNotice({ tone: "error", text: x.message }); qc.invalidateQueries({ queryKey: ["session", id] }); }
+      return false;
+    }
+  }, [id, qc]);
+  const onEdit = (v: string) => { codeRef.current = v; setCode(v); dirtyRef.current = true; setSaveState((p) => (p === "conflict" ? p : "dirty")); };
+  useEffect(() => { if (!dirtyRef.current || !active || saveState === "conflict") return; const t = setTimeout(save, 1200); return () => clearTimeout(t); }, [code, active, save, saveState]);
+  useEffect(() => { if (saveState !== "offline") return; const t = setInterval(save, 5000); return () => clearInterval(t); }, [saveState, save]);
+  const adopt = (content: string, revision: number) => { codeRef.current = content; setCode(content); revRef.current = revision; dirtyRef.current = false; setSaveState("saved"); setConflict(null); };
+
+  // ---- live events (SSE with persisted ids; polling fallback reads the same events)
+  const handle = useCallback((e: { seq: number; type: string; payload: any }) => {
+    if (e.seq <= seq.current) return;
+    seq.current = e.seq;
+    const inv = (...keys: string[]) => keys.forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
+    switch (e.type) {
+      case "ai.delta": setStream((p) => ({ id: e.payload.request_id, text: (p && p.id === e.payload.request_id ? p.text : "") + e.payload.text })); break;
+      case "ai.completed": setStream(null); inv("messages", "session"); break;
+      case "ai.failed": setStream(null); setNotice({ tone: e.payload.charged === false ? "warn" : "error", text: e.payload.message }); inv("messages", "session"); break;
+      case "run.completed": setRunning(null); inv("runs", "session"); break;
+      case "stage.changed": case "session.resumed": forceLoad.current = true; setRunning(null); inv("session", "snapshots", "runs"); break;
+      case "budget.warning": if (e.payload.text) setNotice({ tone: "warn", text: e.payload.text }); inv("session"); break;
+      case "code.saved": inv("snapshots"); break;
+      case "ai.delta.noop": break;
+      default: inv("session");
+    }
+  }, [id, qc]);
+  useEffect(() => {
+    if (!s || !loadedRef.current) return;
+    let stopped = false; let poll: any; let es: EventSource | null = null;
+    const startPolling = () => {
+      if (stopped || poll) return;
+      setConn("polling");
+      api(`/sessions/${id}/integrity`, { body: { type: "reconnect", meta: {} } }).catch(() => {});
+      poll = setInterval(async () => {
+        try { const r = await api(`/sessions/${id}/events/poll?after=${seq.current}`); r.events.forEach(handle); setConn("polling"); } catch { setConn("offline"); }
+      }, 2000);
+    };
+    try {
+      es = new EventSource(`/api/sessions/${id}/events?after=${seq.current}`);
+      es.onopen = () => setConn("live");
+      EVENT_TYPES.forEach((t) => es!.addEventListener(t, (m) => handle(JSON.parse((m as MessageEvent).data))));
+      es.onerror = () => { es?.close(); startPolling(); };
+    } catch { startPolling(); }
+    return () => { stopped = true; es?.close(); clearInterval(poll); };
+  }, [!!s && loadedRef.current, id, handle]); // eslint-disable-line
+
+  // ---- disclosed integrity signals (sizes only; never clipboard contents)
+  useEffect(() => {
+    if (!active) return;
+    const post = (type: string) => api(`/sessions/${id}/integrity`, { body: { type, meta: {} } }).catch(() => {});
+    const blur = () => post("focus_lost"), foc = () => post("focus_gained");
+    window.addEventListener("blur", blur); window.addEventListener("focus", foc);
+    return () => { window.removeEventListener("blur", blur); window.removeEventListener("focus", foc); };
+  }, [active, id]);
+
+  // ---- AI request preview (free, deterministic)
+  useEffect(() => {
+    if (!active || prompt.trim().length < 4) { setPreview(null); return; }
+    const t = setTimeout(async () => { try { await save(); setPreview(await api(`/sessions/${id}/ai/preview`, { body: { text: prompt } })); } catch (e) { setPreview({ error: (e as ApiError).message }); } }, 700);
+    return () => clearTimeout(t);
+  }, [prompt, active, id, save]);
+  useEffect(() => { chatEnd.current?.scrollIntoView({ block: "end" }); }, [mq.data?.length, stream?.text]);
+
+  const send = async () => {
+    if (!(await save())) return;
+    const key = pendingKey.current ?? crypto.randomUUID();
+    pendingKey.current = key; setSending(true); setNotice(null);
+    try {
+      const r = await api(`/sessions/${id}/ai/requests`, { body: { text: prompt, idempotency_key: key } });
+      pendingKey.current = null; setPrompt(""); setPreview(null);
+      if (["RESERVED", "STREAMING"].includes(r.state)) setStream({ id: r.id, text: "" });
+      qc.invalidateQueries({ queryKey: ["messages", id] }); qc.invalidateQueries({ queryKey: ["session", id] });
+    } catch (e) {
+      const x = e as ApiError;
+      if (x.status !== 0) pendingKey.current = null; // on a network failure keep the key: retrying cannot double-charge
+      setNotice({ tone: x.code === "budget_insufficient" ? "warn" : "error", text: x.message + (x.status === 0 ? " Press Send again to retry safely." : "") });
+      if (x.extra?.hints) setPreview((p: any) => ({ ...(p || {}), hints: x.extra.hints }));
+    } finally { setSending(false); }
+  };
+  const saveDraft = async () => {
+    try { await api(`/sessions/${id}/drafts`, { body: { text: prompt } }); setPrompt(""); setPreview(null); qc.invalidateQueries({ queryKey: ["messages", id] }); setNotice({ tone: "ok", text: "Saved as “Draft, not sent”. It uses no tokens and is visible to evaluators as evidence of your revised instructions." }); }
+    catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
+  };
+  const runTests = async (kind: "PUBLIC" | "CHECK") => {
+    if (!(await save())) return;
+    setRunning(kind); setTab(kind === "PUBLIC" ? "public" : "check"); setNotice(null);
+    try { await api(`/sessions/${id}/runs`, { body: { kind } }); qc.invalidateQueries({ queryKey: ["runs", id] }); }
+    catch (e) { setRunning(null); setNotice({ tone: "error", text: (e as ApiError).message }); }
+  };
+  const applyProposal = async () => {
+    if (!(await save())) return;
+    try { const r = await api(`/sessions/${id}/apply`, { body: { message_id: diffMsg.id, expected_revision: revRef.current } }); adopt(r.content, r.revision); setDiffMsg(null); qc.invalidateQueries({ queryKey: ["messages", id] }); qc.invalidateQueries({ queryKey: ["snapshots", id] }); }
+    catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); setDiffMsg(null); }
+  };
+  const restore = async (snapId: string) => {
+    if (!(await save())) return;
+    try { const r = await api(`/sessions/${id}/restore`, { body: { snapshot_id: snapId, expected_revision: revRef.current } }); adopt(r.content, r.revision); qc.invalidateQueries({ queryKey: ["snapshots", id] }); }
+    catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
+  };
+  const startDebug = async () => {
+    if (!(await save())) return;
+    try { forceLoad.current = true; await api(`/sessions/${id}/debug/start`, { method: "POST" }); qc.invalidateQueries({ queryKey: ["session", id] }); }
+    catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
+  };
+  const submit = async () => {
+    if (!(await save())) return;
+    try { await api(`/sessions/${id}/submit`, { body: { reflection } }); router.replace(`/session/${id}/result`); }
+    catch (e) { setSubmitOpen(false); setNotice({ tone: "error", text: (e as ApiError).message }); }
+  };
+
+  const runs = rq.data || [];
+  const lastPublic = useMemo(() => runs.find((r) => r.stage === s?.stage && r.status !== "QUEUED" && r.status !== "RUNNING"), [runs, s?.stage]);
+  const lastCheck = useMemo(() => runs.find((r) => r.kind === "CHECK" && r.stage === s?.stage && r.status !== "QUEUED" && r.status !== "RUNNING"), [runs, s?.stage]);
+  const drag = (side: "left" | "right") => (e: React.MouseEvent) => {
+    const x0 = e.clientX, w0 = widths[side];
+    const move = (m: MouseEvent) => setWidths((w) => ({ ...w, [side]: Math.max(240, Math.min(640, w0 + (side === "left" ? m.clientX - x0 : x0 - m.clientX))) }));
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
+
+  if (!s || !loadedRef.current) return sq.error ? <Alert tone="error" className="m-6">{(sq.error as Error).message}</Alert> : <Spinner label="Loading workspace…" />;
+  const b = s.budget;
+  const low = remaining < 300;
+  const SaveIcon = saveState === "saved" ? Check : saveState === "saving" ? Loader2 : saveState === "offline" ? CloudOff : AlertTriangle;
+  const saveText = { saved: "Saved", saving: "Saving…", dirty: "Unsaved changes", offline: "Offline — not saved", conflict: "Conflict" }[saveState];
+
+  return (
+    <div className="flex h-screen flex-col bg-slate-900 text-slate-100">
+      {/* ---------- header ---------- */}
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+        <span className="font-bold">Forge<span className="text-teal-400">IQ</span></span>
+        <span className="max-w-[16rem] truncate text-slate-300" title={s.title}>{s.title}</span>
+        <Badge tone={s.stage === "BUILD" ? "blue" : "violet"}>{s.stage} stage</Badge>
+        <ModeBadge mode={s.mode} />
+        <span className={clsx("ml-auto flex items-center gap-1.5 rounded px-2 py-0.5 font-mono text-base tabular-nums", low ? "bg-red-900 text-red-100" : "text-slate-100")} role="timer" aria-label="Time remaining">
+          {low && <AlertTriangle className="h-4 w-4" aria-hidden />}{clock(remaining)}<span className="font-sans text-xs text-slate-400">left</span>
+        </span>
+        <span className={clsx("flex items-center gap-1 text-xs", saveState === "saved" ? "text-slate-400" : saveState === "saving" ? "text-slate-300" : "text-amber-300")} aria-live="polite">
+          <SaveIcon className={clsx("h-3.5 w-3.5", saveState === "saving" && "animate-spin")} aria-hidden />{saveText} · rev {revRef.current}
+        </span>
+        <div className="w-40" title={`${fmt(b.consumed)} used · ${fmt(b.reserved)} reserved · ${fmt(b.available)} available`}>
+          <div className="mb-0.5 flex justify-between text-[11px] text-slate-400"><span>AI tokens</span><span className="text-slate-200">{fmt(b.available)} left{b.reserved ? ` · ${fmt(b.reserved)} reserved` : ""}</span></div>
+          <MeterBar b={b} compact />
+        </div>
+        <span className={clsx("flex items-center gap-1 text-xs", conn === "live" ? "text-teal-300" : conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
+          {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", live: "Live", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}
+        </span>
+        <Button size="sm" variant="primary" disabled={!active} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Submit…</Button>
+      </header>
+
+      {(notice || conflict || s.status !== "ACTIVE") && (
+        <div className="space-y-2 border-b border-slate-700 bg-slate-900 px-3 py-2">
+          {s.status === "TRANSITIONING" && <Alert tone="info">Preparing the debug round: validating the injected defect against the debug tests…</Alert>}
+          {s.status === "INTERRUPTED" && <Alert tone="warn" title="Session paused by the platform">{s.interruption_note}</Alert>}
+          {conflict && (
+            <Alert tone="warn" title="A newer version of your code exists on the server">
+              <div className="mt-1 flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => adopt(conflict.server_content, conflict.server_revision)}>Load server version (rev {conflict.server_revision})</Button>
+                <Button size="sm" onClick={() => { revRef.current = conflict.server_revision; setConflict(null); dirtyRef.current = true; setSaveState("dirty"); save(); }}>Keep my version and save it as a new revision</Button>
+              </div>
+            </Alert>
+          )}
+          {notice && <Alert tone={notice.tone}><div className="flex items-start justify-between gap-3"><span>{notice.text}</span><button className="shrink-0 text-xs underline" onClick={() => setNotice(null)}>Dismiss</button></div></Alert>}
+        </div>
+      )}
+
+      <div className="border-b border-slate-700 lg:hidden"><Tabs dark label="Workspace panels" value={pane} onChange={setPane} tabs={[{ id: "task", label: "Task" }, { id: "code", label: "Code & tests" }, { id: "ai", label: "Assistant" }]} /></div>
+
+      <div className="flex min-h-0 flex-1">
+        {/* ---------- left: task ---------- */}
+        {!focus && (
+          <aside className={clsx("min-w-0 shrink-0 flex-col overflow-auto bg-slate-50 text-slate-900 lg:flex", pane === "task" ? "flex w-full" : "hidden")} style={{ width: undefined, flexBasis: undefined }} aria-label="Task">
+            <div className="lg:hidden" />
+            <div className="space-y-4 p-4" style={{ width: "100%" }}>
+              {s.stage === "DEBUG" && s.debug && (
+                <Alert tone="warn" title={`Debug round — ${s.debug.variant_label}`}>
+                  {s.debug.note} Public test <b>{s.debug.public_failing_test}</b> currently fails.
+                </Alert>
+              )}
+              {s.stage === "BUILD" && s.build_passed && active && (
+                <Alert tone="ok" title="All build tests passed">
+                  Your build score is now frozen. <div className="mt-2"><Button size="sm" variant="primary" onClick={startDebug}>Enter the debug round</Button></div>
+                </Alert>
+              )}
+              <Markdown text={s.challenge.statement_md} />
+              <div>
+                <h2 className="mb-1 text-sm font-semibold">Public tests ({s.stage})</h2>
+                <ul className="space-y-2">
+                  {s.challenge.public_tests.map((t: any) => (
+                    <li key={t.key} className="rounded border border-slate-200 bg-white p-2 text-xs">
+                      <div className="font-semibold">{t.key} · {t.name}</div>
+                      <details className="mt-1"><summary className="cursor-pointer text-slate-600">Input and expected output</summary>
+                        <pre className="mt-1 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-slate-700">in:  {JSON.stringify(t.input)}{"\n"}out: {JSON.stringify(t.expected)}</pre></details>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <p className="text-xs text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. Token usage is reported separately and does not change the score.</p>
+            </div>
+          </aside>
+        )}
+        {!focus && <div role="separator" aria-orientation="vertical" aria-label="Resize task panel" onMouseDown={drag("left")} className="hidden w-1 cursor-col-resize bg-slate-700 hover:bg-teal-500 lg:block" />}
+        <style>{`@media (min-width:1024px){aside[aria-label="Task"]{width:${widths.left}px!important}aside[aria-label="Assistant"]{width:${widths.right}px!important}}`}</style>
+
+        {/* ---------- centre: editor + results ---------- */}
+        <section className={clsx("min-w-0 flex-1 flex-col lg:flex", pane === "code" ? "flex" : "hidden")} aria-label="Code and tests">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
+            <span className="rounded bg-slate-700 px-1.5 py-0.5 text-slate-200">{s.runtime_label || "Python"}</span>
+            <span className="text-slate-400">solution.py · {ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "edited"}</span>
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <label className="flex items-center gap-1 text-slate-400">Font<select aria-label="Editor font size" className="rounded bg-slate-700 px-1 py-0.5 text-slate-100" value={fontSize} onChange={(e) => setFontSize(+e.target.value)}>{[12, 13, 14, 16, 18].map((n) => <option key={n}>{n}</option>)}</select></label>
+              <button className="hidden items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 lg:flex" onClick={() => setFocus((f) => !f)} aria-pressed={focus}>{focus ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{focus ? "Exit focus" : "Focus mode"}</button>
+              <Button size="sm" disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("PUBLIC")}><Play className="h-3.5 w-3.5" aria-hidden />Run public tests</Button>
+              <Button size="sm" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("CHECK")}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Check submission <span className="text-slate-500">({s.quotas.checks.limit - s.quotas.checks.used} left)</span></Button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-[3]"><CodeEditor value={code} onChange={onEdit} readOnly={!active} fontSize={fontSize}
+            onLargePaste={(chars, lines) => api(`/sessions/${id}/integrity`, { body: { type: "large_paste", meta: { chars, lines, target: "editor" } } }).catch(() => {})} /></div>
+          <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
+            <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Public tests" }, { id: "check", label: "Submission check" }, { id: "output", label: "Output" }, { id: "history", label: "Revisions" }]} />
+            <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
+              {running && <div className="mb-2 flex items-center gap-2 text-slate-300"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Running in the isolated sandbox…</div>}
+              {tab === "public" && (!lastPublic ? <p className="text-slate-400">No run yet in this stage. Run the public tests to see detailed feedback.</p> : lastPublic.infra_error ? <Alert tone="warn">{lastPublic.infra_error}</Alert> : (
+                <ul className="space-y-2">
+                  <li className="text-xs text-slate-400">Code {lastPublic.code_sha} · {when(lastPublic.created_at)}</li>
+                  {lastPublic.public.map((t: any) => (
+                    <li key={t.key} className="rounded border border-slate-700 bg-slate-800 p-2">
+                      <div className="flex flex-wrap items-center gap-2"><Badge tone={OUTCOME_TONE[t.outcome]}>{t.outcome === "PASS" ? "✓ pass" : `✗ ${t.outcome.replace(/_/g, " ").toLowerCase()}`}</Badge><span className="font-medium">{t.key}</span><span className="text-slate-400">{t.name}</span><span className="ml-auto text-xs text-slate-500">{t.duration_ms} ms</span></div>
+                      {t.outcome !== "PASS" && (
+                        <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-300">expected: {JSON.stringify(t.expected)}{"\n"}actual:   {t.actual === null ? "(no valid result)" : JSON.stringify(t.actual)}{t.stderr ? `\n${t.stderr.trim().split("\n").slice(-3).join("\n")}` : ""}</pre>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ))}
+              {tab === "check" && (!lastCheck ? <p className="text-slate-400">“Check submission” runs the full official {s.stage} suite. Hidden tests show only an aggregate count.</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2"><Badge tone={lastCheck.all_passed ? "teal" : "amber"}>{lastCheck.all_passed ? "✓ all official tests pass" : "✗ not all tests pass"}</Badge><span className="text-xs text-slate-400">code {lastCheck.code_sha} · {when(lastCheck.created_at)}</span></div>
+                  <p>Public: {lastCheck.public.filter((t: any) => t.outcome === "PASS").length} of {lastCheck.public.length} pass. Hidden: <b>{lastCheck.hidden_aggregate.passed} of {lastCheck.hidden_aggregate.total}</b> pass.</p>
+                  <p className="text-xs text-slate-400">Hidden test inputs, outputs and errors are never shown. Use the statement’s rules to reason about what is missing.</p>
+                </div>
+              ))}
+              {tab === "output" && (!lastPublic || lastPublic.infra_error ? <p className="text-slate-400">Program output of public tests appears here.</p> : (
+                <div className="space-y-2">{lastPublic.public.map((t: any) => (
+                  <div key={t.key}><div className="text-xs font-semibold text-slate-300">{t.key}</div><pre className="overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-xs text-slate-300">{(t.stdout || "").trim() || "(no stdout)"}{t.stderr ? `\n--- stderr ---\n${t.stderr.trim()}` : ""}</pre></div>
+                ))}</div>
+              ))}
+              {tab === "history" && (
+                <ol className="space-y-1.5">
+                  {[...(nq.data || [])].reverse().map((sn) => (
+                    <li key={sn.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
+                      <span className="font-mono text-slate-200">rev {sn.revision}</span><Badge tone={sn.origin === "GENERATED" ? "blue" : sn.origin === "MUTATED" || sn.origin === "PREPARED_VARIANT" ? "violet" : "slate"}>{ORIGIN_LABEL[sn.origin]}</Badge>
+                      <span className="text-slate-400">{sn.stage} · {when(sn.created_at)} · {sn.sha}</span>
+                      {active && sn.revision !== revRef.current && <button className="ml-auto underline" onClick={() => restore(sn.id)}>Restore this version</button>}
+                    </li>
+                  ))}
+                  <li className="pt-1 text-xs text-slate-500">Restoring is allowed (including in the debug round) and is recorded for evaluators.</li>
+                </ol>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {!focus && <div role="separator" aria-orientation="vertical" aria-label="Resize assistant panel" onMouseDown={drag("right")} className="hidden w-1 cursor-col-resize bg-slate-700 hover:bg-teal-500 lg:block" />}
+        {/* ---------- right: assistant ---------- */}
+        {!focus && (
+          <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
+            <div className="border-b border-slate-700 p-3"><TokenPanel b={b} /></div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm" aria-live="polite">
+              {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for; token figures are estimates.</Alert>}
+              {!mq.data?.length && !stream && <p className="text-slate-400">Describe what you need. The task statement, your current code and the latest public test feedback are attached automatically — you do not need to paste them.</p>}
+              {(mq.data || []).map((m) => m.role === "candidate" ? (
+                <div key={m.id} className="ml-6 rounded-lg bg-teal-900/60 p-2.5">
+                  <div className="mb-1 flex items-center gap-2 text-[11px] text-teal-200">You · {m.stage}{m.kind === "DRAFT" && <Badge tone="amber">Draft, not sent</Badge>}</div>
+                  <div className="whitespace-pre-wrap break-words">{m.text}</div>
+                </div>
+              ) : (
+                <div key={m.id} className="mr-6 rounded-lg bg-slate-700 p-2.5">
+                  <div className="mb-1 text-[11px] text-slate-300">Assistant{m.evidence?.late ? " · arrived after time expired" : ""}</div>
+                  <div className="whitespace-pre-wrap break-words">{m.text.replace(/```[\s\S]*?```/g, m.code_artifact ? "[proposed code — review below]" : "$&")}</div>
+                  {m.code_artifact && (m.applied_revision
+                    ? <div className="mt-2 text-xs text-teal-300">✓ Applied as revision {m.applied_revision}</div>
+                    : <Button size="sm" className="mt-2" disabled={!active} reason="Session is not active" onClick={() => setDiffMsg(m)}>Review diff &amp; apply</Button>)}
+                </div>
+              ))}
+              {(stream || s.active_request_id) && (
+                <div className="mr-6 rounded-lg bg-slate-700 p-2.5"><div className="mb-1 flex items-center gap-1.5 text-[11px] text-slate-300"><Loader2 className="h-3 w-3 animate-spin" aria-hidden />Assistant is answering…</div>
+                  <div className="whitespace-pre-wrap break-words font-mono text-xs">{stream?.text}</div></div>
+              )}
+              <div ref={chatEnd} />
+            </div>
+            <div className="border-t border-slate-700 p-3">
+              {preview?.hints?.length > 0 && (
+                <ul className="mb-2 space-y-1">{preview.hints.map((h: any) => (
+                  <li key={h.id} className={clsx("flex gap-1.5 rounded border p-1.5 text-xs", h.severity === "warn" ? "border-amber-500 bg-amber-950 text-amber-100" : "border-sky-600 bg-sky-950 text-sky-100")}><Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{h.text}</li>
+                ))}</ul>
+              )}
+              <label className="sr-only" htmlFor="prompt">Request to the assistant</label>
+              <textarea id="prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active} maxLength={8000}
+                onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.length > 400) api(`/sessions/${id}/integrity`, { body: { type: "large_paste", meta: { chars: t.length, lines: t.split("\n").length, target: "prompt" } } }).catch(() => {}); }}
+                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && preview?.fits !== false) send(); }}
+                placeholder={active ? "Ask for a specific change, e.g. reference a failing public test…" : "The session is read-only."}
+                className="w-full resize-none rounded-md border border-slate-600 bg-slate-900 p-2 text-sm text-slate-100 placeholder:text-slate-500" />
+              {preview && !preview.error && preview.input_estimate !== undefined && (
+                <div className="mt-1 text-xs text-slate-400">
+                  <div>This request: ≈{fmt(preview.input_estimate)} input + up to {fmt(preview.max_output)} output → reserves {fmt(preview.would_reserve)} of {fmt(preview.available)} available.{" "}
+                    <button className="underline" onClick={() => setShowCtx((v) => !v)} aria-expanded={showCtx}>{showCtx ? "Hide" : "Show"} context</button></div>
+                  {!preview.fits && <div className="mt-1 text-amber-300">Not enough AI budget for this request. Shorten it, or continue by editing and running tests.</div>}
+                  {showCtx && (
+                    <div className="mt-2 rounded border border-slate-600 bg-slate-900 p-2">
+                      <div className="font-semibold text-slate-200">Sent with this request</div>
+                      <ul className="ml-4 list-disc">{preview.included.map((x: string) => <li key={x}>{x}</li>)}</ul>
+                      {preview.omitted.length > 0 && <><div className="mt-1 font-semibold text-slate-200">Left out</div><ul className="ml-4 list-disc">{preview.omitted.map((x: string) => <li key={x}>{x}</li>)}</ul></>}
+                      <div className="mt-2 font-semibold text-slate-200">Context comparison (input estimate)</div>
+                      <div>Full history: {fmt(preview.comparison.full_history_input_estimate)} · Optimised: {fmt(preview.comparison.optimized_input_estimate)} · Avoided: {fmt(preview.comparison.estimated_input_avoided)} ({preview.comparison.estimated_reduction_percent}%)</div>
+                      <div className="text-slate-500">{preview.comparison.label} Counted with: {preview.counting_method}.</div>
+                    </div>
+                  )}
+                </div>
+              )}
+              {preview?.error && <div className="mt-1 text-xs text-amber-300">{preview.error}</div>}
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button variant="primary" size="sm" busy={sending} onClick={send}
+                  disabled={!active || !prompt.trim() || !!s.active_request_id || preview?.fits === false || !!b.ai_blocked_reason}
+                  reason={!active ? "Session is not active" : s.active_request_id ? "The assistant is still answering" : preview?.fits === false ? "Not enough AI budget" : b.ai_blocked_reason || "Type a request first"}>
+                  <Send className="h-3.5 w-3.5" aria-hidden />Send</Button>
+                <Button size="sm" variant="ghost" className="!text-slate-300 hover:!bg-slate-700" disabled={!active || !prompt.trim()} reason="Type the revised request first" onClick={saveDraft} title="Record a revised request as evidence without spending tokens">Save as draft (not sent)</Button>
+                <span className="ml-auto text-[11px] text-slate-500">Ctrl/⌘+Enter to send</span>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      <Dialog open={!!diffMsg} onClose={() => setDiffMsg(null)} title="Review proposed code" wide>
+        {diffMsg && (<>
+          <p className="mb-2 text-sm text-slate-600">Changes from your current code (revision {revRef.current}) to the assistant’s proposal. Nothing changes until you apply it.</p>
+          <DiffView before={code} after={diffMsg.code_artifact} />
+          <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setDiffMsg(null)}>Cancel</Button><Button variant="primary" onClick={applyProposal}>Apply as new revision</Button></div>
+        </>)}
+      </Dialog>
+
+      <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Submit your assessment?">
+        <div className="space-y-3 text-sm text-slate-700">
+          <Alert tone="warn">This is final. Your current saved code (revision {revRef.current}) will be evaluated and the workspace becomes read-only.{s.stage === "BUILD" && !s.build_passed && " You have not passed the build tests yet, so the debug round will be marked as not reached."}{s.stage === "BUILD" && s.build_passed && " You have not entered the debug round; it will be marked as not reached."}</Alert>
+          {s.stage === "DEBUG" && (<>
+            <p className="text-xs text-slate-500">Optional reflection. It is shown to evaluators and is <b>not scored</b>.</p>
+            <Field label="What failed?"><input className={inputCls} value={reflection.what_failed} onChange={(e) => setReflection({ ...reflection, what_failed: e.target.value })} maxLength={1000} /></Field>
+            <Field label="Which condition did you change?"><input className={inputCls} value={reflection.what_changed} onChange={(e) => setReflection({ ...reflection, what_changed: e.target.value })} maxLength={1000} /></Field>
+            <Field label="Which regression check protects the fix?"><input className={inputCls} value={reflection.regression_check} onChange={(e) => setReflection({ ...reflection, regression_check: e.target.value })} maxLength={1000} /></Field>
+          </>)}
+          <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setSubmitOpen(false)}>Keep working</Button><Button variant="danger" onClick={submit}>Submit final answer</Button></div>
+        </div>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,271 @@
+"""Seed and reset commands.
+
+  python -m forgeiq.seed core        organisation, demo accounts, four validated challenges
+  python -m forgeiq.seed synthetic   five SYNTHETIC candidate histories
+  python -m forgeiq.seed all         both
+  python -m forgeiq.seed reset       drop and recreate everything (demo databases only)
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+import zlib
+from datetime import datetime, timedelta
+
+from sqlalchemy import select, text
+
+from . import models as m
+from . import mutation, scoring
+from .auth import hash_password
+from .config import get_settings
+from .db import Base, engine, session_scope
+
+FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "fixtures"
+DEMO_ORG = "ForgeIQ Demo Org"
+DEFAULT_RUBRIC = json.loads((FIXTURES / "challenges" / "payment-settlement.json").read_text())["rubric"] \
+    if (FIXTURES / "challenges" / "payment-settlement.json").exists() else {}
+
+
+def load_challenge(db, org: m.Organization, path: pathlib.Path, validate: bool = True) -> m.ChallengeVersion:
+    doc = json.loads(path.read_text())
+    ch = db.execute(select(m.Challenge).where(m.Challenge.slug == doc["slug"])).scalar_one_or_none()
+    if ch:
+        return ch.versions[-1]
+    ch = m.Challenge(org_id=org.id, slug=doc["slug"], title=doc["title"], difficulty=doc["difficulty"])
+    db.add(ch)
+    db.flush()
+    cv = m.ChallengeVersion(challenge_id=ch.id, version=1, statement_md=doc["statement_md"], contract=doc["contract"],
+                            starter_code=doc["starter_code"], language=doc["language"], rubric=doc["rubric"],
+                            rubric_version=doc["rubric_version"], time_limit_s=doc["time_limit_s"], token_budget=doc["token_budget"],
+                            warn_thresholds=doc["warn_thresholds"], ai_policy=doc["ai_policy"], debug_policy=doc["debug_policy"])
+    for i, t in enumerate(doc["tests"]):
+        cv.tests.append(m.TestCase(suite=t["suite"], visibility=t["visibility"], key=t["key"], name=t["name"], input=t["input"],
+                                   expected=t["expected"], weight=t["weight"], tags=t["tags"], ordinal=i))
+    for i, r in enumerate(doc["bug_recipes"]):
+        cv.bug_recipes.append(m.BugRecipe(ordinal=i, operator=r["operator"], params=r["params"],
+                                          description_private=r.get("description_private", ""), variant_code=r.get("variant_code")))
+    cv.reference = m.ReferenceSolution(code=doc["reference_code"])
+    db.add(cv)
+    db.flush()
+    if validate:
+        from .validation import validate_version
+        cv.validation_report = validate_version(cv)
+        if cv.validation_report["ok"]:
+            cv.status, cv.published_at = "PUBLISHED", m.now()
+            print(f"  published {doc['slug']} v1 (validated on the runner)")
+        else:
+            print(f"  {doc['slug']} left as DRAFT — validation failed: {cv.validation_report['errors']}")
+    return cv
+
+
+def seed_core(db, validate: bool = True) -> m.Organization:
+    s = get_settings()
+    org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one_or_none()
+    if org is None:
+        org = m.Organization(name=DEMO_ORG)
+        db.add(org)
+        db.flush()
+    accounts = [("admin@forgeiq.demo", "Asha Admin", "ADMIN", s.seed_admin_password),
+                ("candidate@forgeiq.demo", "Dev Candidate", "CANDIDATE", s.seed_candidate_password),
+                ("evaluator@forgeiq.demo", "Eva Evaluator", "EVALUATOR", s.seed_evaluator_password)]
+    for email, name, role, pw in accounts:
+        if not pw or len(pw) < 10:
+            raise SystemExit(f"Set SEED_{role}_PASSWORD (at least 10 characters) in the environment before seeding.")
+        if not db.execute(select(m.User).where(m.User.email == email)).first():
+            db.add(m.User(org_id=org.id, email=email, display_name=name, role=role, password_hash=hash_password(pw)))
+    db.flush()
+    for path in sorted((FIXTURES / "challenges").glob("*.json")):
+        load_challenge(db, org, path, validate)
+    return org
+
+
+def seed_synthetic(db, org: m.Organization) -> m.Assessment | None:
+    doc = json.loads((FIXTURES / "sessions" / "synthetic_cohort.json").read_text())
+    if db.execute(select(m.Assessment).where(m.Assessment.title == doc["title"])).first():
+        return None
+    ch = db.execute(select(m.Challenge).where(m.Challenge.slug == doc["challenge_slug"])).scalar_one()
+    cv = ch.versions[-1]
+    pr = doc["pricing"]
+    if not db.get(m.PricingVersion, pr["id"]):
+        db.add(m.PricingVersion(id=pr["id"], provider=doc["provider"], model=doc["model"], currency=pr["currency"],
+                                effective_date=pr["effective_date"], input_per_mtok=pr["input_per_mtok"],
+                                output_per_mtok=pr["output_per_mtok"], cache_read_per_mtok=pr["cache_read_per_mtok"],
+                                cache_write_per_mtok=pr["cache_write_per_mtok"], is_synthetic=True, note=pr["note"]))
+    base = datetime.fromisoformat(doc["base_time"])
+    asm = m.Assessment(org_id=org.id, challenge_version_id=cv.id, title=doc["title"], provider=doc["provider"], model_id=doc["model"],
+                       mode="SYNTHETIC", token_budget=doc["token_budget"], time_limit_s=doc["time_limit_s"],
+                       warn_thresholds=doc["warn_thresholds"], is_synthetic=True, created_at=base)
+    db.add(asm)
+    db.flush()
+    tests = {s: [t for t in cv.tests if t.suite == s] for s in ("BUILD", "DEBUG")}
+    recipes = [{"operator": r.operator, "params": r.params, "variant_code": r.variant_code, "ordinal": r.ordinal} for r in cv.bug_recipes]
+    for ci, c in enumerate(doc["candidates"]):
+        start = base + timedelta(hours=ci)
+        tick = [0]
+
+        def at(minute: float) -> datetime:
+            tick[0] += 1
+            return start + timedelta(minutes=minute, seconds=tick[0])
+
+        u = m.User(org_id=org.id, email=f"{c['id'].lower()}@synthetic.invalid", display_name=c["name"], role="CANDIDATE", is_synthetic=True)
+        db.add(u)
+        db.flush()
+        sess = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=cv.id, mode="SYNTHETIC", provider=doc["provider"],
+                         model_id=doc["model"], token_budget=doc["token_budget"], warn_thresholds=doc["warn_thresholds"],
+                         time_limit_s=doc["time_limit_s"], status="ACTIVE", stage="BUILD", started_at=start,
+                         deadline_at=start + timedelta(seconds=doc["time_limit_s"]), created_at=start,
+                         runtime_snapshot={"runtime_label": "synthetic fixture (no execution)", "note": "SYNTHETIC"})
+        db.add(sess)
+        db.flush()
+        seq = [0]
+
+        def event(type_, payload, when):
+            seq[0] += 1
+            db.add(m.SessionEvent(session_id=sess.id, seq=seq[0], type=type_, payload={**payload, "synthetic": True}, created_at=when))
+
+        def snapshot(code, origin, when, msg_id=None):
+            sess.code_revision += 1
+            sn = m.CodeSnapshot(session_id=sess.id, revision=sess.code_revision, content=code, sha256=mutation.sha(code),
+                                parent_id=sess.current_snapshot_id, origin=origin, stage=sess.stage, source_message_id=msg_id, created_at=when)
+            db.add(sn)
+            db.flush()
+            sess.current_snapshot_id = sn.id
+            event("code.saved", {"revision": sn.revision, "origin": origin}, when)
+            return sn
+
+        def run(kind, fails, when):
+            sn = db.get(m.CodeSnapshot, sess.current_snapshot_id)
+            ts_ = [t for t in tests[sess.stage] if kind != "PUBLIC" or t.visibility == "PUBLIC"]
+            r = m.ExecutionRun(session_id=sess.id, snapshot_id=sn.id, code_sha=sn.sha256, challenge_version_id=cv.id, suite=sess.stage,
+                               kind=kind, stage=sess.stage, status="COMPLETED", is_synthetic=True, created_at=when, completed_at=when)
+            db.add(r)
+            db.flush()
+            for t in ts_:
+                db.add(m.TestResult(run_id=r.id, test_case_id=t.id, outcome="FAIL" if t.key in fails else "PASS"))
+            r.total_weight = sum(t.weight for t in ts_)
+            r.passed_weight = sum(t.weight for t in ts_ if t.key not in fails)
+            r.total_count, r.passed_count = len(ts_), sum(1 for t in ts_ if t.key not in fails)
+            event("run.completed", {"run_id": r.id, "kind": kind, "status": "COMPLETED"}, when)
+            return r
+
+        event("session.started", {}, start)
+        snapshot(cv.starter_code, "STARTER", start)
+        ordinal, last_run, n_req = 0, None, 0
+        for st in c["steps"]:
+            when = at(st["t"])
+            if st["type"] == "prompt":
+                ordinal += 1
+                n_req += 1
+                failing = [res_key for res_key in (last_run or {}).get("fails", []) if res_key.startswith(("P", "D1", "D2"))]
+                cmsg = m.PromptMessage(session_id=sess.id, ordinal=ordinal, role="candidate", kind="SENT", stage=sess.stage, text=st["text"],
+                                       evidence={"run_id": (last_run or {}).get("id"), "failing_public": failing,
+                                                 "code_revision": sess.code_revision}, created_at=when)
+                db.add(cmsg)
+                db.flush()
+                inp, out = st["usage"]
+                req = m.ModelRequest(session_id=sess.id, idempotency_key=f"synthetic-{n_req}", purpose="WORKSPACE", provider=doc["provider"],
+                                     model=doc["model"], state="COMPLETED", candidate_message_id=cmsg.id, input_estimate=inp, max_output=1500,
+                                     reserved_tokens=inp + 1500, raw_usage={"input_tokens": inp, "output_tokens": out,
+                                                                           "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+                                     processed_tokens=inp + out, usage_source=doc["usage_source"], requested_at=when,
+                                     completed_at=when + timedelta(seconds=20), settings={"synthetic": True})
+                db.add(req)
+                db.flush()
+                ordinal += 1
+                code = doc["code"].get(st["code"]) if st["code"] else None
+                amsg = m.PromptMessage(session_id=sess.id, ordinal=ordinal, role="assistant", kind="SENT", stage=sess.stage, text=st["reply"],
+                                       code_artifact=code, model_request_id=req.id, parent_id=cmsg.id, created_at=when + timedelta(seconds=20))
+                db.add(amsg)
+                db.flush()
+                cmsg.model_request_id, req.assistant_message_id = req.id, amsg.id
+                cost = round((inp * pr["input_per_mtok"] + out * pr["output_per_mtok"]) / 1e6, 6)
+                db.add(m.TokenLedger(session_id=sess.id, model_request_id=req.id, entry_type="RESERVE", purpose="WORKSPACE",
+                                     reserved_delta=inp + 1500, reconciliation_status="reserved", usage_source=doc["usage_source"], created_at=when))
+                db.add(m.TokenLedger(session_id=sess.id, model_request_id=req.id, entry_type="SETTLE", purpose="WORKSPACE",
+                                     reserved_delta=-(inp + 1500), consumed_delta=inp + out, raw_usage=req.raw_usage,
+                                     uncached_input_tokens=inp, output_tokens=out, processed_tokens=inp + out,
+                                     usage_source=doc["usage_source"], pricing_version=pr["id"], estimated_cost=cost,
+                                     reconciliation_status="synthetic", created_at=when + timedelta(seconds=20)))
+                event("ai.completed", {"request_id": req.id, "message_id": amsg.id, "has_code": bool(code)}, when + timedelta(seconds=20))
+                if st["apply"]:
+                    snapshot(code, "GENERATED", when + timedelta(seconds=40), amsg.id)
+            elif st["type"] == "run":
+                r = run(st["kind"], st["fails"], when)
+                last_run = {"id": r.id, "fails": st["fails"]}
+                if st["kind"] == "CHECK" and sess.stage == "BUILD" and not st["fails"]:
+                    sess.build_frozen_snapshot_id, sess.build_passed_at = r.snapshot_id, when
+                    event("build.passed", {"snapshot_id": r.snapshot_id, "run_id": r.id}, when)
+            elif st["type"] == "debug_start":
+                source = db.get(m.CodeSnapshot, sess.build_frozen_snapshot_id).content
+                seed = zlib.crc32(c["id"].encode()) & 0x7FFFFFFF
+                op, recipe, mutated, fallback = next(mutation.candidates(source, recipes, seed))
+                sess.stage, sess.debug_state = "DEBUG", "ATTEMPTED"
+                sn = snapshot(mutated, "MUTATED", when)
+                db.add(m.MutationEvent(session_id=sess.id, seed=seed, operator=op, recipe=recipe, source_sha=mutation.sha(source),
+                                       mutated_sha=sn.sha256, private_diff=mutation.unified(source, mutated),
+                                       clean_validation={t.key: "PASS" for t in tests["DEBUG"]},
+                                       mutated_validation={t.key: ("FAIL" if t.key in doc["mutated_fails"] else "PASS") for t in tests["DEBUG"]},
+                                       fallback_type=fallback, public_failing_key="D1", is_synthetic=True, created_at=when))
+                event("stage.changed", {"stage": "DEBUG", "revision": sn.revision, "public_failing_test": "D1"}, when)
+            elif st["type"] in ("submit", "expire"):
+                sess.final_snapshot_id, sess.submitted_at = sess.current_snapshot_id, when
+                sess.reflection = st.get("reflection")
+                event("session.submitted" if st["type"] == "submit" else "deadline.expired", {"final_snapshot_id": sess.final_snapshot_id}, when)
+                run("FINAL", st["final_fails"], when + timedelta(seconds=5))
+                db.flush()
+                ev = scoring.select_prompt_evidence(db, sess)
+                g = c["grade"]
+                out = {"prompt_quality": [], "prompt_improvement": []}
+                for which in ("initial", "final"):
+                    for i, (dim, _) in enumerate(scoring.PQ_DIMS):
+                        out["prompt_quality"].append({"message_id": ev[which].id, "dimension": dim, "points": g[which][i],
+                                                      "excerpt": g[f"{which}_excerpts"][i], "rationale": g[f"{which}_why"][i]})
+                for i, (crit, _, _) in enumerate(scoring.PI_CRITERIA):
+                    out["prompt_improvement"].append({"criterion": crit, "points": g["pi"][i], "message_id": ev["final"].id,
+                                                      "excerpt": g["pi_excerpts"][i], "rationale": g["pi_why"][i]})
+                scoring.validate_grade(out, ev)  # fixtures must satisfy the same evidence rules as any evaluator
+                rows = scoring.qualitative_rows(out, ev, "synthetic_fixture", None) + scoring.test_components(db, sess)
+                card = scoring.persist_card(db, sess, rows, "PROVISIONAL", cv.rubric_version,
+                                            {"evaluator": "synthetic_fixture", "note": "Authored demonstration scores; not a model or human judgement."})
+                card.created_at = when + timedelta(seconds=30)
+                sess.status = "COMPLETED"
+                event("score.ready", {"scorecard_id": card.id, "status": card.status}, when + timedelta(seconds=30))
+        sess.event_seq = seq[0]
+        exp = c["expected"]
+        db.flush()
+        got = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sess.id, m.Scorecard.is_current)).scalar_one().total
+        assert abs(got - exp["total"]) < 1e-9, f"{c['id']}: derived total {got} != fixture {exp['total']}"
+    print(f"  seeded {len(doc['candidates'])} SYNTHETIC sessions")
+    return asm
+
+
+def reset():
+    s = get_settings()
+    if not s.demo_mode:
+        raise SystemExit("Refusing to reset: DEMO_MODE is not enabled.")
+    with engine().connect() as c:
+        has = c.execute(text("select to_regclass('public.organizations')")).scalar()
+        if has:
+            names = [r[0] for r in c.execute(text("select name from organizations"))]
+            if any(n != DEMO_ORG for n in names):
+                raise SystemExit(f"Refusing to reset: database contains non-demo organizations {names}.")
+    Base.metadata.drop_all(engine())
+    with engine().begin() as c:
+        c.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    print("Demo database dropped. Run `alembic upgrade head` and then seed.")
+
+
+def main(argv: list[str]):
+    cmd = argv[1] if len(argv) > 1 else "all"
+    if cmd == "reset":
+        return reset()
+    with session_scope() as db:
+        org = seed_core(db)
+        if cmd in ("all", "synthetic"):
+            seed_synthetic(db, org)
+    print("Seed complete.")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

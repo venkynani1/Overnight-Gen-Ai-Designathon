@@ -1,0 +1,171 @@
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+
+// Deterministic integration mode (AI_MODE=replay, visibly labelled) with the REAL isolated runner.
+const env = Object.fromEntries(fs.readFileSync(path.resolve(__dirname, "../../services/api/.env"), "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+const SHOTS = process.env.E2E_SHOTS || path.resolve(__dirname, "../../docs/screenshots");
+const shot = (page: Page, name: string) => page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+
+async function login(page: Page, email: string, password: string) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+async function ask(page: Page, text: string) {
+  await page.getByLabel("Request to the assistant").fill(text);
+  await expect(page.getByText(/This request: ≈/)).toBeVisible();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
+}
+async function applyLatest(page: Page) {
+  await page.getByRole("button", { name: /Review diff/ }).last().click();
+  await expect(page.getByRole("dialog", { name: "Review proposed code" })).toBeVisible();
+  await page.getByRole("button", { name: "Apply as new revision" }).click();
+  await expect(page.getByText(/Applied as revision/).last()).toBeVisible();
+}
+
+test("admin launch → candidate prompt/apply/run/refine → debug → submit → evaluator review → export", async ({ browser }) => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const title = `E2E ${Date.now()}`;
+  const email = `e2e-${Date.now()}@example.test`;
+
+  // ---- administrator configures and launches
+  const adminCtx = await browser.newContext();
+  const admin = await adminCtx.newPage();
+  await login(admin, "admin@forgeiq.demo", env.SEED_ADMIN_PASSWORD);
+  await expect(admin.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(admin.getByText("Isolated runner (forge) — ready")).toBeVisible({ timeout: 60_000 });
+  await shot(admin, "01-admin-overview");
+  await admin.goto("/admin/assessments");
+  await admin.getByLabel("Assessment title").fill(title);
+  await admin.getByLabel("Challenge (published versions only)").selectOption({ label: "Payment Settlement Reconciliation — v1 (Python)" });
+  await admin.getByLabel("Token budget").fill("6000");
+  await admin.getByLabel("Warn at (%)").fill("25, 90");   // lower alert threshold configured BEFORE the session, as the runbook says
+  await admin.getByLabel("Candidate emails").fill(email);
+  await admin.getByRole("button", { name: "Launch assessment" }).click();
+  const joinUrl = (await admin.locator("div.font-mono.break-all").first().innerText()).trim();
+  expect(joinUrl).toContain("/login?join=");
+  await shot(admin, "02-admin-launch");
+
+  // ---- candidate joins with the single-use link
+  const candCtx = await browser.newContext();
+  const page = await candCtx.newPage();
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message.slice(0, 400)));
+  await page.goto(new URL(joinUrl).pathname + new URL(joinUrl).search);
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect(page.getByText("Score (100)")).toBeVisible();
+  await expect(page.getByText(/scripted replay assistant/i).first()).toBeVisible();
+  await shot(page, "03-preflight");
+  await expect(page.getByRole("button", { name: "Start assessment" })).toBeDisabled();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Start assessment" }).click();
+  await expect(page.getByRole("timer")).toBeVisible();
+  await expect(page.getByText("BUILD stage")).toBeVisible();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();   // SSE connected
+
+  // ---- prompt-driven generation, diff, apply, real execution
+  await ask(page, "Write solve(payload) that sums settled events up to the cutoff and returns net_paise, count and transaction_ids.");
+  await applyLatest(page);
+  await page.getByRole("button", { name: "Run public tests" }).click();
+  await expect(page.getByText("✗ fail").first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/"count":3/).first()).toBeVisible();
+  await shot(page, "04-workspace-failing-public-test");
+
+  // ---- timer survives reload
+  const before = await page.getByRole("timer").innerText();
+  await page.reload();
+  await expect(page.getByRole("timer")).toBeVisible();
+  const after = await page.getByRole("timer").innerText();
+  expect(parseInt(after.slice(0, 2), 10)).toBeLessThanOrEqual(parseInt(before.slice(0, 2), 10));
+  await expect(page.getByText("✗ fail").first()).toBeVisible();
+
+  // ---- evidence-linked refinement, context preview, hint, warning
+  await page.getByLabel("Request to the assistant").fill("P1 fails: T1 is duplicated and counted twice. Count each transaction_id once and sort transaction_ids lexicographically; keep the cutoff rule unchanged. Verify against P1.");
+  await page.getByRole("button", { name: "Show context" }).click();
+  await expect(page.getByText("Context comparison (input estimate)")).toBeVisible();
+  await shot(page, "05-context-preview");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
+  await applyLatest(page);
+  await expect(page.getByRole("alert").filter({ hasText: /of your AI budget is used or reserved/ }).first()).toBeVisible();
+  await shot(page, "06-token-warning");
+  await page.getByRole("button", { name: /Check submission/ }).click();
+  await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/6 of 6/)).toBeVisible();
+
+  // ---- reproducible bug injection and debugging
+  await page.getByRole("button", { name: "Enter the debug round" }).click();
+  await expect(page.getByText("DEBUG stage")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Debug round — Your accepted code with one injected defect/)).toBeVisible();
+  await page.getByRole("button", { name: "Run public tests" }).click();
+  await expect(page.getByText("✗ fail").first()).toBeVisible({ timeout: 60_000 });
+  await shot(page, "07-debug-round");
+  await ask(page, "D1 fails: the event settled exactly at the cutoff is excluded. Only fix the cutoff comparison so settled_at_s == cutoff_s is included; keep the dedup and sorting. Check D2 still passes.");
+  await applyLatest(page);
+  await page.getByRole("button", { name: /Check submission/ }).click();
+  await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("tab", { name: "Revisions" }).click();
+  await expect(page.getByText("Debug defect injected by platform")).toBeVisible();
+
+  // ---- submit (irreversible, confirmed)
+  await page.getByRole("button", { name: "Submit…" }).click();
+  await page.getByLabel("What failed?").fill("D1: exact cutoff excluded");
+  await page.getByRole("button", { name: "Submit final answer" }).click();
+  await expect(page.getByText("/ 100")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("30 / 30")).toBeVisible();
+  await expect(page.getByText("20 / 20")).toBeVisible();
+  await shot(page, "08-candidate-result");
+
+  // ---- candidate isolation: cannot open staff pages
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/login/);
+
+  // ---- evaluator reviews evidence, adjusts with a reason, exports
+  const evalCtx = await browser.newContext();
+  const ev = await evalCtx.newPage();
+  await login(ev, "evaluator@forgeiq.demo", env.SEED_EVALUATOR_PASSWORD);
+  await ev.getByRole("link", { name: "Open cohort" }).first().waitFor();
+  await ev.locator("div.rounded-lg").filter({ hasText: title }).getByRole("link", { name: "Open cohort" }).click();
+  await expect(ev.getByText("Correctness versus AI usage")).toBeVisible();
+  await ev.getByRole("link", { name: email.split("@")[0] }).click();
+  await expect(ev.getByText("REVIEW REQUIRED").first()).toBeVisible();
+  await ev.getByRole("button", { name: /Constraints \/ edge cases/ }).click();
+  await ev.getByRole("button", { name: /Initial build prompt/ }).click();
+  await shot(ev, "09-evaluator-evidence");
+  await ev.getByLabel("Adjust to").fill("8");
+  await ev.getByLabel("Reason (required for an adjustment)").fill("Names duplicates, ordering and the cutoff rule across the two prompts.");
+  await ev.getByRole("button", { name: "Confirm review" }).click();
+  await expect(ev.getByText("REVIEWED").first()).toBeVisible();
+  await expect(ev.getByText(/adjusted from/)).toBeVisible();
+
+  await ev.goto("/review");
+  await ev.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort" }).getByRole("link", { name: "Open cohort" }).click();
+  await expect(ev.getByText("SYN-E (synthetic)")).toBeVisible();
+  await expect(ev.getByText("SYNTHETIC demonstration fixtures")).toBeVisible();
+  await ev.waitForTimeout(800);
+  await shot(ev, "10-synthetic-cohort");
+  const [download] = await Promise.all([ev.waitForEvent("download"), ev.getByRole("link", { name: /Export scorecards/ }).click()]);
+  expect(download.suggestedFilename()).toMatch(/\.xlsx$/);
+  const file = path.join(SHOTS, "..", "sample-export-synthetic.xlsx");
+  await download.saveAs(file);
+  expect(fs.readFileSync(file).subarray(0, 2).toString()).toBe("PK");
+  await ev.getByRole("link", { name: "SYN-C (synthetic)" }).click();
+  await ev.getByRole("button", { name: /Official DEBUG tests/ }).click();
+  await ev.getByRole("button", { name: "Final debug evaluation" }).click();
+  await ev.waitForTimeout(600);
+  await shot(ev, "11-synthetic-scorecard");
+});
+
+test("narrow screens keep mandatory controls reachable", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  const page = await ctx.newPage();
+  await login(page, "evaluator@forgeiq.demo", env.SEED_EVALUATOR_PASSWORD);
+  await page.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort" }).getByRole("link", { name: "Open cohort" }).click();
+  await expect(page.getByRole("link", { name: /Export scorecards/ })).toBeVisible();
+  await page.getByRole("link", { name: "SYN-A (synthetic)" }).click();
+  await expect(page.getByText("/ 100").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm review" })).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, "12-mobile-scorecard.png") });
+});
