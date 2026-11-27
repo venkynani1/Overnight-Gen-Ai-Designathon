@@ -194,6 +194,7 @@ def generate(request_id: str):
             db.add(amsg)
             db.flush()
             req.assistant_message_id, req.state = amsg.id, "COMPLETED"
+            req.provisional_output = norm["output_tokens"]
             req.provider_request_id = final.get("request_id") or req.provider_request_id
             before = ledger.balance(db, sess.id, sess.token_budget)
             ledger.settle(db, req, final["usage"], norm, provider.usage_source)
