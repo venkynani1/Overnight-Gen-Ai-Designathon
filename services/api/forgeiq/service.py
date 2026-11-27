@@ -89,6 +89,12 @@ def start_session(db, sess: m.Session, cv: m.ChallengeVersion, runtime_label: st
 def save_code(db, sess: m.Session, content: str, expected_revision: int, origin: str = "MANUAL",
               source_message_id=None, restored_from_id=None) -> m.CodeSnapshot:
     require_active(db, sess)
+    if origin == "RESTORED":
+        raise DomainError(403, "restore_disabled", "Restoring earlier versions is not available. In BUILD, apply a generated suggestion; in DEBUG, repair the code by hand.")
+    if sess.stage == "BUILD" and origin == "MANUAL":
+        raise DomainError(403, "build_read_only", "The editor is read-only in the BUILD stage. Ask the assistant for a change and press Apply.")
+    if sess.stage == "DEBUG" and origin == "GENERATED":
+        raise DomainError(403, "ai_disabled", "AI suggestions cannot be applied in the DEBUG stage. Repair the code manually.")
     if len(content) > 60_000:
         raise DomainError(413, "too_large", "Code is larger than the 60 KB workspace limit.")
     if expected_revision != sess.code_revision:
@@ -119,6 +125,16 @@ def warn_level(sess: m.Session, bal: dict) -> dict:
     elif level == 1:
         text = f"{round(used*100)}% of your AI budget is used or reserved. Prefer short, targeted requests."
     return {"level": level, "used_fraction": round(used, 4), "thresholds": th, "text": text}
+
+
+def prompt_usage(db, sess: m.Session) -> dict:
+    """Candidate allowance is a PROMPT COUNT. One accepted logical generation request = one prompt, whatever its size.
+    Released (pre-acceptance failure) and rejected requests do not count; uncertain ones stay counted until reconciled."""
+    rows = dict(db.execute(select(m.ModelRequest.state, func.count()).where(
+        m.ModelRequest.session_id == sess.id, m.ModelRequest.purpose == "WORKSPACE").group_by(m.ModelRequest.state)).all())
+    used = rows.get("COMPLETED", 0) + rows.get("PENDING_RECONCILIATION", 0)
+    reserved = rows.get("RESERVED", 0) + rows.get("STREAMING", 0)
+    return {"limit": sess.prompt_limit, "used": used, "pending": reserved, "remaining": max(0, sess.prompt_limit - used - reserved)}
 
 
 def budget_view(db, sess: m.Session) -> dict:
@@ -165,10 +181,10 @@ def _prepare(db, sess: m.Session, cv: m.ChallengeVersion, text: str) -> dict:
     margin = math.ceil(opt * (0.02 if exact else s.token_estimate_margin))
     bal = ledger.balance(db, sess.id, sess.token_budget)
     room = bal["available"] - (opt + margin)
-    max_out = max(0, min(s.ai_max_output_tokens, room))
+    max_out = s.ai_max_output_tokens   # v2: no cumulative candidate token quota; only the per-response technical limit
     code = db.get(m.CodeSnapshot, sess.current_snapshot_id).content
     return {"provider": provider, "packed": packed, "opt": opt, "full": full, "method": method, "exact": exact,
-            "margin": margin, "balance": bal, "max_out": max_out, "fits": room >= ctxmod.MIN_OUTPUT,
+            "margin": margin, "balance": bal, "max_out": max_out, "fits": True,
             "reserve": opt + margin + max_out,
             "hints": ctxmod.hints(text, code, cv.statement_md, opt + margin + max_out, bal["available"], packed.public_evidence)}
 
@@ -177,7 +193,7 @@ def preview_ai(db, sess: m.Session, cv: m.ChallengeVersion, text: str) -> dict:
     p = _prepare(db, sess, cv, text)
     pk = p["packed"]
     return {
-        "fits": p["fits"], "input_estimate": p["opt"], "safety_margin": p["margin"], "max_output": p["max_out"],
+        "prompts": prompt_usage(db, sess), "fits": prompt_usage(db, sess)["remaining"] > 0, "input_estimate": p["opt"], "safety_margin": p["margin"], "max_output": p["max_out"],
         "would_reserve": p["reserve"], "counting_method": p["method"], "count_is_exact": p["exact"],
         "available": p["balance"]["available"],
         "comparison": ctxmod.comparison(p["full"], p["opt"]),
@@ -196,15 +212,20 @@ def submit_ai(db, session_id: str, text: str, idem_key: str) -> tuple[m.ModelReq
     sess = lock_session(db, session_id)  # row lock: concurrent sends serialize here
     existing = db.execute(select(m.ModelRequest).where(m.ModelRequest.session_id == session_id,
                                                        m.ModelRequest.idempotency_key == idem_key)).scalar_one_or_none()
+    text = text.strip()
+    fingerprint = hashlib.sha256(text.encode()).hexdigest()
     if existing:
-        return existing, False
+        if existing.payload_hash and existing.payload_hash != fingerprint:
+            raise DomainError(409, "idempotency_mismatch", "This request key was already used for a different prompt.")
+        return existing, False   # retry / duplicate click / redelivery: never a second deduction
     require_active(db, sess)
     cv = db.get(m.ChallengeVersion, sess.challenge_version_id)
-    if not (cv.ai_policy or {}).get(sess.stage, True):
-        raise DomainError(403, "ai_disabled", f"AI assistance is disabled in the {sess.stage} stage for this assessment.")
-    if sess.ai_blocked_reason:
-        raise DomainError(409, "ai_blocked", sess.ai_blocked_reason)
-    text = text.strip()
+    if sess.stage != "BUILD":
+        raise DomainError(403, "ai_disabled", "The assistant is switched off in the DEBUG stage. Repair the code manually, run the tests and submit.")
+    usage = prompt_usage(db, sess)
+    if usage["remaining"] <= 0:
+        raise DomainError(402, "prompts_exhausted", f"You have used all {usage['limit']} prompts. You can still apply a completed suggestion, run tests and submit.",
+                          {"prompts": usage})
     if not text or len(text) > 8000:
         raise DomainError(422, "bad_prompt", "A request must be between 1 and 8,000 characters.")
     active = db.execute(select(m.ModelRequest.id).where(
@@ -212,7 +233,7 @@ def submit_ai(db, session_id: str, text: str, idem_key: str) -> tuple[m.ModelReq
     if active:
         raise DomainError(409, "ai_busy", "The assistant is still answering your previous request.")
     p = _prepare(db, sess, cv, text)
-    if not p["fits"]:
+    if False:
         emit(db, sess.id, "ai.rejected", {"reason": "budget", "needed": p["opt"] + p["margin"] + ctxmod.MIN_OUTPUT,
                                            "available": p["balance"]["available"]})
         db.commit()
@@ -234,7 +255,7 @@ def submit_ai(db, session_id: str, text: str, idem_key: str) -> tuple[m.ModelReq
                            outbound_hash=pk.outbound_hash())
     db.add(cs)
     db.flush()
-    req = m.ModelRequest(session_id=session_id, idempotency_key=idem_key, purpose="WORKSPACE", provider=sess.provider,
+    req = m.ModelRequest(session_id=session_id, idempotency_key=idem_key, payload_hash=fingerprint, purpose="WORKSPACE", provider=sess.provider,
                          model=sess.model_id, settings={"max_tokens": p["max_out"], "margin": p["margin"],
                                                          "count_exact": p["exact"]},
                          state="RESERVED", context_snapshot_id=cs.id, candidate_message_id=cmsg.id,
@@ -251,9 +272,18 @@ def submit_ai(db, session_id: str, text: str, idem_key: str) -> tuple[m.ModelReq
 def save_draft(db, sess: m.Session, text: str) -> m.PromptMessage:
     """Evidence-linked revised prompt that the candidate chose NOT to send (labelled 'Draft, not sent')."""
     require_active(db, sess)
+    if sess.stage != "BUILD" or sess.build_frozen_snapshot_id:
+        raise DomainError(409, "note_frozen", "The verification note is frozen once the BUILD solution has passed. It cannot be changed in DEBUG.")
     text = text.strip()
-    if not text or len(text) > 8000:
-        raise DomainError(422, "bad_prompt", "A draft must be between 1 and 8,000 characters.")
+    if not text or len(text) > 4000:
+        raise DomainError(422, "bad_prompt", "The note must be between 1 and 4,000 characters.")
+    existing = db.execute(select(m.PromptMessage).where(m.PromptMessage.session_id == sess.id, m.PromptMessage.kind == "DRAFT")).scalars().first()
+    if existing is not None:   # one optional note per attempt: saving again replaces it; no prompt is consumed and no model is called
+        existing.text, existing.created_at = text, m.now()
+        ev0 = ctxmod.latest_public_evidence(db, sess)
+        existing.evidence = {"run_id": ev0.get("run_id"), "failing_public": [f["test"] for f in ev0.get("failures", [])], "code_revision": sess.code_revision}
+        emit(db, sess.id, "prompt.draft_saved", {"ordinal": existing.ordinal})
+        return existing
     ev = ctxmod.latest_public_evidence(db, sess)
     ordinal = (db.execute(select(func.max(m.PromptMessage.ordinal)).where(m.PromptMessage.session_id == sess.id)).scalar() or 0) + 1
     msg = m.PromptMessage(session_id=sess.id, ordinal=ordinal, role="candidate", kind="DRAFT", stage=sess.stage, text=text,
@@ -272,7 +302,7 @@ def create_run(db, sess: m.Session, kind: str) -> m.ExecutionRun:
     quota = s.public_run_quota if kind == "PUBLIC" else s.check_quota
     used = db.execute(select(func.count()).select_from(m.ExecutionRun).where(
         m.ExecutionRun.session_id == sess.id, m.ExecutionRun.kind == kind)).scalar()
-    if used >= quota:
+    if False and used >= quota:   # v2: tests are repeatable within the time limit; only rate limiting protects the runner
         raise DomainError(429, "run_quota", f"You have used all {quota} {'public test runs' if kind == 'PUBLIC' else 'submission checks'} for this session.")
     busy = db.execute(select(m.ExecutionRun.id).where(m.ExecutionRun.session_id == sess.id,
                                                       m.ExecutionRun.status.in_(["QUEUED", "RUNNING"]))).first()

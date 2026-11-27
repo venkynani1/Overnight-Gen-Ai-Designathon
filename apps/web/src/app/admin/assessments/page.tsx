@@ -8,7 +8,7 @@ import { api, ApiError, when } from "@/lib/api";
 import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner } from "@/components/ui";
 
-const CREDIT_SIZES = [{ label: "Compact", units: 8000, hint: "about 4–6 focused requests" }, { label: "Standard", units: 15000, hint: "about 8–12 focused requests" }, { label: "Generous", units: 30000, hint: "about 16–24 focused requests" }];
+const PROMPT_PRESETS = [40, 45, 50];
 const EMAIL_TONE: Record<string, string> = { SENT: "teal", FAILED: "red", NOT_CONFIGURED: "amber", NOT_SENT: "slate" };
 
 // Module-level (stable identity) so typing inside a section never remounts its inputs.
@@ -44,7 +44,7 @@ export default function Assessments() {
   const tp = useQuery({ queryKey: ["email-templates"], queryFn: () => api("/email-templates") });
   const published = (ch.data || []).flatMap((c) => c.versions.filter((v: any) => v.status === "PUBLISHED").map((v: any) => ({ id: v.id, label: `${c.title} — v${v.version}`, languages: c.languages as string[] })));
   const [open, setOpen] = useState("general");
-  const [f, setF] = useState({ title: "", vid: "", minutes: 45, units: 15000, warn: "70, 90", pass: 60, difficulty: "", skills: "", people: "", deadline: "", valid: 72, sendEmail: false, template: "", langs: ["python"] as string[],
+  const [f, setF] = useState({ title: "", vid: "", minutes: 45, units: 15000, prompts: 50, warn: "70, 90", pass: 60, difficulty: "", skills: "", people: "", deadline: "", valid: 72, sendEmail: false, template: "", langs: ["python"] as string[],
     proctor: { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" } });
   const [res, setRes] = useState<any>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState(""); const [showArchived, setShowArchived] = useState(false);
@@ -61,7 +61,7 @@ export default function Assessments() {
     if (!people.length) { setErr("Add at least one candidate email."); setOpen("candidates"); return; }
     setBusy(true);
     try {
-      const r = await api("/assessments", { body: { title: f.title, challenge_version_id: f.vid || published[0]?.id, time_limit_s: f.minutes * 60, token_budget: f.units,
+      const r = await api("/assessments", { body: { title: f.title, challenge_version_id: f.vid || published[0]?.id, time_limit_s: f.minutes * 60, token_budget: f.units, prompt_limit: f.prompts,
         warn_thresholds: f.warn.split(",").map((x) => +x.trim() / 100).filter((x) => x > 0), pass_mark: f.pass, difficulty: f.difficulty || null,
         skill_tags: f.skills.split(",").map((x) => x.trim()).filter(Boolean), candidates: people, deadline_at: f.deadline ? new Date(f.deadline).toISOString() : null,
         invite_valid_hours: f.valid, send_email: f.sendEmail, template_id: f.template || null, proctoring: f.proctor, languages: f.langs } });
@@ -96,17 +96,17 @@ export default function Assessments() {
                 <Field label="Skill tags" hint="Comma separated"><input className={inputCls} value={f.skills} onChange={(e) => set({ skills: e.target.value })} placeholder="python, debugging" /></Field>
               </div>
             </Section>
-            <Section title="Time, scoring and AI credits" summary={`${f.minutes} min · pass mark ${f.pass}% · ${CREDIT_SIZES.find((c) => c.units === f.units)?.label || "Custom"} credits`} open={open === "limits"} onToggle={() => tog("limits")}>
+            <Section title="Time, scoring and prompt allowance" summary={`${f.minutes} min · pass mark ${f.pass}% · ${f.prompts} prompts`} open={open === "limits"} onToggle={() => tog("limits")}>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Duration (minutes)"><input className={inputCls} type="number" min={5} max={240} value={f.minutes} onChange={(e) => set({ minutes: +e.target.value })} /></Field>
                 <Field label="Pass mark (%)" hint="Used for pass/fail statistics."><input className={inputCls} type="number" min={0} max={100} value={f.pass} onChange={(e) => set({ pass: +e.target.value })} /></Field>
               </div>
-              <fieldset><legend className="mb-1.5 text-sm font-medium text-slate-700">AI credit allocation</legend>
-                <div className="grid grid-cols-3 gap-2">{CREDIT_SIZES.map((c) => (
-                  <button type="button" key={c.units} onClick={() => set({ units: c.units })} aria-pressed={f.units === c.units}
-                    className={clsx("rounded-md border p-2.5 text-left text-sm", f.units === c.units ? "border-teal-700 bg-teal-50" : "border-slate-200 hover:bg-slate-50")}><span className="block font-medium">{c.label}</span><span className="block text-xs text-slate-500">{c.hint}</span></button>))}</div>
-                <p className="mt-1.5 text-xs text-slate-500">Candidates always see this as 100% credits. Usage is metered internally and reported as a percentage.</p></fieldset>
-              <Field label="Warn candidates at (% of credits used)"><input className={inputCls} value={f.warn} onChange={(e) => set({ warn: e.target.value })} /></Field>
+              <fieldset><legend className="mb-1.5 text-sm font-medium text-slate-700">Prompt allowance per candidate</legend>
+                <div className="grid grid-cols-4 gap-2">{PROMPT_PRESETS.map((n) => (
+                  <button type="button" key={n} onClick={() => set({ prompts: n })} aria-pressed={f.prompts === n}
+                    className={clsx("rounded-md border p-2.5 text-left text-sm", f.prompts === n ? "border-teal-700 bg-teal-50" : "border-slate-200 hover:bg-slate-50")}><span className="block font-medium">{n} prompts</span><span className="block text-xs text-slate-500">{n === 50 ? "default" : "preset"}</span></button>))}
+                  <label className="rounded-md border border-slate-200 p-2 text-xs text-slate-500">Custom<input aria-label="Custom prompt allowance" className={inputCls + " mt-1"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></label></div>
+                <p className="mt-1.5 text-xs text-slate-500">One accepted request to the assistant = one prompt, whatever its size. Tests, applying a suggestion and the verification note are free. Token use and cost are tracked for you separately and never limit a candidate.</p></fieldset>
               <p className="rounded-md bg-slate-50 p-2.5 text-xs text-slate-600">Scoring is fixed at Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20, with partial credit per passed test.</p>
             </Section>
             <Section title="Candidates and invitations" summary={`${people.length} candidate(s)${f.sendEmail ? " · email invitations on" : ""}`} open={open === "candidates"} onToggle={() => tog("candidates")}>

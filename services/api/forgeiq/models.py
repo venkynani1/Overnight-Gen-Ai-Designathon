@@ -226,6 +226,7 @@ class Assessment(Base):
     deadline_at: Mapped[datetime | None] = ts()
     invite_valid_hours: Mapped[int] = mapped_column(Integer, default=72, server_default="72")
     archived_at: Mapped[datetime | None] = ts()
+    prompt_limit: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
     languages: Mapped[list] = mapped_column(J, default=lambda: ["python"], server_default='["python"]')
     created_by: Mapped[str | None] = fk("users.id")
     created_at: Mapped[datetime] = ts(default=now)
@@ -263,6 +264,7 @@ class Session(Base):
     interruption_note: Mapped[str | None] = mapped_column(Text)
     proctoring: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
     consent_at: Mapped[datetime | None] = ts()
+    prompt_limit: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
     language: Mapped[str] = mapped_column(String(20), default="python", server_default="python")
     identity_name: Mapped[str | None] = mapped_column(String(200))
     identity_photo: Mapped[str | None] = mapped_column(Text)  # small JPEG data URL captured with consent; staff-only
@@ -356,6 +358,7 @@ class ModelRequest(Base):
     id: Mapped[str] = pk()
     session_id: Mapped[str] = fk("sessions.id", index=True)
     idempotency_key: Mapped[str] = mapped_column(String(80))
+    payload_hash: Mapped[str | None] = mapped_column(String(64))
     purpose: Mapped[str] = mapped_column(String(20), default="WORKSPACE")
     provider: Mapped[str] = mapped_column(String(40))
     model: Mapped[str] = mapped_column(String(100))

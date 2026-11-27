@@ -183,7 +183,7 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "build_passed": bool(sess.build_frozen_snapshot_id), "debug_state": sess.debug_state,
         "debug": ({"variant_label": "Prepared debug variant" if mut.fallback_type != "NONE" else "Your accepted code with one injected defect",
                    "public_failing_test": mut.public_failing_key,
-                   "note": "A defect was introduced after your build passed. Find it, fix it and resubmit. Restoring an earlier version is allowed and is recorded."}
+                   "note": "A defect was introduced after your build passed. Find it and repair it by hand, then resubmit. The assistant and earlier versions are not available in this stage."}
                   if mut and sess.stage == "DEBUG" else None),
         "challenge": {"slug": cv.challenge.slug, "title": cv.challenge.title, "version": cv.version, "difficulty": cv.challenge.difficulty,
                       "statement_md": cv.statement_md, "language": cv.language, "public_tests": public,
@@ -197,6 +197,9 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "interruption_note": sess.interruption_note if staff else ("The platform interrupted this session. Your time is not being penalised; an administrator will resume it." if sess.status == "INTERRUPTED" else None),
         "last_event_seq": sess.event_seq,
         "language": sess.language, "languages": asm.languages or ["python"],
+        "prompts": service.prompt_usage(db, sess),
+        "rules": {"build": "Read-only editor. Type prompts, review the suggestion, press Apply, run tests, submit BUILD.",
+                  "debug": "The assistant is off. Edit the code yourself, run tests as often as you need, then finish."},
         "proctoring": {**(sess.proctoring or {}), "violations": __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)} if (sess.proctoring or {}).get("enabled") else {"enabled": False},
         "deadline_to_start": asm.deadline_at.isoformat() if asm.deadline_at else None,
         "policy": {"expiry": "At expiry the last version saved to the server before the deadline is submitted. Later local edits and late AI answers are not accepted.",
@@ -468,7 +471,7 @@ def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=D
 
 
 class IntegrityIn(BaseModel):
-    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off)$")
+    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked)$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -537,7 +540,7 @@ def result(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
     _touch(db, sess)
     card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sid, m.Scorecard.is_current)).scalar_one_or_none()
     out = {"status": sess.status, "stage": sess.stage, "mode": sess.mode, "submitted_at": sess.submitted_at.isoformat() if sess.submitted_at else None,
-           "debug_state": sess.debug_state, "budget": service.budget_view(db, sess) if sess.started_at else None, "scorecard": None,
+           "debug_state": sess.debug_state, "budget": service.budget_view(db, sess) if sess.started_at else None, "prompts": service.prompt_usage(db, sess), "scorecard": None,
            "interruption_note": "The platform could not finish evaluating your submission. This is not a failed result; an administrator will resume it." if sess.status == "INTERRUPTED" else None}
     if card:
         comp: dict = {}
@@ -758,6 +761,7 @@ class AssessmentIn(BaseModel):
     send_email: bool = False
     template_id: str | None = None
     languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1, max_length=4)
+    prompt_limit: int = Field(default=50, ge=1, le=200)
 
 
 @app.post("/api/assessments")
@@ -787,7 +791,7 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
         provider, model, mode = default_provider_for_new_assessment()
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
-    a = m.Assessment(languages=list(dict.fromkeys(body.languages)), org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
+    a = m.Assessment(languages=list(dict.fromkeys(body.languages)), prompt_limit=body.prompt_limit, org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
                      mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
                      warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id, pass_mark=body.pass_mark,
                      difficulty=body.difficulty or cv.challenge.difficulty, skill_tags=[t.strip()[:40] for t in body.skill_tags if t.strip()],
@@ -818,7 +822,7 @@ def _session_row(db, s: m.Session) -> dict:
             "total": round(card.total, 2) if card else None, "review_status": card.status if card else None,
             "correctness": round((comp["TEST_CASES"] or 0) + (comp["DEBUG_TEST_CASES"] or 0), 2) if card else None,
             "token_budget": s.token_budget, "tokens_used": bal["consumed"], "tokens_reserved": bal["reserved"],
-            "ai_calls": sum(1 for e in ws if e.entry_type == "SETTLE"),
+            "ai_calls": sum(1 for e in ws if e.entry_type == "SETTLE"), "prompts": service.prompt_usage(db, s),
             "input_tokens": sum(e.uncached_input_tokens + e.cache_read_input_tokens + e.cache_write_input_tokens for e in ws),
             "output_tokens": sum(e.output_tokens for e in ws),
             "cache_read_tokens": sum(e.cache_read_input_tokens for e in ws),
@@ -842,7 +846,7 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
         out.append({"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
                     "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
                     "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
-                    "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
+                    "prompt_limit": a.prompt_limit, "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
                     "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
                     "started": sum(1 for x in ss if x.status != "READY"),
                     "created_at": a.created_at.isoformat()})

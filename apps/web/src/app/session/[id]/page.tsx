@@ -1,14 +1,13 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, Loader2, Maximize2, Minimize2, Moon, Play, RotateCcw, Send, ShieldCheck, Sun, Wifi, WifiOff, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, Loader2, Maximize2, Minimize2, Moon, Play, Send, ShieldCheck, Sun, Wifi, WifiOff, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { DiffView } from "@/components/diff-view";
 import { useMe } from "@/components/shell";
-import { creditTip, MeterBar, pct, TokenPanel } from "@/components/token-meter";
 import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spinner, Tabs } from "@/components/ui";
 
 const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai.failed", "ai.rejected", "budget.updated", "budget.warning", "budget.exception",
@@ -22,7 +21,7 @@ function FileRow({ path, depth, active, onOpen, label }: { path: string; depth?:
   return <button onClick={() => onOpen(path)} aria-current={active ? "true" : undefined} className={clsx("flex w-full items-center gap-1.5 py-0.5 pr-2 text-left", depth ? "pl-7" : "pl-3", active ? "bg-slate-700 text-white" : "text-slate-300 hover:bg-slate-800")}>
     <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />{label || path.split("/").pop()}</button>;
 }
-const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI-generated (applied)", MANUAL: "Manual edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
+const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI suggestion applied", MANUAL: "Manual debug edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
 
 export default function Workspace() {
   const { id } = useParams<{ id: string }>();
@@ -61,7 +60,6 @@ export default function Workspace() {
   const [openFiles, setOpenFiles] = useState(["src/solution.py"]);
   const [folders, setFolders] = useState<Record<string, boolean>>({ src: true, tests: true });
   const [theme, setTheme] = useState("vs-dark");
-  const [resetOpen, setResetOpen] = useState(false);
   const [needFullscreen, setNeedFullscreen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
@@ -104,7 +102,9 @@ export default function Workspace() {
       return false;
     }
   }, [id, qc]);
-  const onEdit = (v: string) => { codeRef.current = v; setCode(v); dirtyRef.current = true; setSaveState((p) => (p === "conflict" ? p : "dirty")); };
+  const stageRef = useRef("BUILD"); stageRef.current = s?.stage ?? "BUILD";
+  // The editor also reports programmatic updates (an applied suggestion); only a real manual DEBUG edit is a change to save.
+  const onEdit = (v: string) => { if (v === codeRef.current || stageRef.current !== "DEBUG") return; codeRef.current = v; setCode(v); dirtyRef.current = true; setSaveState((p) => (p === "conflict" ? p : "dirty")); };
   useEffect(() => { if (!dirtyRef.current || !active || saveState === "conflict") return; const t = setTimeout(save, 1200); return () => clearTimeout(t); }, [code, active, save, saveState]);
   useEffect(() => { if (saveState !== "offline") return; const t = setInterval(save, 5000); return () => clearInterval(t); }, [saveState, save]);
   const adopt = (content: string, revision: number) => { codeRef.current = content; setCode(content); revRef.current = revision; dirtyRef.current = false; setSaveState("saved"); setConflict(null); };
@@ -208,12 +208,12 @@ export default function Workspace() {
     } catch (e) {
       const x = e as ApiError;
       if (x.status !== 0) pendingKey.current = null; // on a network failure keep the key: retrying cannot double-charge
-      setNotice({ tone: x.code === "budget_insufficient" ? "warn" : "error", text: x.message + (x.status === 0 ? " Press Send again to retry safely." : "") });
+      setNotice({ tone: x.code === "prompts_exhausted" ? "warn" : "error", text: x.message + (x.status === 0 ? " Press Send again to retry safely." : "") });
       if (x.extra?.hints) setPreview((p: any) => ({ ...(p || {}), hints: x.extra.hints }));
     } finally { setSending(false); }
   };
   const saveDraft = async () => {
-    try { await api(`/sessions/${id}/drafts`, { body: { text: prompt } }); setPrompt(""); setPreview(null); qc.invalidateQueries({ queryKey: ["messages", id] }); setNotice({ tone: "ok", text: "Saved as “Draft, not sent”. It uses no credits and is visible to evaluators as evidence of your revised instructions." }); }
+    try { await api(`/sessions/${id}/drafts`, { body: { text: prompt } }); setPrompt(""); setPreview(null); qc.invalidateQueries({ queryKey: ["messages", id] }); setNotice({ tone: "ok", text: "Verification note saved. It was not sent to the assistant and used no prompt. You can replace it until your BUILD solution passes." }); }
     catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
   };
   const runTests = async (kind: "PUBLIC" | "CHECK") => {
@@ -227,10 +227,10 @@ export default function Workspace() {
     try { const r = await api(`/sessions/${id}/apply`, { body: { message_id: diffMsg.id, expected_revision: revRef.current } }); adopt(r.content, r.revision); setDiffMsg(null); qc.invalidateQueries({ queryKey: ["messages", id] }); qc.invalidateQueries({ queryKey: ["snapshots", id] }); }
     catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); setDiffMsg(null); }
   };
-  const restore = async (snapId: string) => {
-    if (!(await save())) return;
-    try { const r = await api(`/sessions/${id}/restore`, { body: { snapshot_id: snapId, expected_revision: revRef.current } }); adopt(r.content, r.revision); qc.invalidateQueries({ queryKey: ["snapshots", id] }); }
-    catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
+  const blocked = (kind: "paste_blocked" | "drop_blocked") => (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    api(`/sessions/${id}/integrity`, { body: { type: kind, meta: { target: "prompt" } } }).catch(() => {});
+    setNotice({ tone: "warn", text: "Pasting and dropping text into the prompt box is switched off. Please type your prompt." });
   };
   const startDebug = async () => {
     if (!(await save())) return;
@@ -260,10 +260,12 @@ export default function Workspace() {
     "README.md": s.challenge.statement_md,
     "tests/public_tests.json": JSON.stringify(s.challenge.public_tests.map((t: any) => ({ id: t.key, name: t.name, input: t.input, expected: t.expected })), null, 2),
     "assessment.json": JSON.stringify({ language: s.language, runtime: s.runtime_label, entrypoint: "solve(payload)", stage: s.stage, limits: { cpu_seconds: 2, wall_seconds: 4, memory_mb: 256, network: "disabled" },
-      checks: { public_runs_left: s.quotas.public_runs.limit - s.quotas.public_runs.used, submission_checks_left: s.quotas.checks.limit - s.quotas.checks.used } }, null, 2),
+      prompts: s.prompts, tests: "repeatable within the time limit" }, null, 2),
   } : {};
   if (!s || !loadedRef.current) return sq.error ? <Alert tone="error" className="m-6">{(sq.error as Error).message}</Alert> : <Spinner label="Loading workspace…" />;
-  const b = s.budget;
+  const build = s.stage === "BUILD";
+  const pr = s.prompts as { limit: number; used: number; pending: number; remaining: number };
+  const noPrompts = pr.remaining <= 0;
   const low = remaining < 300;
   const SaveIcon = saveState === "saved" ? Check : saveState === "saving" ? Loader2 : saveState === "offline" ? CloudOff : AlertTriangle;
   const saveText = { saved: "Saved", saving: "Saving…", dirty: "Unsaved changes", offline: "Offline — not saved", conflict: "Conflict" }[saveState];
@@ -282,10 +284,9 @@ export default function Workspace() {
         <span className={clsx("flex items-center gap-1 text-xs", saveState === "saved" ? "text-slate-400" : saveState === "saving" ? "text-slate-300" : "text-amber-300")} aria-live="polite">
           <SaveIcon className={clsx("h-3.5 w-3.5", saveState === "saving" && "animate-spin")} aria-hidden />{saveText} · rev {revRef.current}
         </span>
-        <div className="w-40" title={creditTip(b)}>
-          <div className="mb-0.5 flex justify-between text-[11px] text-slate-400"><span>AI credits</span><span className="text-slate-200">{pct(b.available, b.budget)}% left</span></div>
-          <MeterBar b={b} compact />
-        </div>
+        <span data-testid="prompt-count" className={clsx("rounded px-2 py-0.5 text-xs tabular-nums", noPrompts ? "bg-amber-900 text-amber-100" : "bg-slate-800 text-slate-200")} title="One accepted request to the assistant uses one prompt, whatever its length. Tests, applying a suggestion and the verification note use none.">
+          Prompts <b>{pr.used + pr.pending}</b> / {pr.limit}
+        </span>
         <span className={clsx("flex items-center gap-1 text-xs", conn === "live" ? "text-teal-300" : conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
           {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", live: "Live", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}
         </span>
@@ -340,7 +341,7 @@ export default function Workspace() {
                   ))}
                 </ul>
               </div>
-              <p className="text-xs text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. AI credit usage is reported separately and does not change the score.</p>
+              <p className="text-xs text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. The number of prompts you use is reported separately and does not change the score.</p>
             </div>
           </aside>
         )}
@@ -352,13 +353,13 @@ export default function Workspace() {
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
             <span className="rounded bg-slate-700 px-1.5 py-0.5 text-slate-200">{s.runtime_label || "Python"}</span>
             <span className="text-slate-400">{ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "Edited"}</span>
+            <Badge tone={build ? "blue" : "violet"}>{build ? "Read-only — change code through the assistant" : "Manual editing — assistant off"}</Badge>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <label className="flex items-center gap-1 text-slate-400">Font<select aria-label="Editor font size" className="rounded bg-slate-700 px-1 py-0.5 text-slate-100" value={fontSize} onChange={(e) => setFontSize(+e.target.value)}>{[12, 13, 14, 16, 18].map((n) => <option key={n}>{n}</option>)}</select></label>
               <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700" onClick={() => setTheme((t) => (t === "vs-dark" ? "light" : "vs-dark"))} title="Switch editor theme">{theme === "vs-dark" ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}Theme</button>
-              <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 disabled:opacity-40" disabled={!active} onClick={() => setResetOpen(true)} title="Reset to the starter code"><RotateCcw className="h-3.5 w-3.5" aria-hidden />Reset</button>
               <button className="hidden items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 lg:flex" onClick={() => setFocus((f) => !f)} aria-pressed={focus}>{focus ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{focus ? "Exit focus" : "Focus mode"}</button>
               <Button size="sm" disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("PUBLIC")}><Play className="h-3.5 w-3.5" aria-hidden />Run public tests</Button>
-              <Button size="sm" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("CHECK")}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Check submission <span className="text-slate-500">({s.quotas.checks.limit - s.quotas.checks.used} left)</span></Button>
+              <Button size="sm" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("CHECK")}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Check submission</Button>
             </div>
           </div>
           <div className="flex min-h-0 flex-[3]">
@@ -380,7 +381,7 @@ export default function Workspace() {
                   </div>))}
                 {file !== "src/solution.py" && <span className="ml-auto self-center px-3 text-[11px] text-slate-500">read-only</span>}
               </div>
-              <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active} fontSize={fontSize}
+              <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active || build} fontSize={fontSize}
             onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={js ? "javascript" : "python"} path={`src/${mainName}`} theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
           <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
             <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "Submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
@@ -417,10 +418,9 @@ export default function Workspace() {
                     <li key={sn.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
                       <span className="font-mono text-slate-200">rev {sn.revision}</span><Badge tone={sn.origin === "GENERATED" ? "blue" : sn.origin === "MUTATED" || sn.origin === "PREPARED_VARIANT" ? "violet" : "slate"}>{ORIGIN_LABEL[sn.origin]}</Badge>
                       <span className="text-slate-400">{sn.stage} · {when(sn.created_at)} · {sn.sha}</span>
-                      {active && sn.revision !== revRef.current && <button className="ml-auto underline" onClick={() => restore(sn.id)}>Restore this version</button>}
                     </li>
                   ))}
-                  <li className="pt-1 text-xs text-slate-500">Restoring is allowed (including in the debug round) and is recorded for evaluators.</li>
+                  <li className="pt-1 text-xs text-slate-500">History is a record for you and the evaluators. Earlier versions cannot be restored.</li>
                 </ol>
               )}
             </div>
@@ -432,13 +432,18 @@ export default function Workspace() {
         {!focus && (
           <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
             {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded bg-black object-cover" aria-label="Your camera preview" />Camera on for presence only — not recorded.</div>}
-            <div className="border-b border-slate-700 p-3"><TokenPanel b={b} /></div>
+            <div className="border-b border-slate-700 p-3 text-xs">
+              <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-slate-100">{pr.remaining} <span className="font-normal text-slate-400">prompts remaining</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.used + pr.pending} of ${pr.limit} prompts used`}><div className="h-full bg-teal-500" style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
+              {!build && <div role="note" className="mt-2 rounded border border-violet-400 bg-violet-950 p-2 text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
+              {build && noPrompts && <div role="alert" className="mt-2 rounded border border-amber-400 bg-amber-950 p-2 text-amber-100">All {pr.limit} prompts are used. You can still apply a completed suggestion, run tests and submit.</div>}
+            </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm" aria-live="polite">
-              {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for; credit figures are estimates.</Alert>}
+              {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for.</Alert>}
               {!mq.data?.length && !stream && <p className="text-slate-400">Describe what you need. The task statement, your current code and the latest public test feedback are attached automatically — you do not need to paste them.</p>}
               {(mq.data || []).map((m) => m.role === "candidate" ? (
                 <div key={m.id} className="ml-6 rounded-lg bg-teal-900/60 p-2.5">
-                  <div className="mb-1 flex items-center gap-2 text-[11px] text-teal-200">You · {m.stage}{m.kind === "DRAFT" && <Badge tone="amber">Draft, not sent</Badge>}</div>
+                  <div className="mb-1 flex items-center gap-2 text-[11px] text-teal-200">You · {m.stage}{m.kind === "DRAFT" && <Badge tone="amber">Verification note — not sent</Badge>}</div>
                   <div className="whitespace-pre-wrap break-words">{m.text}</div>
                 </div>
               ) : (
@@ -447,7 +452,7 @@ export default function Workspace() {
                   <div className="whitespace-pre-wrap break-words">{m.text.replace(/```[\s\S]*?```/g, m.code_artifact ? "[proposed code — review below]" : "$&")}</div>
                   {m.code_artifact && (m.applied_revision
                     ? <div className="mt-2 text-xs text-teal-300">✓ Applied as revision {m.applied_revision}</div>
-                    : <Button size="sm" className="mt-2" disabled={!active} reason="Session is not active" onClick={() => setDiffMsg(m)}>Review diff &amp; apply</Button>)}
+                    : <Button size="sm" className="mt-2" disabled={!active || !build} reason={!build ? "Suggestions cannot be applied in the DEBUG stage" : "Session is not active"} onClick={() => setDiffMsg(m)}>Review diff &amp; apply</Button>)}
                 </div>
               ))}
               {(stream || s.active_request_id) && (
@@ -463,23 +468,22 @@ export default function Workspace() {
                 ))}</ul>
               )}
               <label className="sr-only" htmlFor="prompt">Request to the assistant</label>
-              <textarea id="prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active} maxLength={8000}
-                onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.length > 400) report("large_paste", { chars: t.length, lines: t.split("\n").length, target: "prompt" }); }}
-                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && preview?.fits !== false) send(); }}
-                placeholder={active ? "Ask for a specific change, e.g. reference a failing public test…" : "The session is read-only."}
+              <textarea id="prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active || !build} maxLength={8000}
+                onPaste={blocked("paste_blocked")} onDrop={blocked("drop_blocked")} onDragOver={(e) => e.preventDefault()}
+                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts) send(); }}
+                placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : "Type a specific request, e.g. refer to a failing public test… (paste is switched off)"}
                 className="w-full resize-none rounded-md border border-slate-600 bg-slate-900 p-2 text-sm text-slate-100 placeholder:text-slate-500" />
               {preview && !preview.error && preview.input_estimate !== undefined && (
                 <div className="mt-1 text-xs text-slate-400">
-                  <div>This request holds up to {pct(preview.would_reserve, b.budget)}% of your credits ({pct(preview.available, b.budget)}% remaining); only what is actually used is consumed.{" "}
+                  <div>Sending uses 1 prompt ({pr.remaining} remaining), whatever its length.{" "}
                     <button className="underline" onClick={() => setShowCtx((v) => !v)} aria-expanded={showCtx}>{showCtx ? "Hide" : "Show"} context</button></div>
-                  {!preview.fits && <div className="mt-1 text-amber-300">Not enough AI credits for this request. Shorten it, or continue by editing and running tests.</div>}
                   {showCtx && (
                     <div className="mt-2 rounded border border-slate-600 bg-slate-900 p-2">
                       <div className="font-semibold text-slate-200">Sent with this request</div>
                       <ul className="ml-4 list-disc">{preview.included.map((x: string) => <li key={x}>{x}</li>)}</ul>
                       {preview.omitted.length > 0 && <><div className="mt-1 font-semibold text-slate-200">Left out</div><ul className="ml-4 list-disc">{preview.omitted.map((x: string) => <li key={x}>{x}</li>)}</ul></>}
-                      <div className="mt-2 font-semibold text-slate-200">Context comparison (input estimate)</div>
-                      <div>Sending the full conversation would cost {pct(preview.comparison.full_history_input_estimate, b.budget)}% of credits; the optimised context costs {pct(preview.comparison.optimized_input_estimate, b.budget)}% ({preview.comparison.estimated_reduction_percent}% smaller).</div>
+                      <div className="mt-2 font-semibold text-slate-200">Context reduction</div>
+                      <div>The platform sends a reduced context that is about {preview.comparison.estimated_reduction_percent}% smaller than the full conversation. This does not change your prompt count.</div>
                       <div className="text-slate-500">{preview.comparison.label} Counted with: {preview.counting_method}.</div>
                     </div>
                   )}
@@ -488,10 +492,10 @@ export default function Workspace() {
               {preview?.error && <div className="mt-1 text-xs text-amber-300">{preview.error}</div>}
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button variant="primary" size="sm" busy={sending} onClick={send}
-                  disabled={!active || !prompt.trim() || !!s.active_request_id || preview?.fits === false || !!b.ai_blocked_reason}
-                  reason={!active ? "Session is not active" : s.active_request_id ? "The assistant is still answering" : preview?.fits === false ? "Not enough AI credits" : b.ai_blocked_reason || "Type a request first"}>
+                  disabled={!active || !build || !prompt.trim() || !!s.active_request_id || noPrompts}
+                  reason={!active ? "Session is not active" : !build ? "The assistant is off in the DEBUG stage" : s.active_request_id ? "The assistant is still answering" : noPrompts ? "All prompts are used" : "Type a request first"}>
                   <Send className="h-3.5 w-3.5" aria-hidden />Send</Button>
-                <Button size="sm" variant="ghost" className="!text-slate-300 hover:!bg-slate-700" disabled={!active || !prompt.trim()} reason="Type the revised request first" onClick={saveDraft} title="Record a revised request as evidence without spending credits">Save as draft (not sent)</Button>
+                <Button size="sm" variant="ghost" className="!text-slate-300 hover:!bg-slate-700" disabled={!active || !build || s.build_passed || !prompt.trim() || prompt.length > 4000} reason={!build || s.build_passed ? "The note is frozen once BUILD has passed" : prompt.length > 4000 ? "The note can be at most 4,000 characters" : "Type the note first"} onClick={saveDraft} title="Optional: record what you would verify or change next. Not sent to the assistant; uses no prompt.">Save verification note (not sent)</Button>
                 <span className="ml-auto text-[11px] text-slate-500">Ctrl/⌘+Enter to send</span>
               </div>
             </div>
@@ -505,12 +509,6 @@ export default function Workspace() {
           <DiffView before={code} after={diffMsg.code_artifact} />
           <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setDiffMsg(null)}>Cancel</Button><Button variant="primary" onClick={applyProposal}>Apply as new revision</Button></div>
         </>)}
-      </Dialog>
-
-      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title="Reset to the starter code?">
-        <p className="text-sm text-slate-700">Your current code is kept in the revision history, so you can restore it afterwards.</p>
-        <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setResetOpen(false)}>Cancel</Button>
-          <Button variant="danger" onClick={() => { const st0 = (nq.data || []).find((x) => x.origin === "STARTER"); setResetOpen(false); if (st0) restore(st0.id); }}>Reset code</Button></div>
       </Dialog>
 
       <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Submit your assessment?">

@@ -202,8 +202,6 @@ def generate(request_id: str):
             db.flush()
             after = ledger.balance(db, sess.id, sess.token_budget)
             if norm["processed_tokens"] > req.reserved_tokens:
-                sess.ai_blocked_reason = ("Accounting exception: a request used more tokens than were reserved "
-                                          f"({norm['processed_tokens']} > {req.reserved_tokens}). New AI requests are paused for review.")
                 emit(db, sess.id, "budget.exception", {"request_id": req.id, "actual": norm["processed_tokens"], "reserved": req.reserved_tokens})
             from .service import warn_level
             lvl = lambda b: warn_level(sess, {**b, "reserved": 0})["level"]
@@ -227,6 +225,8 @@ def prepare_debug(session_id: str):
         tests = list(db.execute(select(m.TestCase).where(m.TestCase.challenge_version_id == cv.id, m.TestCase.suite == "DEBUG")
                                 .order_by(m.TestCase.ordinal)).scalars())
         lang = sess.language
+        if lang == "python":   # v2: never switch a candidate to a different exercise; no registered operator -> technical review
+            recipes = [r for r in recipes if r["operator"] != "prepared_variant"]
         if lang != "python":  # AST mutation is Python-only: other languages use the disclosed, validated prepared variant
             from . import languages
             recipes = [{"operator": "prepared_variant", "params": {}, "ordinal": 0, "variant_code": languages.VARIANT.get((lang, cv.challenge.slug))}]
@@ -268,6 +268,12 @@ def prepare_debug(session_id: str):
                                clean_validation=clean_summary, mutated_validation=mut_summary, fallback_type=fallback,
                                attempts=attempts, public_failing_key=v["public_failing"]))
         sess.status, sess.debug_state = "ACTIVE", "ATTEMPTED"
+        started = db.execute(select(m.SessionEvent).where(m.SessionEvent.session_id == sess.id, m.SessionEvent.type == "stage.transitioning")
+                             .order_by(m.SessionEvent.seq.desc())).scalars().first()
+        if started is not None and sess.deadline_at is not None:   # the clock is paused while the platform prepares the debug round
+            paused = m.now() - started.created_at
+            sess.deadline_at = sess.deadline_at + paused
+            integrity(db, sess.id, "clock_paused", {"seconds": round(paused.total_seconds(), 1), "reason": "debug preparation"})
         emit(db, sess.id, "stage.changed", {"stage": "DEBUG", "revision": snap.revision,
                                              "variant": "Prepared debug variant" if fallback != "NONE" else "Your accepted code, with one injected defect",
                                              "public_failing_test": v["public_failing"]})

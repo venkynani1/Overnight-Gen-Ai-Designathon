@@ -82,7 +82,7 @@ def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_ema
             continue
         s = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=asm.challenge_version_id, mode=asm.mode,
                       provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
-                      time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {})
+                      time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {}, prompt_limit=asm.prompt_limit)
         db.add(s)
         db.flush()
         tok = auth.new_join_token(db, s.id, hours=asm.invite_valid_hours)
@@ -170,7 +170,7 @@ def duplicate(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     c = m.Assessment(org_id=a.org_id, challenge_version_id=a.challenge_version_id, title=f"{a.title} (copy)"[:200], provider=a.provider,
                      model_id=a.model_id, mode=a.mode, token_budget=a.token_budget, time_limit_s=a.time_limit_s,
                      warn_thresholds=a.warn_thresholds, created_by=ctx.user.id, pass_mark=a.pass_mark, difficulty=a.difficulty,
-                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours, languages=a.languages)
+                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours, languages=a.languages, prompt_limit=a.prompt_limit)
     db.add(c)
     db.commit()
     return {"id": c.id, "title": c.title}

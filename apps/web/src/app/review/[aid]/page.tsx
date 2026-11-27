@@ -12,7 +12,7 @@ import { Alert, Card, ModeBadge, Spinner } from "@/components/ui";
 const COMP = [{ k: "PROMPT_QUALITY", label: "Prompt Quality (40)", c: "#257de0" }, { k: "PROMPT_IMPROVEMENT", label: "Prompt Improvement (10)", c: "#f47230" },
   { k: "TEST_CASES", label: "Test Cases (30)", c: "#00b894" }, { k: "DEBUG_TEST_CASES", label: "Debug Test Cases (20)", c: "#f2a600" }];
 const axis = { fill: "#666666", fontSize: 12 };
-const cp = (r: any) => (r.token_budget ? Math.round((1000 * r.tokens_used) / r.token_budget) / 10 : 0);
+const cp = (r: any) => r.prompts?.used ?? 0;
 
 export default function Cohort() {
   const { aid } = useParams<{ aid: string }>();
@@ -30,7 +30,7 @@ export default function Cohort() {
       <Card className="mb-4 overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase text-slate-500">
-            <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt Q. /40</th><th className="text-right">Improve /10</th><th className="text-right">Tests /30</th><th className="text-right">Debug /20</th><th className="text-right">Total /100</th><th className="px-2">Review</th><th className="text-right">Credits used</th><th className="text-right">AI calls</th><th className="px-2.5 text-right">Est. cost</th></tr></thead>
+            <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt Q. /40</th><th className="text-right">Improve /10</th><th className="text-right">Tests /30</th><th className="text-right">Debug /20</th><th className="text-right">Total /100</th><th className="px-2">Review</th><th className="text-right">Prompts used</th><th className="text-right">Tokens</th><th className="px-2.5 text-right">Est. cost</th></tr></thead>
           <tbody>{d.rows.map((r: any) => (
             <tr key={r.session_id} className="border-b border-slate-100 hover:bg-slate-50">
               <td className="p-2.5"><Link className="font-medium text-teal-800 underline" href={`/review/session/${r.session_id}`}>{r.candidate}</Link></td>
@@ -38,8 +38,8 @@ export default function Cohort() {
               {COMP.map((c) => <td key={c.k} className="text-right tabular-nums">{score(r.scores[c.k])}</td>)}
               <td className="text-right font-semibold tabular-nums">{score(r.total)}{r.total !== null && <span className={`ml-1.5 text-[11px] font-medium ${r.total >= d.pass_mark ? "text-teal-700" : "text-red-700"}`}>{r.total >= d.pass_mark ? "pass" : "below"}</span>}</td>
               <td className="px-2">{r.review_status ? <StatusBadge s={r.review_status} /> : "—"}</td>
-              <td className="text-right tabular-nums" title={`Allocated credits: 100%\nCredits consumed: ${cp(r)}%\nRemaining credits: ${Math.round(10 * (100 - cp(r))) / 10}%\nUsage: ${cp(r)}%`}>{cp(r)}%</td>
-              <td className="text-right tabular-nums">{r.ai_calls}</td>
+              <td className="text-right tabular-nums">{cp(r)} / {r.prompts?.limit ?? "—"}</td>
+              <td className="text-right tabular-nums">{(r.tokens_used ?? 0).toLocaleString()}</td>
               <td className="px-2.5 text-right tabular-nums">{r.estimated_cost === null ? <span className="text-xs text-slate-500">Cost unavailable</span> : `${d.pricing?.currency || ""} ${r.estimated_cost.toFixed(4)}`}</td>
             </tr>
           ))}</tbody>
@@ -65,12 +65,12 @@ export default function Cohort() {
           </Card>
           <Card className="p-4">
             <h2 className="text-sm font-semibold">Correctness versus AI usage</h2>
-            <p className="mb-2 text-xs text-slate-500">Correctness = Test Cases + Debug Test Cases (out of 50) against AI credits used. Not a ranking: low usage alone does not show strong performance.</p>
+            <p className="mb-2 text-xs text-slate-500">Correctness = Test Cases + Debug Test Cases (out of 50) against prompts used. Not a ranking: low usage alone does not show strong performance.</p>
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
                 <ScatterChart margin={{ top: 28, right: 32, left: 0, bottom: 24 }}>
                   <CartesianGrid stroke="#e5e7eb" />
-                  <XAxis type="number" dataKey="tokens" name="Credits used %" domain={[0, 100]} tick={axis} tickLine={false} axisLine={{ stroke: "#cbd5e1" }} label={{ value: "AI credits used (%)", position: "insideBottom", offset: -12, fill: "#666666", fontSize: 12 }} />
+                  <XAxis type="number" dataKey="tokens" name="Prompts used" allowDecimals={false} tick={axis} tickLine={false} axisLine={{ stroke: "#cbd5e1" }} label={{ value: "Prompts used", position: "insideBottom", offset: -12, fill: "#666666", fontSize: 12 }} />
                   <YAxis type="number" dataKey="correctness" name="Correctness" domain={[0, 50]} tick={axis} tickLine={false} axisLine={false} label={{ value: "Correctness /50", angle: -90, position: "insideLeft", offset: 16, fill: "#666666", fontSize: 12 }} />
                   <Tooltip cursor={{ strokeDasharray: "3 3" }} contentStyle={{ fontSize: 12 }} formatter={(v: any, n: any) => [fmt(v as number), n]} labelFormatter={() => ""} />
                   <Scatter data={pts} shape={(p: any) => <circle cx={p.cx} cy={p.cy} r={6} fill="#257de0" stroke="#ffffff" strokeWidth={2} />}><LabelList dataKey="name" position="top" offset={10} style={{ fill: "#191919", fontSize: 12 }} /></Scatter>

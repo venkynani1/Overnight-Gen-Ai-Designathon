@@ -15,7 +15,7 @@ async function login(page: Page, email: string, password: string) {
 }
 async function ask(page: Page, text: string) {
   await page.getByLabel("Request to the assistant").fill(text);
-  await expect(page.getByText(/This request holds up to/)).toBeVisible();
+  await expect(page.getByText(/Sending uses 1 prompt/)).toBeVisible();
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
 }
@@ -26,7 +26,7 @@ async function applyLatest(page: Page) {
   await expect(page.getByText(/Applied as revision/).last()).toBeVisible();
 }
 
-test("admin launch → candidate prompt/apply/run/refine → debug → submit → evaluator review → export", async ({ browser }) => {
+test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → manual DEBUG with the assistant off → submit → evaluator review → export", async ({ browser }) => {
   fs.mkdirSync(SHOTS, { recursive: true });
   const title = `E2E ${Date.now()}`;
   const email = `e2e-${Date.now()}@example.test`;
@@ -41,9 +41,8 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await admin.goto("/admin/assessments");
   await admin.getByLabel("Assessment name").fill(title);
   await admin.getByLabel(/^Challenge/).selectOption({ label: "Payment Settlement Reconciliation — v1" });
-  await admin.getByRole("button", { name: /Time, scoring and AI credits/ }).click();
-  await admin.getByRole("button", { name: /Compact/ }).click();
-  await admin.getByLabel("Warn candidates at (% of credits used)").fill("25, 90");   // lower alert threshold configured BEFORE the session
+  await admin.getByRole("button", { name: /Time, scoring and prompt allowance/ }).click();
+  await admin.getByRole("button", { name: /40 prompts/ }).click();   // prompt allowance configured BEFORE the session
   await admin.getByRole("button", { name: /Candidates and invitations/ }).click();
   await admin.getByPlaceholder(/Priya Sharma/).fill(`E2E Candidate, ${email}`);
   await admin.getByRole("button", { name: /Proctoring/ }).click();
@@ -74,6 +73,13 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await expect(page.getByText("BUILD stage")).toBeVisible();
   await expect(page.getByText("Live", { exact: true })).toBeVisible();   // SSE connected
 
+  // ---- BUILD rules: prompt count, read-only editor, typed prompts only
+  await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 0 \/ 40/);
+  await expect(page.getByText("Read-only — change code through the assistant")).toBeVisible();
+  await page.getByLabel("Request to the assistant").dispatchEvent("paste");
+  await expect(page.getByText(/Pasting and dropping text into the prompt box is switched off/)).toBeVisible();
+  await expect(page.getByLabel("Request to the assistant")).toHaveValue("");
+
   // ---- prompt-driven generation, diff, apply, real execution
   await ask(page, "Write solve(payload) that sums settled events up to the cutoff and returns net_paise, count and transaction_ids.");
   await applyLatest(page);
@@ -93,26 +99,48 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   // ---- evidence-linked refinement, context preview, hint, warning
   await page.getByLabel("Request to the assistant").fill("P1 fails: T1 is duplicated and counted twice. Count each transaction_id once and sort transaction_ids lexicographically; keep the cutoff rule unchanged. Verify against P1.");
   await page.getByRole("button", { name: "Show context" }).click();
-  await expect(page.getByText("Context comparison (input estimate)")).toBeVisible();
+  await expect(page.getByText("Context reduction", { exact: true })).toBeVisible();
   await shot(page, "05-context-preview");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
   await applyLatest(page);
-  await expect(page.getByRole("alert").filter({ hasText: /of your AI budget is used or reserved|credits/ }).first()).toBeVisible();
-  await shot(page, "06-token-warning");
+  await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 2 \/ 40/);
+  await page.getByLabel("Request to the assistant").fill("Before submitting I would verify the exact cutoff boundary and that T10 sorts before T2; keep the dedup unchanged and re-check P1.");
+  await page.getByRole("button", { name: "Save verification note (not sent)" }).click();
+  await expect(page.getByText("Verification note — not sent")).toBeVisible();
+  await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 2 \/ 40/);   // the note used no prompt
+  await shot(page, "06-prompt-count-and-note");
   await page.getByRole("button", { name: /Check submission/ }).click();
   await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText(/6 of 6/)).toBeVisible();
 
   // ---- reproducible bug injection and debugging
   await page.getByRole("button", { name: "Enter the debug round" }).click();
-  await expect(page.getByText("DEBUG stage")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("DEBUG stage", { exact: true })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText(/Debug round — Your accepted code with one injected defect/)).toBeVisible();
   await page.getByRole("button", { name: "Run public tests" }).click();
   await expect(page.getByText("✗ fail").first()).toBeVisible({ timeout: 60_000 });
   await shot(page, "07-debug-round");
-  await ask(page, "D1 fails: the event settled exactly at the cutoff is excluded. Only fix the cutoff comparison so settled_at_s == cutoff_s is included; keep the dedup and sorting. Check D2 still passes.");
-  await applyLatest(page);
+  // the assistant is off: no prompt box, no Send, no Apply — the candidate repairs the code by hand
+  await expect(page.getByText(/The assistant is switched off in the DEBUG stage/)).toBeVisible();
+  await expect(page.getByLabel("Request to the assistant")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await expect(page.getByText("Manual editing — assistant off")).toBeVisible();
+  const rejected = await page.evaluate(async (sid) => {
+    const csrf = (await (await fetch("/api/auth/me")).json()).csrf_token;
+    const r = await fetch(`/api/sessions/${sid}/ai/requests`, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify({ text: "fix it for me", idempotency_key: crypto.randomUUID() }) });
+    return r.status;
+  }, page.url().split("/session/")[1].split(/[/?]/)[0]);
+  expect(rejected).toBe(403);   // enforced by the server, not just hidden in the page
+  const edited = await page.evaluate(() => {
+    const model = (window as any).monaco.editor.getModels().find((m: any) => m.uri.path.endsWith("solution.py"));
+    const src: string = model.getValue();
+    if (!src.includes(">= cutoff")) return false;
+    model.setValue(src.replace(">= cutoff", "> cutoff"));
+    return true;
+  });
+  expect(edited).toBe(true);
+  await expect(page.getByText(/Saved · rev/)).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: /Check submission/ }).click();
   await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
   await page.getByRole("navigation", { name: "Explorer" }).getByRole("button", { name: "public_tests.json" }).click();

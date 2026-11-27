@@ -102,13 +102,13 @@ def evaluator():
 _n = [0]
 
 
-def launch(admin, slug="payment-settlement", budget=15000, n=1, time_limit_s=2700, warn=(0.7, 0.9)):
+def launch(admin, slug="payment-settlement", budget=15000, n=1, time_limit_s=2700, warn=(0.7, 0.9), prompts=50):
     """Admin launches an assessment; returns (assessment_id, [(Api, session_id)])."""
     vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == slug)["versions"][-1]["id"]
     _n[0] += 1
     emails = [f"cand{_n[0]}-{i}@test.invalid" for i in range(n)]
     r = admin.post("/api/assessments", {"title": f"Test assessment {_n[0]}", "challenge_version_id": vid, "token_budget": budget,
-                                        "time_limit_s": time_limit_s, "warn_thresholds": list(warn), "candidate_emails": emails})
+                                        "time_limit_s": time_limit_s, "warn_thresholds": list(warn), "candidate_emails": emails, "prompt_limit": prompts})
     assert r.status_code == 200, r.text
     out = []
     for s in sorted(r.json()["sessions"], key=lambda s: s["email"]):
@@ -139,9 +139,45 @@ def apply_last(cand, sid):
     return r.json()
 
 
+class FixedCode(providers.ReplayProvider):
+    """Labelled fake adapter for deterministic tests: the 'assistant' proposes exactly the given code."""
+
+    def __init__(self, code):
+        super().__init__()
+        self.code = code
+
+    def stream_completion(self, system, messages, max_tokens, meta=None):
+        yield {"type": "delta", "text": "Fixture suggestion.\n\n```\n" + self.code + "\n```\n"}
+        yield {"type": "final", "request_id": "fixture", "stop_reason": "end_turn", "usage": {"input_tokens": 50, "output_tokens": 50}}
+
+
+class _Ok:
+    status_code = 200
+
+
 def save(cand, sid, code):
+    """Put code into the session the way the v2 rules allow: BUILD = apply a generated artifact (uses one prompt);
+    DEBUG = manual save."""
     st = cand.get(f"/api/sessions/{sid}").json()
-    return cand.put(f"/api/sessions/{sid}/code", {"content": code, "expected_revision": st["code_revision"]})
+    if st["stage"] == "DEBUG":
+        return cand.put(f"/api/sessions/{sid}/code", {"content": code, "expected_revision": st["code_revision"]})
+    prev = providers._override
+    providers.set_provider_override(FixedCode(code))
+    try:
+        r = ask(cand, sid, "Use the fixture code.")
+        assert r.status_code == 200 and r.json()["state"] == "COMPLETED", r.text
+        apply_last(cand, sid)
+    finally:
+        providers.set_provider_override(prev)
+    return _Ok()
+
+
+def to_debug(cand, sid):
+    save(cand, sid, reference())
+    assert run(cand, sid, "CHECK")["all_passed"]
+    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    assert st["stage"] == "DEBUG", st
+    return st
 
 
 def run(cand, sid, kind):

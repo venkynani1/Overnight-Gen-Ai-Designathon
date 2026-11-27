@@ -3,7 +3,7 @@
     BASE=https://forgeiq-web.vercel.app ADMIN_PW=... EVAL_PW=... python tools/hosted_smoke.py
 
 Launches a real assessment and walks: join -> start -> prompt -> apply -> run -> refine -> check ->
-debug -> fix -> submit -> evaluator review -> xlsx export. Works in REPLAY or LIVE mode."""
+manual debug fix (assistant off) -> submit -> evaluator review -> xlsx export. Works in REPLAY or LIVE mode."""
 import os
 import time
 import uuid
@@ -40,7 +40,7 @@ vid = next(c for c in admin.call("GET", "/challenges").json() if c["slug"] == "p
 email = f"smoke-{uuid.uuid4().hex[:8]}@example.test"
 t = time.time()
 a = admin.call("POST", "/assessments", {"title": f"Hosted smoke {time.strftime('%H:%M:%S')}", "challenge_version_id": vid, "token_budget": 6000,
-                                         "time_limit_s": 2700, "warn_thresholds": [0.25, 0.9], "candidate_emails": [email]}).json()
+                                         "time_limit_s": 2700, "warn_thresholds": [0.25, 0.9], "candidate_emails": [email], "prompt_limit": 40}).json()
 step(f"launch assessment ({a['mode']})", t)
 cand = Api()
 t = time.time(); j = cand.call("POST", "/auth/join", {"token": a["sessions"][0]["join_token"]}).json()
@@ -89,7 +89,14 @@ for _ in range(120):
 assert s["stage"] == "DEBUG" and s["status"] == "ACTIVE", (s["stage"], s["status"], s.get("interruption_note"))
 step(f"debug round ready ({s['debug']['variant_label']}; failing {s['debug']['public_failing_test']})", t)
 assert any(x["outcome"] == "FAIL" for x in run("PUBLIC")["public"])
-ask("D1 fails: the event settled exactly at the cutoff is excluded. Only fix the cutoff comparison so settled_at_s == cutoff_s is included; keep the dedup and sorting. Check D2 still passes.")
+t = time.time()
+r = cand.c.post(f"/api/sessions/{sid}/ai/requests", json={"text": "fix it for me", "idempotency_key": uuid.uuid4().hex}, headers={"x-csrf-token": cand.csrf})
+assert r.status_code == 403 and r.json()["error"]["code"] == "ai_disabled", r.text[:200]
+step("assistant rejected in DEBUG (403 ai_disabled)", t)
+t = time.time(); s = cand.call("GET", f"/sessions/{sid}").json()
+assert ">= cutoff" in s["code"], "injected defect is not the cutoff comparison; repair by hand in the browser"
+cand.call("PUT", f"/sessions/{sid}/code", {"content": s["code"].replace(">= cutoff", "> cutoff"), "expected_revision": s["code_revision"]})
+step("manual repair saved", t)
 assert run("CHECK")["all_passed"]
 t = time.time(); cand.call("POST", f"/sessions/{sid}/submit", {"reflection": {"what_failed": "D1", "what_changed": "cutoff comparison", "regression_check": "D2"}})
 for _ in range(120):
@@ -98,7 +105,7 @@ for _ in range(120):
         break
     time.sleep(1)
 step(f"submit + scorecard: total {res['scorecard']['total']} ({res['status']})", t)
-print("  components:", {k: v["points"] for k, v in res["scorecard"]["components"].items()}, "| tokens used:", res["budget"]["consumed"])
+print("  components:", {k: v["points"] for k, v in res["scorecard"]["components"].items()}, "| prompts:", res.get("prompts"), "| tokens used:", res["budget"]["consumed"])
 ev = Api().login("evaluator@forgeiq.demo", os.environ["EVAL_PW"])
 t = time.time(); card = ev.call("POST", f"/review/sessions/{sid}/review", {"overrides": [], "comment": "hosted smoke"}).json(); step(f"evaluator confirm -> {card['status']} v{card['version']}", t)
 t = time.time(); x = ev.call("GET", f"/assessments/{a['id']}/export.xlsx"); assert x.content[:2] == b"PK"; step(f"xlsx export ({len(x.content)} bytes)", t)

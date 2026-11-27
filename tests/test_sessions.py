@@ -48,15 +48,17 @@ def test_admin_can_author_validate_and_publish_a_new_version(admin):
 
 
 def test_autosave_conflict_is_reported_not_overwritten(admin):
+    from conftest import to_debug
     _, cand, sid = started(admin)
-    r1 = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return 1\n", "expected_revision": 1})
-    assert r1.status_code == 200 and r1.json()["revision"] == 2
-    stale = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return 2\n", "expected_revision": 1})
+    rev = to_debug(cand, sid)["code_revision"]
+    r1 = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return 1\n", "expected_revision": rev})
+    assert r1.status_code == 200 and r1.json()["revision"] == rev + 1
+    stale = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return 2\n", "expected_revision": rev})
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "conflict"
-    assert stale.json()["error"]["server_revision"] == 2 and "return 1" in stale.json()["error"]["server_content"]
+    assert stale.json()["error"]["server_revision"] == rev + 1 and "return 1" in stale.json()["error"]["server_content"]
     assert "return 1" in cand.get(f"/api/sessions/{sid}").json()["code"]
-    same = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return 1\n", "expected_revision": 2})
-    assert same.json()["revision"] == 2   # identical content creates no new snapshot
+    same = cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(payload):\n    return 1\n", "expected_revision": rev + 1})
+    assert same.json()["revision"] == rev + 1   # identical content creates no new snapshot
 
 
 def test_deadline_freezes_last_server_accepted_code_and_ignores_late_ai_output(admin, monkeypatch):
@@ -80,7 +82,7 @@ def test_deadline_freezes_last_server_accepted_code_and_ignores_late_ai_output(a
         assert s.final_snapshot_id == frozen and s.current_snapshot_id == frozen
         final = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid, m.ExecutionRun.kind == "FINAL")).scalar_one()
         assert final.snapshot_id == frozen and final.passed_count == 10
-        assert db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == sid, m.TokenLedger.entry_type == "SETTLE")).scalar_one().consumed_delta > 0
+        assert db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == sid, m.TokenLedger.entry_type == "SETTLE")).scalars().all()[-1].consumed_delta > 0
     res = cand.get(f"/api/sessions/{sid}/result").json()
     assert res["status"] in ("REVIEW_REQUIRED", "COMPLETED") and res["scorecard"]["components"]["TEST_CASES"]["points"] == 30.0
     assert tasks.finalize(sid) is None and res["scorecard"]["total"] == cand.get(f"/api/sessions/{sid}/result").json()["scorecard"]["total"]
@@ -97,16 +99,15 @@ NO_CMP = '''def solve(payload):
 '''
 
 
-def test_unmutatable_solution_gets_disclosed_prepared_variant(admin, evaluator):
+def test_unmutatable_solution_goes_to_technical_review_not_a_different_exercise(admin, evaluator):
     _, cand, sid = started(admin)
     save(cand, sid, NO_CMP)
     assert run(cand, sid, "CHECK")["all_passed"]
     st = cand.post(f"/api/sessions/{sid}/debug/start").json()
-    assert st["stage"] == "DEBUG" and st["code_origin"] == "PREPARED_VARIANT" and st["debug"]["variant_label"] == "Prepared debug variant"
+    assert st["status"] == "INTERRUPTED" and st["debug_state"] == "UNAVAILABLE" and st["stage"] == "BUILD"
     ev = evaluator.get(f"/api/review/sessions/{sid}").json()
-    assert ev["mutation"]["fallback_type"] == "PREPARED_VARIANT" and ev["mutation"]["operator"] == "prepared_variant"
-    originals = [s for s in ev["snapshots"] if s["content"] == NO_CMP]
-    assert originals, "the candidate's own solution is preserved"
+    assert ev["mutation"] is None and ev["session"]["build_frozen_snapshot_id"]           # earned BUILD evidence is preserved
+    assert any(s["content"] == NO_CMP for s in ev["snapshots"])
 
 
 @pytest.mark.parametrize("form,frm,to", [
@@ -203,20 +204,20 @@ def test_malformed_model_grade_becomes_review_required_and_grading_is_not_charge
     assert evaluator.post(f"/api/review/sessions/{sid}/review", {"overrides": []}).status_code == 422
 
 
-def test_first_pass_success_can_earn_improvement_from_debug_round_via_unsent_draft(admin, evaluator):
+def test_first_pass_success_earns_improvement_through_the_unsent_build_note(admin, evaluator):
     _, cand, sid = started(admin)
     ask(cand, sid, VAGUE + " Follow the statement for all the rules.")
     apply_last(cand, sid)
-    assert run(cand, sid, "CHECK")["all_passed"]      # first attempt correct: no forced failure, no extra call needed
-    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
     run(cand, sid, "PUBLIC")
-    fixed = st["code"].replace(">= cutoff", "> cutoff")
-    cand.put(f"/api/sessions/{sid}/code", {"content": fixed, "expected_revision": st["code_revision"]})   # manual fix
-    calls_before = len(cand.get(f"/api/sessions/{sid}").json()["budget"]["history"])
-    assert cand.post(f"/api/sessions/{sid}/drafts", {"text": DEBUG_FIX}).status_code == 200
+    note = ("All public tests pass. No change needed; before submitting I would verify the exact cutoff boundary (settled_at_s == cutoff_s must be included), "
+            "duplicates counted once and that T10 sorts before T2. Keep the current behaviour unchanged and check P1 again.")
+    assert cand.post(f"/api/sessions/{sid}/drafts", {"text": note}).status_code == 200
+    assert run(cand, sid, "CHECK")["all_passed"]          # first attempt correct: no forced failure, no extra prompt
+    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    cand.put(f"/api/sessions/{sid}/code", {"content": st["code"].replace(">= cutoff", "> cutoff"), "expected_revision": st["code_revision"]})
     cand.post(f"/api/sessions/{sid}/submit", {})
     ev = evaluator.get(f"/api/review/sessions/{sid}").json()
-    assert len(ev["session"] and [e for e in ev["ledger"] if e["entry_type"] == "SETTLE"]) == calls_before == 1
+    assert ev["session"]["prompts"]["used"] == 1
     pi = ev["scorecard"]["components"]["PROMPT_IMPROVEMENT"]
-    assert pi["points"] >= 6 and "Draft, not sent" in pi["criteria"][0]["evidence"][0]["label"]
+    assert pi["points"] >= 5 and "Draft, not sent" in pi["criteria"][0]["evidence"][0]["label"]
     assert ev["scorecard"]["components"]["DEBUG_TEST_CASES"]["points"] == 20.0

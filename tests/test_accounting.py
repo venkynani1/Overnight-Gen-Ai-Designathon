@@ -131,8 +131,9 @@ def test_hints_are_deterministic_resource_guidance(admin):
     assert not any("seen" in x["text"] or "sorted(" in x["text"] for x in h)  # guidance only, no solutions
 
 
-def test_insufficient_budget_blocks_ai_but_not_editing_or_tests(admin):
-    _, cand, sid = started(admin, budget=1000)
+def test_prompt_allowance_is_a_count_not_a_token_quota(admin):
+    """All prompts stay usable whatever the token use; the next one is rejected server-side without a provider call."""
+    _, cand, sid = started(admin, budget=1000, prompts=3)   # a tiny internal token figure must NOT stop the candidate
     calls = []
 
     class Counting(ReplayProvider):
@@ -141,13 +142,36 @@ def test_insufficient_budget_blocks_ai_but_not_editing_or_tests(admin):
             yield from super().stream_completion(*a, **k)
 
     providers.set_provider_override(Counting())
+    for i in range(3):
+        r = ask(cand, sid, VAGUE + " " + "Please keep every earlier instruction in mind. " * 40)
+        assert r.status_code == 200 and r.json()["state"] == "COMPLETED", r.text
+    assert cand.get(f"/api/sessions/{sid}").json()["prompts"] == {"limit": 3, "used": 3, "pending": 0, "remaining": 0}
     r = ask(cand, sid, VAGUE)
-    assert r.status_code == 402 and r.json()["error"]["code"] == "budget_insufficient" and "Nothing was sent" in r.json()["error"]["message"]
-    assert calls == []
-    counts, bal = _ledger(sid)
-    assert counts == {} and bal["consumed"] == 0
-    assert save(cand, sid, "def solve(payload):\n    return {}\n").status_code == 200
+    assert r.status_code == 402 and r.json()["error"]["code"] == "prompts_exhausted" and len(calls) == 3
+    # applying a completed suggestion, the reflection note, tests and submission still work and cost nothing
+    apply_last(cand, sid)
     assert run(cand, sid, "PUBLIC")["status"] == "COMPLETED"
+    assert cand.post(f"/api/sessions/{sid}/drafts", {"text": "P1 fails on duplicates; I would ask to count each id once and re-check P1."}).status_code == 200
+    assert cand.post(f"/api/sessions/{sid}/drafts", {"text": "Revised note."}).status_code == 200      # replaces, still one note
+    for _ in range(3):
+        assert run(cand, sid, "CHECK")["status"] == "COMPLETED"                                        # no run-count quota
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["prompts"]["used"] == 3 and sum(1 for x in cand.get(f"/api/sessions/{sid}/messages").json() if x["kind"] == "DRAFT") == 1
+    assert cand.post(f"/api/sessions/{sid}/submit", {}).status_code == 200
+
+
+def test_last_prompt_cannot_be_reserved_twice_and_key_reuse_with_new_payload_is_rejected(admin, monkeypatch):
+    _, cand, sid = started(admin, prompts=1)
+    monkeypatch.setattr(api_mod, "enqueue", lambda *a: None)
+    results = []
+    ts = [threading.Thread(target=lambda i=i: results.append(ask(cand, sid, VAGUE, key=f"last-slot-{i:03d}").status_code)) for i in range(5)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(results) == [200, 402, 402, 402, 402]
+    assert cand.get(f"/api/sessions/{sid}").json()["prompts"] == {"limit": 1, "used": 0, "pending": 1, "remaining": 0}
+    winner = next(i for i in range(5) if ask(cand, sid, VAGUE, key=f"last-slot-{i:03d}").status_code == 200)   # same key + same payload: replay, no new deduction
+    r = ask(cand, sid, "a different prompt", key=f"last-slot-{winner:03d}")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "idempotency_mismatch"
 
 
 def test_warning_fires_at_threshold_and_meter_reconciles(admin):
@@ -182,6 +206,7 @@ def test_unknown_usage_is_pending_not_zero_and_known_pre_provider_failure_is_rel
     assert counts == {"RESERVE": 1} and bal["reserved"] == r["reserved"] > 0 and bal["consumed"] == 0   # held, not refunded
     hist = cand.get(f"/api/sessions/{sid}").json()["budget"]["history"]
     assert hist[0]["status"] == "pending reconciliation"
+    assert cand.get(f"/api/sessions/{sid}").json()["prompts"]["used"] == 1     # uncertain acceptance keeps the prompt counted; no automatic refund
     # explicit reasoned adjustment resolves it
     assert admin.post(f"/api/admin/requests/{r['id']}/reconcile", {"actual_processed_tokens": 640, "reason": "Provider console shows 640 tokens."}).status_code == 200
     counts, bal = _ledger(sid)
@@ -192,6 +217,7 @@ def test_unknown_usage_is_pending_not_zero_and_known_pre_provider_failure_is_rel
     assert r2["state"] == "FAILED_PRE_PROVIDER"
     counts, bal = _ledger(sid)
     assert counts["RELEASE"] == 1 and bal["reserved"] == 0 and bal["consumed"] == 640
+    assert cand.get(f"/api/sessions/{sid}").json()["prompts"]["used"] == 1     # confirmed pre-acceptance failure consumed no prompt
 
 
 class Overrun(ReplayProvider):
@@ -200,15 +226,14 @@ class Overrun(ReplayProvider):
         yield {"type": "final", "request_id": "r", "stop_reason": "end_turn", "usage": {"input_tokens": 9000, "output_tokens": 5000}}
 
 
-def test_overrun_is_recorded_and_stops_new_ai_calls(admin):
+def test_overrun_is_recorded_but_never_blocks_the_candidate(admin):
     _, cand, sid = started(admin)
     providers.set_provider_override(Overrun())
     assert ask(cand, sid, VAGUE).json()["processed_tokens"] == 14000
     _, bal = _ledger(sid)
     assert bal["consumed"] == 14000  # the actual amount, not the reservation
     providers.set_provider_override(None)
-    r = ask(cand, sid, REFINE)
-    assert r.status_code == 409 and r.json()["error"]["code"] == "ai_blocked"
+    assert ask(cand, sid, REFINE).status_code == 200      # token use never blocks a candidate; only the prompt count does
 
 
 def test_live_mode_without_credentials_is_a_setup_error_never_fixture_code(admin, monkeypatch):

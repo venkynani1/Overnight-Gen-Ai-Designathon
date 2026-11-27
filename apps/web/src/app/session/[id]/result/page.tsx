@@ -35,7 +35,7 @@ export default function Result() {
           <p className="mt-4 text-xs text-slate-500">{r.scorecard.note} Hidden test details and evaluator notes are not shown here.</p>
         </Card>
       )}
-      {r.budget && <p className="mt-4 text-sm text-slate-600">AI credits used: {r.budget.budget ? Math.round((1000 * r.budget.consumed) / r.budget.budget) / 10 : 0}% of your allocation (reported separately; not part of the score).</p>}
+      {r.prompts && <p className="mt-4 text-sm text-slate-600">Prompts used: {r.prompts.used} of {r.prompts.limit} (reported separately; not part of the score).</p>}
       <Link href="/candidate" className="mt-6 inline-block text-sm text-teal-800 underline">Back to my assessments</Link>
     </div>
   );

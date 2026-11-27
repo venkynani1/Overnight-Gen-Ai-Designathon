@@ -25,6 +25,10 @@ def test_full_assessment_journey(admin, evaluator):
     assert cand.get(f"/api/sessions/{sid}").json()["code_revision"] == 1  # nothing applied without the candidate
     applied = apply_last(cand, sid)
     assert applied["revision"] == 2
+    # BUILD is read-only: arbitrary client code and restores are rejected server-side
+    assert cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(p):\n    return 1\n", "expected_revision": 2}).json()["error"]["code"] == "build_read_only"
+    first = cand.get(f"/api/sessions/{sid}/snapshots").json()[0]
+    assert cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": first["id"], "expected_revision": 2}).json()["error"]["code"] == "restore_disabled"
     pub = run(cand, sid, "PUBLIC")
     by = {t["key"]: t for t in pub["public"]}
     assert by["P1"]["outcome"] == "FAIL" and by["P1"]["actual"]["count"] == 3 and by["P2"]["outcome"] == "PASS"
@@ -54,10 +58,18 @@ def test_full_assessment_journey(admin, evaluator):
     dbg = run(cand, sid, "PUBLIC")
     assert {t["key"]: t["outcome"] for t in dbg["public"]} == {"D1": "FAIL", "D2": "PASS"}
 
-    # debug and resubmit
-    assert ask(cand, sid, DEBUG_FIX).json()["state"] == "COMPLETED"
-    apply_last(cand, sid)
+    # DEBUG is manual: generation, application of BUILD artifacts and restore are all rejected; manual saves work
+    used = st["prompts"]["used"]
+    assert ask(cand, sid, DEBUG_FIX).json()["error"]["code"] == "ai_disabled"
+    art = [x for x in cand.get(f"/api/sessions/{sid}/messages").json() if x["role"] == "assistant" and x["code_artifact"]][-1]
+    assert cand.post(f"/api/sessions/{sid}/apply", {"message_id": art["id"], "expected_revision": st["code_revision"]}).json()["error"]["code"] == "ai_disabled"
+    good = [s for s in cand.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
+    assert cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]}).status_code == 403
+    assert cand.post(f"/api/sessions/{sid}/drafts", {"text": "late note"}).status_code == 409        # scored note is frozen
+    fixed = st["code"].replace(">= cutoff", "> cutoff")
+    assert cand.put(f"/api/sessions/{sid}/code", {"content": fixed, "expected_revision": st["code_revision"]}).status_code == 200
     assert run(cand, sid, "CHECK")["all_passed"]
+    assert cand.get(f"/api/sessions/{sid}").json()["prompts"]["used"] == used == 2      # tests, saves and rejected requests cost nothing
     r = cand.post(f"/api/sessions/{sid}/submit", {"reflection": {"what_failed": "D1", "what_changed": "cutoff comparison", "regression_check": "D2"}})
     assert r.status_code == 200
     res = cand.get(f"/api/sessions/{sid}/result").json()
@@ -131,17 +143,15 @@ def test_debug_failure_cannot_overwrite_frozen_build_score(admin, evaluator):
     assert card["components"]["DEBUG_TEST_CASES"]["criteria"][0]["state"] == "Debug attempted"
 
 
-def test_restore_is_a_legitimate_recorded_repair(admin, evaluator):
+def test_debug_cannot_be_solved_by_restoring_the_passing_version(admin, evaluator):
+    from conftest import to_debug
     aid, [(cand, sid)] = launch(admin)
     cand.post(f"/api/sessions/{sid}/start")
-    ask(cand, sid, VAGUE + " Follow the statement for all the rules.")
-    apply_last(cand, sid)
-    run(cand, sid, "CHECK")
-    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
+    st = to_debug(cand, sid)
     good = [s for s in cand.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
-    assert cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]}).status_code == 200
-    cand.post(f"/api/sessions/{sid}/submit", {})
-    ev = evaluator.get(f"/api/review/sessions/{sid}").json()
-    assert ev["scorecard"]["components"]["DEBUG_TEST_CASES"]["points"] == 20.0
-    assert any(i["type"] == "snapshot_restore" for i in ev["integrity"])
-    assert "not proof of independent diagnosis" in ev["scorecard"]["components"]["DEBUG_TEST_CASES"]["criteria"][0]["rationale"]
+    r = cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "restore_disabled"
+    assert "private_diff" not in cand.get(f"/api/sessions/{sid}").text and "recipe" not in cand.get(f"/api/sessions/{sid}").text
+    cand.post(f"/api/sessions/{sid}/submit", {})          # unrepaired: build stays 30, debug reflects the failing checks
+    card = evaluator.get(f"/api/review/sessions/{sid}").json()["scorecard"]["components"]
+    assert card["TEST_CASES"]["points"] == 30.0 and 0 < card["DEBUG_TEST_CASES"]["points"] < 20
