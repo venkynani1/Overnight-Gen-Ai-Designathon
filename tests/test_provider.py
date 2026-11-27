@@ -149,3 +149,19 @@ def test_test_mode_is_refused_on_hosted_deployments(monkeypatch):
     assert st["ready"] is False and st["state"] == "refused"
     with pytest.raises(ProviderConfigError):
         providers.default_provider_for_new_assessment()
+
+
+def test_a_second_model_can_score_prompts_and_both_models_are_checked(configured, monkeypatch):
+    from types import SimpleNamespace
+
+    from forgeiq import scoring
+    monkeypatch.setattr(get_settings(), "aicredits_eval_model", "openai/gpt-6-luna")
+    live = SimpleNamespace(provider="aicredits", model_id="anthropic/claude-haiku-5.5")
+    assert scoring.evaluator_model(live) == "openai/gpt-6-luna" and isinstance(scoring.get_grader(live), scoring.ClaudeGrader)
+    assert isinstance(scoring.get_grader(SimpleNamespace(provider="replay", model_id="replay-script-1")), scoring.HeuristicGrader)   # replay never claims a model score
+    monkeypatch.setattr(get_settings(), "aicredits_eval_model", "")
+    assert scoring.evaluator_model(live) == "anthropic/claude-haiku-5.5"
+    monkeypatch.setattr(get_settings(), "aicredits_eval_model", "openai/gpt-6-luna")
+    configured(lambda r: httpx.Response(200, json={"data": [{"id": "anthropic/claude-sonnet-5.5", "endpoints": ["/v1/chat/completions"]}], "balance": 5}))
+    checks = {c["check"]: c["ok"] for c in AICreditsProvider().verify_connection()["checks"]}
+    assert checks["model_available"] is True and checks["evaluator_model_available"] is False     # a missing evaluator model fails the check

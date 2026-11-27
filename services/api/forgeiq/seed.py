@@ -83,6 +83,13 @@ def seed_core(db, validate: bool = True, only: str | None = None) -> m.Organizat
         if not db.execute(select(m.User).where(m.User.email == email)).first():
             db.add(m.User(org_id=org.id, email=email, display_name=name, role=role, password_hash=hash_password(pw)))
     db.flush()
+    from .cost import CATALOGUE_PROFILES
+    for p in CATALOGUE_PROFILES:   # list prices so live usage gets a calculated cost instead of "cost unavailable"
+        if not db.get(m.PricingVersion, p["id"]):
+            db.add(m.PricingVersion(id=p["id"], provider="aicredits", model=p["model"], currency="INR", effective_date="2026-11-28",
+                                    input_per_mtok=float(p["input_per_mtok"]), output_per_mtok=float(p["output_per_mtok"]),
+                                    cache_read_per_mtok=float(p["cache_read_per_mtok"]), cache_write_per_mtok=float(p["cache_write_per_mtok"]),
+                                    is_synthetic=False, note=p["note"]))
     for path in sorted((FIXTURES / "challenges").glob("*.json")):
         if only is None or path.stem == only:   # hosted setup can load one challenge per request to stay inside time limits
             load_challenge(db, org, path, validate)

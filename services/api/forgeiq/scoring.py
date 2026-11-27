@@ -185,12 +185,20 @@ Improvement maxima: identify_failure 3, address_cause 3, focused_change 2, verif
 """
 
 
+def evaluator_model(sess: m.Session) -> str:
+    """The model that scores prompts. A second, independent model can be configured for the AICredits gateway."""
+    from .config import get_settings
+    return (get_settings().aicredits_eval_model or sess.model_id) if sess.provider == "aicredits" else sess.model_id
+
+
 class ClaudeGrader:
+    """Model evaluator (any live provider). Its output is schema- and evidence-validated before it can become a score."""
     source = "model_evaluator"
     auto_review_required = False
 
     def grade(self, db, sess, cv, ev) -> dict:
-        provider = get_provider(sess.provider, sess.model_id)
+        model = evaluator_model(sess)
+        provider = get_provider(sess.provider, model)
         v = provider.validate_configuration()
         if not v["ready"]:
             raise GraderError(v["reason"])
@@ -203,7 +211,7 @@ class ClaudeGrader:
                 "aggregate_outcomes": [{"component": c["component"], "state": c["state"]} for c in tc]}
         user = "<evidence>\n" + json.dumps(body, indent=1) + "\n</evidence>\nReturn the JSON object now."
         req = m.ModelRequest(session_id=sess.id, idempotency_key=f"grade:{hashlib.sha256(user.encode()).hexdigest()[:24]}",
-                             purpose="GRADING", provider=sess.provider, model=sess.model_id, state="STREAMING",
+                             purpose="GRADING", provider=sess.provider, model=model, state="STREAMING",
                              settings={"max_tokens": 1500, "evaluator_prompt_sha": hashlib.sha256(EVALUATOR_SYSTEM.encode()).hexdigest()[:16]})
         db.add(req)
         db.flush()
@@ -217,8 +225,11 @@ class ClaudeGrader:
         except Exception as e:
             req.state, req.error = "PENDING_RECONCILIATION", str(e)[:300]
             raise GraderError(f"Evaluator call failed: {type(e).__name__}") from e
+        if final is None:
+            req.state, req.error = "PENDING_RECONCILIATION", "stream ended without final usage"
+            raise GraderError("Evaluator stream ended early.")
         req.state = "COMPLETED"
-        ledger.record_platform_usage(db, sess.id, req, final["usage"], provider.normalize_usage(final["usage"]), provider.usage_source)
+        ledger.record_platform_usage(db, sess.id, req, final["usage"], provider.normalize_usage(final["usage"]), final.get("usage_source") or provider.usage_source)
         mm = re.search(r"\{.*\}", text, re.S)
         if not mm:
             raise GraderError("Evaluator returned no JSON object.")
@@ -226,13 +237,13 @@ class ClaudeGrader:
             out = json.loads(mm.group(0))
         except ValueError as e:
             raise GraderError("Evaluator returned malformed JSON.") from e
-        out["meta"] = {"evaluator": self.source, "model": sess.model_id, "request_id": req.id,
+        out["meta"] = {"evaluator": self.source, "model": model, "request_id": req.id,
                        "input_evidence_hash": hashlib.sha256(user.encode()).hexdigest()}
         return out
 
 
 def get_grader(sess: m.Session):
-    return ClaudeGrader() if sess.provider == "anthropic" else HeuristicGrader()
+    return ClaudeGrader() if sess.provider in ("anthropic", "aicredits") else HeuristicGrader()
 
 
 def validate_grade(out: dict, ev: dict) -> dict:

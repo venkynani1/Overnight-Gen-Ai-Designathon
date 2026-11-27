@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     ai_provider: str = "aicredits"            # "aicredits" (OpenAI-compatible gateway) or "anthropic"
     aicredits_api_key: str = ""
     aicredits_base_url: str = "https://api.aicredits.in/v1"
-    aicredits_model: str = ""                 # e.g. anthropic/claude-sonnet-5.5 (explicit provider/model form)
+    aicredits_model: str = ""                 # candidate assistant, e.g. anthropic/claude-haiku-5.5 (explicit provider/model form)
+    aicredits_eval_model: str = ""            # prompt-quality evaluator, e.g. openai/gpt-6-luna; empty = same model as the assistant
     ai_prompt_caching: bool = False           # sends the documented `cache: true` option; UNVERIFIED until a live check
     ai_stream_usage: bool = True              # ask for usage in the final stream chunk (OpenAI convention; unverified here)
     enable_javascript: bool = False           # JavaScript is parked until deterministic JS mutation exists

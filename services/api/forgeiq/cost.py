@@ -17,6 +17,17 @@ PLANNING_PROFILE = {"id": "planning-inr-10-50", "label": "Planning profile (illu
                     "input_per_mtok": "10", "output_per_mtok": "50", "cache_read_per_mtok": "1", "cache_write_per_mtok": "12.5",
                     "verified": False, "note": "Illustrative planning assumption from the project brief. Replace with the provider's published rate for the chosen model."}
 
+# Rates read from the public AICredits catalogue (GET /api/models, INR per-token fields) on 28 November 2026.
+# They are list prices at that moment, NOT reconciled with any bill. Cache-write rates are not listed, so the input rate is used.
+CATALOGUE_PROFILES = [
+    {"id": "aicredits-claude-haiku-5.5", "label": "Claude Haiku 5.5 via AICredits (candidate assistant)", "currency": "INR", "model": "anthropic/claude-haiku-5.5",
+     "input_per_mtok": "9.71464473", "output_per_mtok": "48.57322365", "cache_read_per_mtok": "0.971464473", "cache_write_per_mtok": "9.71464473",
+     "verified": False, "note": "AICredits catalogue list price on 28 Nov 2026 (USD 0.10 / 0.50 per million at the catalogue's exchange rate). Not reconciled with billing."},
+    {"id": "aicredits-gpt-6-luna", "label": "GPT-6 Luna via AICredits (prompt evaluator)", "currency": "INR", "model": "openai/gpt-6-luna",
+     "input_per_mtok": "9.71464473", "output_per_mtok": "48.57322365", "cache_read_per_mtok": "0.971464473", "cache_write_per_mtok": "9.71464473",
+     "verified": False, "note": "AICredits catalogue list price on 28 Nov 2026. Not reconciled with billing."},
+]
+
 # Every value below is an EDITABLE PLACEHOLDER so that no cost line is silently treated as free. They are not measurements.
 DEFAULT_ASSUMPTIONS = {
     "candidates": 1000, "attempts_per_candidate": 1, "avg_prompts": 20,

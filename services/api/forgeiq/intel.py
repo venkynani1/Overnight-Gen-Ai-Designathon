@@ -25,14 +25,14 @@ def audit(db, user, action: str, kind: str, ref: str, meta: dict):
     log.info("admin action=%s by=%s %s=%s %s", action, user.id, kind, ref, meta)
 
 ENV_VARS = [("AI_MODE", "live | replay | test"), ("AI_PROVIDER", "aicredits (default) or anthropic"), ("AICREDITS_API_KEY", "secret; set on the API service only"),
-            ("AICREDITS_BASE_URL", "default https://api.aicredits.in/v1"), ("AICREDITS_MODEL", "for example anthropic/claude-sonnet-5.5"),
+            ("AICREDITS_BASE_URL", "default https://api.aicredits.in/v1"), ("AICREDITS_MODEL", "candidate assistant model, e.g. anthropic/claude-haiku-5.5"), ("AICREDITS_EVAL_MODEL", "prompt-quality evaluator model, e.g. openai/gpt-6-luna (optional)"),
             ("AI_PROMPT_CACHING", "true to send the documented cache option; default false")]
 
 
 def _mask_ready() -> dict:
     s = get_settings()
     return {"AI_MODE": s.ai_mode, "AI_PROVIDER": s.ai_provider, "AICREDITS_API_KEY": "set" if s.aicredits_api_key else "missing",
-            "AICREDITS_BASE_URL": s.aicredits_base_url, "AICREDITS_MODEL": s.aicredits_model or "missing", "AI_PROMPT_CACHING": s.ai_prompt_caching}
+            "AICREDITS_BASE_URL": s.aicredits_base_url, "AICREDITS_MODEL": s.aicredits_model or "missing", "AICREDITS_EVAL_MODEL": s.aicredits_eval_model or "not set (the assistant model also scores prompts)", "AI_PROMPT_CACHING": s.ai_prompt_caching}
 
 
 @router.get("/api/admin/provider")
@@ -196,7 +196,7 @@ def _org_settings(db, org_id: str) -> m.OrgSettings:
 def _assumptions(db, org_id: str) -> dict:
     data = (_org_settings(db, org_id).data or {})
     return {"assumptions": {**costmod.DEFAULT_ASSUMPTIONS, **(data.get("assumptions") or {})},
-            "pricing_profiles": data.get("pricing_profiles") or [costmod.PLANNING_PROFILE]}
+            "pricing_profiles": data.get("pricing_profiles") or [costmod.PLANNING_PROFILE] + costmod.CATALOGUE_PROFILES}
 
 
 @router.get("/api/admin/cost/assumptions")

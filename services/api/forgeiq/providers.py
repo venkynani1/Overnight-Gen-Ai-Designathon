@@ -160,6 +160,7 @@ class AICreditsProvider:
         self.base = s.aicredits_base_url.rstrip("/")
         self.root = self.base[:-3] if self.base.endswith("/v1") else self.base
         self._timeout = s.ai_timeout_s
+        self.eval_model = s.aicredits_eval_model
         self.caching = bool(s.ai_prompt_caching) and "claude" in (self.model or "").lower()
         self.stream_usage = bool(s.ai_stream_usage)
 
@@ -206,10 +207,11 @@ class AICreditsProvider:
                     body = r.json() if r.status_code == 200 else {}
                     items = body.get("data", body) if isinstance(body, dict) else body
                     ids = {str(x.get("id")): x for x in items if isinstance(x, dict)} if isinstance(items, list) else {}
-                    found = ids.get(self.model)
-                    eps = (found or {}).get("endpoints")
-                    ok = found is not None and (not eps or "/v1/chat/completions" in eps)
-                    add("model_available", ok, f"{self.model!r} " + ("is listed" + ("" if ok else " but does not accept /v1/chat/completions") if found else f"is not in the catalogue of {len(ids)} models"))
+                    for label, mid in [("model_available", self.model)] + ([("evaluator_model_available", self.eval_model)] if self.eval_model and self.eval_model != self.model else []):
+                        found = ids.get(mid)
+                        eps = (found or {}).get("endpoints")
+                        ok = found is not None and (not eps or "/v1/chat/completions" in eps)
+                        add(label, ok, f"{mid!r} " + ("is listed" + ("" if ok else " but does not accept /v1/chat/completions") if found else f"is not in the catalogue of {len(ids)} models"))
                 except Exception as e:
                     add("model_available", False, f"GET /api/models failed: {type(e).__name__}")
                 if not self._key:
