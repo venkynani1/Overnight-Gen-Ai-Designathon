@@ -174,7 +174,7 @@ class ReplayProvider:
         input_tokens = char_estimate(system, messages)
         yield {"type": "start", "request_id": f"replay-{int(time.time()*1000)}", "usage": {"input_tokens": input_tokens, "output_tokens": 0}}
         sent = 0
-        delay = float(meta.get("delay", 0.03))
+        delay = float(meta.get("delay", 0.0 if get_settings().tasks_eager else 0.03))
         for i in range(0, len(text), 60):
             chunk = text[i:i + 60]
             sent += len(chunk)

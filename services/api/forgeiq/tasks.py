@@ -22,6 +22,8 @@ celery_app = Celery("forgeiq", broker=get_settings().redis_url)
 celery_app.conf.update(task_acks_late=True, worker_prefetch_multiplier=1, task_ignore_result=True,
                        broker_connection_retry_on_startup=True)
 INFRA_RETRIES = 3
+# Fewer, larger delta events when every event is a remote transaction (serverless/inline mode).
+FLUSH_CHARS, FLUSH_SECONDS = (900, 1.5) if get_settings().tasks_eager else (240, 0.25)
 
 
 def enqueue(name: str, *args):
@@ -135,7 +137,7 @@ def generate(request_id: str):
 
     def flush(force=False):
         nonlocal buf, last_flush
-        if buf and (force or len(buf) >= 240 or time.monotonic() - last_flush > 0.25):
+        if buf and (force or len(buf) >= FLUSH_CHARS or time.monotonic() - last_flush > FLUSH_SECONDS):
             with session_scope() as db:
                 emit(db, session_id, "ai.delta", {"request_id": request_id, "text": buf})
             buf, last_flush = "", time.monotonic()
@@ -148,6 +150,8 @@ def generate(request_id: str):
                 buf += ev["text"]
                 flush()
             elif ev["type"] in ("start", "usage"):
+                if ev["type"] == "usage" and get_settings().tasks_eager and time.monotonic() - last_flush < FLUSH_SECONDS:
+                    continue  # provisional figures are informational; skip some writes in inline mode
                 with session_scope() as db:
                     r = db.get(m.ModelRequest, request_id)
                     if ev.get("request_id"):

@@ -825,9 +825,13 @@ def status(probe: bool = False, ctx: Ctx = Depends(role("ADMIN")), db=Depends(ge
     out = {"database": {"ready": True}, "demo_mode": s.demo_mode, "ai_mode": s.ai_mode,
            "languages": [{"id": "python", "status": "ready"}, {"id": "javascript", "status": "not implemented"}, {"id": "java", "status": "not implemented"}]}
     try:
+        if s.tasks_eager:
+            raise LookupError
         import redis
         redis.Redis.from_url(s.redis_url, socket_timeout=2).ping()
         out["redis"] = {"ready": True}
+    except LookupError:
+        out["redis"] = {"ready": True, "reason": "Not used in this deployment: jobs run inline in the API (no separate worker)."}
     except Exception as e:
         out["redis"] = {"ready": False, "reason": f"{type(e).__name__}"}
     if s.ai_mode == "replay":
