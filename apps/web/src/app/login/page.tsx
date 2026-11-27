@@ -14,6 +14,8 @@ function Login() {
   const [token, setToken] = useState(params.get("join") || "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<"login" | "join" | null>(null);
+  const invited = !!params.get("join");   // arrived from an invitation link: show only the join step
+  const [staff, setStaff] = useState(false);
   const demo = useQuery({ queryKey: ["demo-accounts"], queryFn: () => api("/auth/demo-accounts") });
   useEffect(() => { qc.removeQueries({ queryKey: ["me"] }); }, [qc]);
 
@@ -35,6 +37,14 @@ function Login() {
         <p className="text-sm text-slate-600">AI-assisted coding assessments with evidence for every score.</p>
       </div>
       {err && <Alert tone="error" className="mb-4">{err}</Alert>}
+      {invited && !staff ? (
+        <Card className="mx-auto w-full max-w-md p-6 text-center">
+          <h1 className="text-lg font-semibold">You have been invited to an assessment</h1>
+          <p className="mt-2 text-sm text-slate-600">No account or password is needed. This link is personal and works once; press the button to open your instructions. The timer does not start yet.</p>
+          <form onSubmit={join} className="mt-5"><Button variant="primary" type="submit" busy={busy === "join"} className="w-full">Join assessment</Button></form>
+          <button type="button" className="mt-4 text-xs text-slate-500 underline" onClick={() => setStaff(true)}>Administrator or evaluator? Sign in instead</button>
+        </Card>
+      ) : (
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="p-5">
           <h1 className="mb-3 text-base font-semibold">Join an assessment</h1>
@@ -65,6 +75,7 @@ function Login() {
           )}
         </Card>
       </div>
+      )}
     </div>
   );
 }

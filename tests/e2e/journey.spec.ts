@@ -58,7 +58,9 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   const page = await candCtx.newPage();
   page.on("pageerror", (e) => console.log("PAGEERROR", e.message.slice(0, 400)));
   await page.goto(new URL(joinUrl).pathname + new URL(joinUrl).search);
-  await page.getByRole("button", { name: "Join" }).click();
+  await expect(page.getByText("You have been invited to an assessment")).toBeVisible();
+  await expect(page.getByLabel("Password")).toHaveCount(0);   // invited candidates never see the sign-in form
+  await page.getByRole("button", { name: "Join assessment" }).click();
   await expect(page.getByText("Score (100)")).toBeVisible();
   await expect(page.getByText(/scripted replay assistant/i).first()).toBeVisible();
   await shot(page, "03-preflight");
