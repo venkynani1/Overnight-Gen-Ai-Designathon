@@ -273,7 +273,8 @@ def analytics(profile: str | None = None, ctx: Ctx = Depends(role("ADMIN")), db=
     base = _assumptions(db, ctx.user.org_id)
     prof = next((p for p in base["pricing_profiles"] if p["id"] == profile), base["pricing_profiles"][0])
     sessions = db.execute(select(m.Session, m.Assessment.title).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
-                          .where(m.Assessment.org_id == ctx.user.org_id, m.Session.started_at.is_not(None))).all()
+                          .where(m.Assessment.org_id == ctx.user.org_id, m.Session.started_at.is_not(None),
+                                 ~(m.Assessment.is_synthetic & m.Assessment.archived_at.is_not(None)))).all()   # superseded synthetic cohorts are not reported
     ids = [s.id for s, _ in sessions]
     led = db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id.in_(ids), m.TokenLedger.entry_type == "SETTLE")).scalars().all() if ids else []
     by_sess: dict[str, list] = {}
