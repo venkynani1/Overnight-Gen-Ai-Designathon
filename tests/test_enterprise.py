@@ -44,7 +44,7 @@ def test_email_templates_placeholders_and_preview(admin):
     d = admin.get("/api/email-templates").json()
     default = next(t for t in d["templates"] if t["is_default"])
     assert {"candidate_name", "assessment_link", "assessment_deadline", "company_name"} <= set(d["placeholders"])
-    assert d["provider"]["ready"] is False and "No email provider is configured" in d["provider"]["reason"]
+    assert d["provider"]["ready"] is False and "No email provider is configured" in d["provider"]["reason"] and d["provider"]["missing"] == ["SMTP_USER", "SMTP_PASSWORD"]
     body = {"name": "Custom", "subject": "Hello {{candidate_name}} - {{assessment_name}}", "body": "Hi {{candidate_name}},\n\nLink:\n{{assessment_link}}\n\n{{unknown_field}} <script>alert(1)</script>",
             "support_contact": "talent@example.test", "footer": "Confidential - {{company_name}}"}
     pv = admin.post("/api/email-templates/preview", body).json()

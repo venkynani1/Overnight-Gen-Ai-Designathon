@@ -79,8 +79,10 @@ def provider_status() -> dict:
         return {"ready": True, "provider": "smtp", "from": s.email_from or s.smtp_user, "host": s.smtp_host}
     if s.resend_api_key and s.email_from:
         return {"ready": True, "provider": "resend", "from": s.email_from}
-    return {"ready": False, "provider": None,
-            "reason": "No email provider is configured (set SMTP_USER + SMTP_PASSWORD, or RESEND_API_KEY + EMAIL_FROM). Invitations are logged but not sent."}
+    missing = [k for k, v in (("SMTP_USER", s.smtp_user), ("SMTP_PASSWORD", s.smtp_password)) if not v]
+    return {"ready": False, "provider": None, "missing": missing,
+            "reason": f"No email provider is configured: {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set on the API service "
+                      "(or use RESEND_API_KEY + EMAIL_FROM). Invitations are logged but not sent."}
 
 
 def _send_smtp(inv: m.Invitation, rendered: dict, s) -> None:
