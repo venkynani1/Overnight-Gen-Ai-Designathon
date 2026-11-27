@@ -13,6 +13,7 @@ export default function Preflight() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["session", id], queryFn: () => api(`/sessions/${id}`) });
   const [agree, setAgree] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const s = q.data;
@@ -20,7 +21,9 @@ export default function Preflight() {
   if (!s) return q.error ? <Alert tone="error" className="m-6">{(q.error as Error).message}</Alert> : <Spinner />;
   const start = async () => {
     setBusy(true); setErr(null);
-    try { const r = await api(`/sessions/${id}/start`, { method: "POST" }); qc.setQueryData(["session", id], r); router.replace(`/session/${id}`); }
+    try {
+      if (s.proctoring?.enabled && s.proctoring.fullscreen) { try { await document.documentElement.requestFullscreen(); } catch { /* the workspace will prompt again */ } }
+      const r = await api(`/sessions/${id}/start`, { body: { consent } }); qc.setQueryData(["session", id], r); router.replace(`/session/${id}`); }
     catch (e) { setErr((e as ApiError).message); setBusy(false); }
   };
   const Row = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="grid grid-cols-3 gap-3 border-t border-slate-100 py-2.5 text-sm"><dt className="font-medium text-slate-700">{k}</dt><dd className="col-span-2 text-slate-800">{children}</dd></div>;
@@ -39,9 +42,23 @@ export default function Preflight() {
           <Row k="What is recorded">{s.policy.recorded} Kept for {s.policy.retention_days} days; visible to this organisation’s administrators and evaluators.</Row>
         </dl>
       </Card>
+      {s.proctoring?.enabled && (
+        <Card className="mt-4 border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+          <h2 className="font-semibold">This assessment is monitored</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {s.proctoring.tab_switch && <li>Leaving this browser tab or window is detected and counted.</li>}
+            {s.proctoring.fullscreen && <li>You must stay in full-screen mode; leaving it is counted.</li>}
+            {s.proctoring.paste && <li>Large pastes are counted. Only their size is recorded, never the content.</li>}
+            <li>You have {s.proctoring.max_warnings} warning(s). After that {s.proctoring.policy === "auto_submit" ? "your work is submitted automatically" : "your session is flagged for the evaluator"}.</li>
+            <li>No webcam, microphone or screen recording is used. These signals are review evidence and do not change your score.</li>
+          </ul>
+          <label className="mt-3 flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />I consent to this monitoring for the duration of the assessment.</label>
+        </Card>
+      )}
+      {s.deadline_to_start && <p className="mt-3 text-sm text-slate-600">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
       <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the rules, the budget definition and what is recorded.</label>
-      <div className="mt-4"><Button variant="primary" disabled={!agree} reason="Confirm that you have read the rules first" busy={busy} onClick={start}>Start assessment</Button></div>
+      <div className="mt-4"><Button variant="primary" disabled={!agree || (s.proctoring?.enabled && !consent)} reason={!agree ? "Confirm that you have read the rules first" : "Monitoring consent is required for this assessment"} busy={busy} onClick={start}>Start assessment</Button></div>
     </div>
   );
 }

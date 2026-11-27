@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, Check, CloudOff, Lightbulb, Loader2, Maximize2, Minimize2, Play, Send, ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, Loader2, Maximize2, Minimize2, Moon, Play, RotateCcw, Send, ShieldCheck, Sun, Wifi, WifiOff, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
@@ -15,6 +15,13 @@ const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai
   "run.queued", "run.completed", "build.passed", "stage.transitioning", "stage.changed", "deadline.expired", "session.submitted", "session.interrupted",
   "session.resumed", "score.ready", "review.updated", "prompt.draft_saved", "session.started"];
 const OUTCOME_TONE: Record<string, string> = { PASS: "teal", FAIL: "red", RUNTIME_ERROR: "red", TIMEOUT: "amber", OUTPUT_LIMIT: "amber", INVALID_OUTPUT: "red" };
+const TREE: { folder?: string; files?: string[]; file?: string }[] = [{ folder: "src", files: ["src/solution.py"] }, { folder: "tests", files: ["tests/public_tests.json"] }, { file: "README.md" }, { file: "assessment.json" }];
+// Module-level component: stable identity, so the explorer never remounts while typing.
+function FileRow({ path, depth, active, onOpen }: { path: string; depth?: boolean; active: boolean; onOpen: (p: string) => void }) {
+  const Icon = path.endsWith(".py") ? FileCode2 : path.endsWith(".json") ? FileJson : FileText;
+  return <button onClick={() => onOpen(path)} aria-current={active ? "true" : undefined} className={clsx("flex w-full items-center gap-1.5 py-0.5 pr-2 text-left", depth ? "pl-7" : "pl-3", active ? "bg-slate-700 text-white" : "text-slate-300 hover:bg-slate-800")}>
+    <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />{path.split("/").pop()}</button>;
+}
 const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI-generated (applied)", MANUAL: "Manual edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
 
 export default function Workspace() {
@@ -50,6 +57,12 @@ export default function Workspace() {
   const [focus, setFocus] = useState(false);
   const [pane, setPane] = useState<"task" | "code" | "ai">("code");
   const [widths, setWidths] = useState({ left: 340, right: 400 });
+  const [file, setFile] = useState("src/solution.py");
+  const [openFiles, setOpenFiles] = useState(["src/solution.py"]);
+  const [folders, setFolders] = useState<Record<string, boolean>>({ src: true, tests: true });
+  const [theme, setTheme] = useState("vs-dark");
+  const [resetOpen, setResetOpen] = useState(false);
+  const [needFullscreen, setNeedFullscreen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
   const chatEnd = useRef<HTMLDivElement>(null);
@@ -142,6 +155,26 @@ export default function Workspace() {
     return () => { window.removeEventListener("blur", blur); window.removeEventListener("focus", foc); };
   }, [active, id]);
 
+  // ---- proctoring (only when the administrator enabled it and the candidate consented)
+  const proctor = s?.proctoring;
+  const report = useCallback(async (type: string, meta: Record<string, any> = {}) => {
+    try {
+      const r = await api(`/sessions/${id}/integrity`, { body: { type, meta } });
+      if (r.action === "submitted") { router.replace(`/session/${id}/result`); return; }
+      if (r.violations) setNotice({ tone: r.action === "flagged" ? "error" : "warn", text: r.action === "flagged"
+        ? `Monitoring: warning limit exceeded (${r.violations}). This session has been flagged for the evaluator.`
+        : `Monitoring warning ${r.violations} of ${r.max_warnings}: stay in the assessment window${proctor?.fullscreen ? " and in full screen" : ""}.` });
+    } catch { /* offline: the event is not counted */ }
+  }, [id, router, proctor?.fullscreen]);
+  useEffect(() => {
+    if (!active || !proctor?.enabled) return;
+    const vis = () => { if (document.hidden && proctor.tab_switch) report("tab_hidden"); };
+    const fs = () => { const out = !document.fullscreenElement; setNeedFullscreen(out); if (out) report("fullscreen_exit"); };
+    document.addEventListener("visibilitychange", vis);
+    if (proctor.fullscreen) { document.addEventListener("fullscreenchange", fs); setNeedFullscreen(!document.fullscreenElement); }
+    return () => { document.removeEventListener("visibilitychange", vis); document.removeEventListener("fullscreenchange", fs); };
+  }, [active, proctor?.enabled, proctor?.tab_switch, proctor?.fullscreen, report]);
+
   // ---- AI request preview (free, deterministic)
   useEffect(() => {
     if (!active || prompt.trim().length < 4) { setPreview(null); return; }
@@ -207,6 +240,13 @@ export default function Workspace() {
     window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
   };
 
+  const openFile = (f: string) => { setOpenFiles((o) => (o.includes(f) ? o : [...o, f])); setFile(f); };
+  const virtual: Record<string, string> = s ? {
+    "README.md": s.challenge.statement_md,
+    "tests/public_tests.json": JSON.stringify(s.challenge.public_tests.map((t: any) => ({ id: t.key, name: t.name, input: t.input, expected: t.expected })), null, 2),
+    "assessment.json": JSON.stringify({ language: "python", runtime: s.runtime_label, entrypoint: "solve(payload)", stage: s.stage, limits: { cpu_seconds: 2, wall_seconds: 4, memory_mb: 256, network: "disabled" },
+      checks: { public_runs_left: s.quotas.public_runs.limit - s.quotas.public_runs.used, submission_checks_left: s.quotas.checks.limit - s.quotas.checks.used } }, null, 2),
+  } : {};
   if (!s || !loadedRef.current) return sq.error ? <Alert tone="error" className="m-6">{(sq.error as Error).message}</Alert> : <Spinner label="Loading workspace…" />;
   const b = s.budget;
   const low = remaining < 300;
@@ -237,10 +277,11 @@ export default function Workspace() {
         <Button size="sm" variant="primary" disabled={!active} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Submit…</Button>
       </header>
 
-      {(notice || conflict || s.status !== "ACTIVE") && (
+      {(notice || conflict || needFullscreen || s.status !== "ACTIVE") && (
         <div className="space-y-2 border-b border-slate-700 bg-slate-900 px-3 py-2">
           {s.status === "TRANSITIONING" && <Alert tone="info">Preparing the debug round: validating the injected defect against the debug tests…</Alert>}
           {s.status === "INTERRUPTED" && <Alert tone="warn" title="Session paused by the platform">{s.interruption_note}</Alert>}
+          {needFullscreen && active && <Alert tone="warn" title="Full-screen mode is required"><Button size="sm" className="mt-1" onClick={() => document.documentElement.requestFullscreen().catch(() => {})}>Return to full screen</Button></Alert>}
           {conflict && (
             <Alert tone="warn" title="A newer version of your code exists on the server">
               <div className="mt-1 flex flex-wrap gap-2">
@@ -295,18 +336,39 @@ export default function Workspace() {
         <section className={clsx("min-w-0 flex-1 flex-col lg:flex", pane === "code" ? "flex" : "hidden")} aria-label="Code and tests">
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
             <span className="rounded bg-slate-700 px-1.5 py-0.5 text-slate-200">{s.runtime_label || "Python"}</span>
-            <span className="text-slate-400">solution.py · {ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "edited"}</span>
+            <span className="text-slate-400">{ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "Edited"}</span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <label className="flex items-center gap-1 text-slate-400">Font<select aria-label="Editor font size" className="rounded bg-slate-700 px-1 py-0.5 text-slate-100" value={fontSize} onChange={(e) => setFontSize(+e.target.value)}>{[12, 13, 14, 16, 18].map((n) => <option key={n}>{n}</option>)}</select></label>
+              <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700" onClick={() => setTheme((t) => (t === "vs-dark" ? "light" : "vs-dark"))} title="Switch editor theme">{theme === "vs-dark" ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}Theme</button>
+              <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 disabled:opacity-40" disabled={!active} onClick={() => setResetOpen(true)} title="Reset to the starter code"><RotateCcw className="h-3.5 w-3.5" aria-hidden />Reset</button>
               <button className="hidden items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 lg:flex" onClick={() => setFocus((f) => !f)} aria-pressed={focus}>{focus ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{focus ? "Exit focus" : "Focus mode"}</button>
               <Button size="sm" disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("PUBLIC")}><Play className="h-3.5 w-3.5" aria-hidden />Run public tests</Button>
               <Button size="sm" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("CHECK")}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Check submission <span className="text-slate-500">({s.quotas.checks.limit - s.quotas.checks.used} left)</span></Button>
             </div>
           </div>
-          <div className="min-h-0 flex-[3]"><CodeEditor value={code} onChange={onEdit} readOnly={!active} fontSize={fontSize}
-            onLargePaste={(chars, lines) => api(`/sessions/${id}/integrity`, { body: { type: "large_paste", meta: { chars, lines, target: "editor" } } }).catch(() => {})} /></div>
+          <div className="flex min-h-0 flex-[3]">
+            <nav aria-label="Explorer" className="hidden w-48 shrink-0 overflow-auto border-r border-slate-700 bg-slate-900 py-2 text-[13px] md:block">
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Explorer</div>
+              {TREE.map((n) => n.folder ? (
+                <div key={n.folder}>
+                  <button className="flex w-full items-center gap-1 px-2 py-0.5 text-slate-300 hover:bg-slate-800" aria-expanded={!!folders[n.folder]} onClick={() => setFolders((f) => ({ ...f, [n.folder!]: !f[n.folder!] }))}>
+                    {folders[n.folder] ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}<Folder className="h-3.5 w-3.5 text-sky-400" aria-hidden />{n.folder}</button>
+                  {folders[n.folder] && n.files!.map((f) => <FileRow key={f} path={f} depth active={file === f} onOpen={openFile} />)}
+                </div>) : <FileRow key={n.file} path={n.file!} active={file === n.file} onOpen={openFile} />)}
+            </nav>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-700 bg-slate-900 text-[13px]">
+                {openFiles.map((f) => (
+                  <div key={f} role="tab" aria-selected={file === f} className={clsx("flex shrink-0 items-center gap-1.5 border-r border-slate-700 px-3 py-1.5", file === f ? "border-t-2 border-t-teal-400 bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200")}>
+                    <button onClick={() => setFile(f)}>{f.split("/").pop()}{f === "src/solution.py" && saveState !== "saved" ? " ●" : ""}</button>
+                    {f !== "src/solution.py" && <button aria-label={`Close ${f}`} onClick={() => { setOpenFiles((o) => o.filter((x) => x !== f)); if (file === f) setFile("src/solution.py"); }}><X className="h-3 w-3" /></button>}
+                  </div>))}
+                {file !== "src/solution.py" && <span className="ml-auto self-center px-3 text-[11px] text-slate-500">read-only</span>}
+              </div>
+              <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active} fontSize={fontSize}
+            onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language="python" path="src/solution.py" theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
           <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
-            <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Public tests" }, { id: "check", label: "Submission check" }, { id: "output", label: "Output" }, { id: "history", label: "Revisions" }]} />
+            <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "Submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
             <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
               {running && <div className="mb-2 flex items-center gap-2 text-slate-300"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Running in the isolated sandbox…</div>}
               {tab === "public" && (!lastPublic ? <p className="text-slate-400">No run yet in this stage. Run the public tests to see detailed feedback.</p> : lastPublic.infra_error ? <Alert tone="warn">{lastPublic.infra_error}</Alert> : (
@@ -386,7 +448,7 @@ export default function Workspace() {
               )}
               <label className="sr-only" htmlFor="prompt">Request to the assistant</label>
               <textarea id="prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active} maxLength={8000}
-                onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.length > 400) api(`/sessions/${id}/integrity`, { body: { type: "large_paste", meta: { chars: t.length, lines: t.split("\n").length, target: "prompt" } } }).catch(() => {}); }}
+                onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.length > 400) report("large_paste", { chars: t.length, lines: t.split("\n").length, target: "prompt" }); }}
                 onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && preview?.fits !== false) send(); }}
                 placeholder={active ? "Ask for a specific change, e.g. reference a failing public test…" : "The session is read-only."}
                 className="w-full resize-none rounded-md border border-slate-600 bg-slate-900 p-2 text-sm text-slate-100 placeholder:text-slate-500" />
@@ -427,6 +489,12 @@ export default function Workspace() {
           <DiffView before={code} after={diffMsg.code_artifact} />
           <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setDiffMsg(null)}>Cancel</Button><Button variant="primary" onClick={applyProposal}>Apply as new revision</Button></div>
         </>)}
+      </Dialog>
+
+      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title="Reset to the starter code?">
+        <p className="text-sm text-slate-700">Your current code is kept in the revision history, so you can restore it afterwards.</p>
+        <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setResetOpen(false)}>Cancel</Button>
+          <Button variant="danger" onClick={() => { const st0 = (nq.data || []).find((x) => x.origin === "STARTER"); setResetOpen(false); if (st0) restore(st0.id); }}>Reset code</Button></div>
       </Dialog>
 
       <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Submit your assessment?">

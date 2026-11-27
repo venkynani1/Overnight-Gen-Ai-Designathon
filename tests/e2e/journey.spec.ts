@@ -39,11 +39,15 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await expect(admin.getByText("Isolated runner (forge) — ready")).toBeVisible({ timeout: 60_000 });
   await shot(admin, "01-admin-overview");
   await admin.goto("/admin/assessments");
-  await admin.getByLabel("Assessment title").fill(title);
-  await admin.getByLabel("Challenge (published versions only)").selectOption({ label: "Payment Settlement Reconciliation — v1 (Python)" });
-  await admin.getByLabel("Token budget").fill("6000");
-  await admin.getByLabel("Warn at (%)").fill("25, 90");   // lower alert threshold configured BEFORE the session, as the runbook says
-  await admin.getByLabel("Candidate emails").fill(email);
+  await admin.getByLabel("Assessment name").fill(title);
+  await admin.getByLabel(/^Challenge/).selectOption({ label: "Payment Settlement Reconciliation — v1 (Python)" });
+  await admin.getByRole("button", { name: /Time, scoring and AI credits/ }).click();
+  await admin.getByRole("button", { name: /Compact/ }).click();
+  await admin.getByLabel("Warn candidates at (% of credits used)").fill("25, 90");   // lower alert threshold configured BEFORE the session
+  await admin.getByRole("button", { name: /Candidates and invitations/ }).click();
+  await admin.getByPlaceholder(/Priya Sharma/).fill(`E2E Candidate, ${email}`);
+  await admin.getByRole("button", { name: /Proctoring/ }).click();
+  await admin.getByLabel("Enable proctoring for this assessment").check();
   await admin.getByRole("button", { name: "Launch assessment" }).click();
   const joinUrl = (await admin.locator("div.font-mono.break-all").first().innerText()).trim();
   expect(joinUrl).toContain("/login?join=");
@@ -59,7 +63,10 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await expect(page.getByText(/scripted replay assistant/i).first()).toBeVisible();
   await shot(page, "03-preflight");
   await expect(page.getByRole("button", { name: "Start assessment" })).toBeDisabled();
-  await page.getByRole("checkbox").check();
+  await expect(page.getByText("This assessment is monitored")).toBeVisible();
+  await page.getByLabel(/I have read the rules/).check();
+  await expect(page.getByRole("button", { name: "Start assessment" })).toBeDisabled();   // monitoring consent is required too
+  await page.getByLabel(/I consent to this monitoring/).check();
   await page.getByRole("button", { name: "Start assessment" }).click();
   await expect(page.getByRole("timer")).toBeVisible();
   await expect(page.getByText("BUILD stage")).toBeVisible();
@@ -106,7 +113,10 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await applyLatest(page);
   await page.getByRole("button", { name: /Check submission/ }).click();
   await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
-  await page.getByRole("tab", { name: "Revisions" }).click();
+  await page.getByRole("navigation", { name: "Explorer" }).getByRole("button", { name: "public_tests.json" }).click();
+  await expect(page.getByText("read-only")).toBeVisible();
+  await page.getByRole("tab", { name: "solution.py" }).getByRole("button").first().click();
+  await page.getByRole("tab", { name: "Revision history" }).click();
   await expect(page.getByText("Debug defect injected by platform")).toBeVisible();
 
   // ---- submit (irreversible, confirmed)
@@ -129,7 +139,7 @@ test("admin launch → candidate prompt/apply/run/refine → debug → submit �
   await ev.getByRole("link", { name: "Open cohort" }).first().waitFor();
   await ev.locator("div.rounded-lg").filter({ hasText: title }).getByRole("link", { name: "Open cohort" }).click();
   await expect(ev.getByText("Correctness versus AI usage")).toBeVisible();
-  await ev.getByRole("link", { name: email.split("@")[0] }).click();
+  await ev.getByRole("link", { name: "E2E Candidate" }).click();
   await expect(ev.getByText("REVIEW REQUIRED").first()).toBeVisible();
   await ev.getByRole("button", { name: /Constraints \/ edge cases/ }).click();
   await ev.getByRole("button", { name: /Initial build prompt/ }).click();

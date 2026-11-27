@@ -19,7 +19,7 @@ export function useMe(roles?: string[]) {
 }
 
 const NAV: Record<string, { href: string; label: string }[]> = {
-  ADMIN: [{ href: "/admin", label: "Overview" }, { href: "/admin/challenges", label: "Challenges" }, { href: "/admin/assessments", label: "Assessments" }, { href: "/review", label: "Review & analytics" }],
+  ADMIN: [{ href: "/admin", label: "Overview" }, { href: "/admin/challenges", label: "Challenges" }, { href: "/admin/assessments", label: "Assessments" }, { href: "/admin/emails", label: "Email templates" }, { href: "/review", label: "Review & analytics" }],
   EVALUATOR: [{ href: "/review", label: "Review & analytics" }],
   CANDIDATE: [{ href: "/candidate", label: "My assessments" }],
 };

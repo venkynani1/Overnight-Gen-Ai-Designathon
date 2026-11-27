@@ -17,6 +17,12 @@ export default function AdminOverview() {
   const as = useQuery({ queryKey: ["assessments"], queryFn: () => api<any[]>("/assessments") });
   return (
     <Shell roles={["ADMIN"]} title="Overview" actions={<Link href="/admin/assessments"><Button variant="primary">Launch an assessment</Button></Link>}>
+      {ov.data?.stats && (
+        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">{[
+          ["Assessments", ov.data.stats.assessments_total, `${ov.data.stats.assessments_active} active`], ["Candidates invited", ov.data.stats.candidates_invited, `${ov.data.stats.candidates_started} started`],
+          ["Completion rate", ov.data.stats.completion_rate === null ? "—" : `${ov.data.stats.completion_rate}%`, "of those who started"], ["Average score", ov.data.stats.average_score ?? "—", "out of 100"],
+          ["Passed", ov.data.stats.passed, "at or above pass mark"], ["Below pass mark", ov.data.stats.failed, "scored candidates"]].map(([k, v, sub]) => (
+          <Card key={k as string} className="p-4"><div className="text-xs font-medium uppercase tracking-wide text-slate-500">{k}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{v as any}</div><div className="text-xs text-slate-500">{sub}</div></Card>))}</div>)}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-4 lg:col-span-2">
           <h2 className="mb-2 text-sm font-semibold">Assessments</h2>
@@ -46,7 +52,7 @@ export default function AdminOverview() {
           <h2 className="mb-2 text-sm font-semibold">Usage and cost by purpose</h2>
           {!ov.data ? <Spinner /> : (<>
             <div className="mb-3 flex flex-wrap gap-6 text-sm"><span><b className="tabular-nums">{ov.data.live_sessions}</b> live/replay sessions</span><span><b className="tabular-nums">{ov.data.synthetic_sessions}</b> synthetic sessions</span><span><b className="tabular-nums">{ov.data.pending_reconciliation}</b> requests pending reconciliation</span></div>
-            <table className="w-full max-w-2xl text-sm"><thead><tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500"><th className="py-1.5">Purpose</th><th>Requests</th><th>Processed tokens</th><th>Estimated cost</th></tr></thead>
+            <table className="w-full max-w-2xl text-sm"><thead><tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500"><th className="py-1.5">Purpose</th><th>Requests</th><th>Usage units (internal)</th><th>Estimated cost</th></tr></thead>
               <tbody>{ov.data.usage_by_purpose.map((u: any) => <tr key={u.purpose} className="border-b border-slate-100"><td className="py-1.5">{u.purpose === "WORKSPACE" ? "Candidate workspace (charged to budgets)" : `${u.purpose} (platform, not charged to candidates)`}</td><td className="tabular-nums">{u.requests}</td><td className="tabular-nums">{fmt(u.processed_tokens)}</td><td>{u.estimated_cost === null ? "Cost unavailable" : `≈ ${u.estimated_cost.toFixed(4)} (mixed pricing versions; estimate)`}</td></tr>)}</tbody></table>
             {ov.data.interrupted.length > 0 && <Alert tone="warn" className="mt-3" title="Interrupted sessions need a reviewed resume">{ov.data.interrupted.map((i: any) => <div key={i.session_id}><Link className="underline" href={`/review/session/${i.session_id}`}>{i.session_id.slice(0, 8)}</Link>: {i.note}</div>)}</Alert>}
           </>)}
