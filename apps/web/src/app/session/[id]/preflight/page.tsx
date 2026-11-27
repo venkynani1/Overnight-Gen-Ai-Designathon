@@ -58,7 +58,7 @@ export default function Preflight() {
           <Row k="BUILD stage">The code editor is read-only. You type prompts, review what the assistant proposes and press Apply. Pasting into the prompt box is switched off.</Row>
           <Row k="DEBUG stage">The assistant is off. The platform introduces a defect into your passing solution and you repair it by hand. The clock is paused while the defect is prepared.</Row>
           <Row k="AI use">The assistant is allowed in {Object.entries(s.challenge.ai_policy || {}).filter(([, v]) => v).map(([k]) => k).join(" and ")}. Using it is expected and is not penalised. It does not know the hidden tests.{s.mode === "REPLAY" && <b> This session uses a scripted replay assistant, not a live model.</b>}</Row>
-          <Row k="Tests">“Run public tests” shows full detail for public tests. “Check submission” runs the official suite and shows only how many hidden tests pass. You can run tests as often as you need within the time limit.</Row>
+          <Row k="Tests">“Run Tests” shows full detail for public tests. “Submit BUILD” runs every official test and shows only how many hidden tests pass. If all pass, DEBUG starts automatically; “Finish Assessment” ends the attempt. You can run tests as often as you need within the time limit.</Row>
           <Row k="Time and saving">The server keeps the time; reloading does not reset it. Code is saved automatically. {s.policy.expiry}</Row>
           <Row k="What is recorded">{s.policy.recorded} Kept for {s.policy.retention_days} days; visible to this organisation’s administrators and evaluators.</Row>
         </dl>

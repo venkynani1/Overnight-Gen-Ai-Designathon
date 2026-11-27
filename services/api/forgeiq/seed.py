@@ -120,7 +120,7 @@ def seed_synthetic(db, org: m.Organization) -> m.Assessment | None:
             tick[0] += 1
             return start + timedelta(minutes=minute, seconds=tick[0])
 
-        u = m.User(org_id=org.id, email=f"{c['id'].lower()}@synthetic.invalid", display_name=c["name"], role="CANDIDATE", is_synthetic=True)
+        u = m.User(org_id=org.id, email=f"{c['id'].lower()}-{doc['schema'].rsplit('/', 1)[-1]}@synthetic.invalid", display_name=c["name"], role="CANDIDATE", is_synthetic=True)
         db.add(u)
         db.flush()
         sess = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=cv.id, mode="SYNTHETIC", provider=doc["provider"],

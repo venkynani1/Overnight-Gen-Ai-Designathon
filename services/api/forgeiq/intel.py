@@ -252,6 +252,17 @@ def simulate(body: AssumptionsIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(
     return sim
 
 
+@router.post("/api/admin/benchmark/fixture-run")
+def benchmark_fixture(ctx: Ctx = Depends(role("ADMIN"))):
+    """Runs the benchmark harness with the labelled replay script (no provider call, no charge) and the REAL runner."""
+    from . import benchlab
+    from .runner import RunnerUnavailable
+    try:
+        return benchlab.run_all(check=benchlab.runner_check, mode="FIXTURE")
+    except RunnerUnavailable as e:
+        raise DomainError(503, "runner_unavailable", f"The isolated runner is not available: {e}")
+
+
 PROVENANCE = {"LIVE": "MEASURED provider usage (when the provider reported it), cost CALCULATED with the selected profile",
               "REPLAY": "ESTIMATED tokens from replay responses, cost CALCULATED with the selected profile",
               "TEST": "TEST fixtures", "SYNTHETIC": "SYNTHETIC authored fixtures, not measured"}

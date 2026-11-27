@@ -33,6 +33,7 @@ export function Badge({ tone = "slate", children, className, title }: { tone?: k
 
 export function ModeBadge({ mode }: { mode: string }) {
   if (mode === "LIVE") return <Badge tone="teal" title="Live AI provider">Live AI</Badge>;
+  if (mode === "TEST") return <Badge tone="red" title="Automated-test fixtures. Not a live model.">Test fixtures</Badge>;
   if (mode === "REPLAY") return <Badge tone="amber" title="Scripted replay assistant. Not a live model; token figures are estimates.">Replay — scripted assistant</Badge>;
   return <Badge tone="violet" title="Authored demonstration data, not measured sessions.">Synthetic demo data</Badge>;
 }

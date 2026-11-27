@@ -23,6 +23,30 @@ function FileRow({ path, depth, active, onOpen, label }: { path: string; depth?:
 }
 const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI suggestion applied", MANUAL: "Manual debug edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
 
+/** Advisory token analytics. Never blocks, never uses prompts, never changes marks. */
+function TokenIntel({ ti }: { ti: any }) {
+  const max = Math.max(1, ...ti.per_request.map((p: any) => p.processed));
+  return (
+    <div className="mt-2 space-y-2 rounded border border-slate-600 bg-slate-900 p-2 text-[11px] text-slate-300" data-testid="token-intel">
+      <div className="grid grid-cols-3 gap-2 text-center"><div><div className="text-sm font-semibold text-slate-100 tabular-nums">{ti.input_tokens.toLocaleString()}</div>input</div><div><div className="text-sm font-semibold text-slate-100 tabular-nums">{ti.output_tokens.toLocaleString()}</div>output</div><div><div className="text-sm font-semibold text-slate-100 tabular-nums">{ti.processed_tokens.toLocaleString()}</div>total tokens</div></div>
+      {ti.advisory_target ? (
+        <div><div className="flex justify-between"><span>Advisory target</span><span className="tabular-nums">{ti.processed_tokens.toLocaleString()} / {ti.advisory_target.toLocaleString()} ({ti.advisory_progress_percent}%)</span></div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded bg-slate-700"><div className={ti.advisory_progress_percent > 100 ? "h-full bg-amber-400" : "h-full bg-sky-400"} style={{ width: `${Math.min(100, ti.advisory_progress_percent)}%` }} /></div></div>
+      ) : <div className="text-slate-400">No advisory token target is set for this assessment.</div>}
+      {ti.per_request.length > 0 && (
+        <div><div className="mb-1 text-slate-400">Tokens per request (context sent + answer)</div>
+          <div className="flex h-12 items-end gap-1" role="img" aria-label="Tokens per request">{ti.per_request.map((p: any) => (
+            <div key={p.n} className="flex flex-1 flex-col justify-end" title={`Request ${p.n}: ${p.input.toLocaleString()} input + ${p.output.toLocaleString()} output`}>
+              <div className="rounded-t bg-orange-400" style={{ height: `${(44 * p.output) / max}px` }} /><div className="bg-sky-500" style={{ height: `${(44 * p.input) / max}px` }} /></div>))}</div>
+          <div className="mt-1 flex gap-3 text-slate-400"><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-sky-500" />context sent</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-400" />answer</span>{ti.figures_are_estimates && <span>· estimates</span>}</div></div>
+      )}
+      {ti.advisory_notes.map((n: string) => <div key={n} className="rounded border border-amber-500/60 bg-amber-950 p-1.5 text-amber-100">{n}</div>)}
+      <ul className="ml-4 list-disc text-slate-400">{ti.guidance.map((g: string) => <li key={g}>{g}</li>)}</ul>
+      <div className="text-slate-500">{ti.label}</div>
+    </div>
+  );
+}
+
 export default function Workspace() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -51,6 +75,9 @@ export default function Workspace() {
   const [tab, setTab] = useState<"public" | "check" | "output" | "history">("public");
   const [diffMsg, setDiffMsg] = useState<any>(null);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [buildOpen, setBuildOpen] = useState(false);
+  const [discarded, setDiscarded] = useState<string[]>([]);
+  const [showIntel, setShowIntel] = useState(false);
   const [reflection, setReflection] = useState({ what_failed: "", what_changed: "", regression_check: "" });
   const [fontSize, setFontSize] = useState(13);
   const [focus, setFocus] = useState(false);
@@ -232,11 +259,6 @@ export default function Workspace() {
     api(`/sessions/${id}/integrity`, { body: { type: kind, meta: { target: "prompt" } } }).catch(() => {});
     setNotice({ tone: "warn", text: "Pasting and dropping text into the prompt box is switched off. Please type your prompt." });
   };
-  const startDebug = async () => {
-    if (!(await save())) return;
-    try { forceLoad.current = true; await api(`/sessions/${id}/debug/start`, { method: "POST" }); qc.invalidateQueries({ queryKey: ["session", id] }); }
-    catch (e) { setNotice({ tone: "error", text: (e as ApiError).message }); }
-  };
   const submit = async () => {
     if (!(await save())) return;
     try { await api(`/sessions/${id}/submit`, { body: { reflection } }); router.replace(`/session/${id}/result`); }
@@ -290,12 +312,12 @@ export default function Workspace() {
         <span className={clsx("flex items-center gap-1 text-xs", conn === "live" ? "text-teal-300" : conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
           {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", live: "Live", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}
         </span>
-        <Button size="sm" variant="primary" disabled={!active} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Submit…</Button>
+        <Button size="sm" variant="primary" disabled={!active} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Finish Assessment…</Button>
       </header>
 
       {(notice || conflict || needFullscreen || s.status !== "ACTIVE") && (
         <div className="space-y-2 border-b border-slate-700 bg-slate-900 px-3 py-2">
-          {s.status === "TRANSITIONING" && <Alert tone="info">Preparing the debug round: validating the injected defect against the debug tests…</Alert>}
+          {s.status === "TRANSITIONING" && <Alert tone="ok" title="BUILD submitted — every official test passed">Your BUILD code, marks, prompts and verification note are now frozen. The platform is preparing the DEBUG stage (a small defect is being introduced and validated). The clock is paused while this happens.</Alert>}
           {s.status === "INTERRUPTED" && <Alert tone="warn" title="Session paused by the platform">{s.interruption_note}</Alert>}
           {needFullscreen && active && <Alert tone="warn" title="Full-screen mode is required"><Button size="sm" className="mt-1" onClick={() => document.documentElement.requestFullscreen().catch(() => {})}>Return to full screen</Button></Alert>}
           {conflict && (
@@ -321,11 +343,6 @@ export default function Workspace() {
               {s.stage === "DEBUG" && s.debug && (
                 <Alert tone="warn" title={`Debug round — ${s.debug.variant_label}`}>
                   {s.debug.note} Public test <b>{s.debug.public_failing_test}</b> currently fails.
-                </Alert>
-              )}
-              {s.stage === "BUILD" && s.build_passed && active && (
-                <Alert tone="ok" title="All build tests passed">
-                  Your build score is now frozen. <div className="mt-2"><Button size="sm" variant="primary" onClick={startDebug}>Enter the debug round</Button></div>
                 </Alert>
               )}
               <Markdown text={s.challenge.statement_md} />
@@ -358,8 +375,8 @@ export default function Workspace() {
               <label className="flex items-center gap-1 text-slate-400">Font<select aria-label="Editor font size" className="rounded bg-slate-700 px-1 py-0.5 text-slate-100" value={fontSize} onChange={(e) => setFontSize(+e.target.value)}>{[12, 13, 14, 16, 18].map((n) => <option key={n}>{n}</option>)}</select></label>
               <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700" onClick={() => setTheme((t) => (t === "vs-dark" ? "light" : "vs-dark"))} title="Switch editor theme">{theme === "vs-dark" ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}Theme</button>
               <button className="hidden items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 lg:flex" onClick={() => setFocus((f) => !f)} aria-pressed={focus}>{focus ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{focus ? "Exit focus" : "Focus mode"}</button>
-              <Button size="sm" disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("PUBLIC")}><Play className="h-3.5 w-3.5" aria-hidden />Run public tests</Button>
-              <Button size="sm" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("CHECK")}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Check submission</Button>
+              <Button size="sm" disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("PUBLIC")}><Play className="h-3.5 w-3.5" aria-hidden />Run Tests</Button>
+              {build && <Button size="sm" variant="primary" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => setBuildOpen(true)}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Submit BUILD</Button>}
             </div>
           </div>
           <div className="flex min-h-0 flex-[3]">
@@ -384,7 +401,7 @@ export default function Workspace() {
               <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active || build} fontSize={fontSize}
             onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={js ? "javascript" : "python"} path={`src/${mainName}`} theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
           <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
-            <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "Submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
+            <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "BUILD submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
             <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
               {running && <div className="mb-2 flex items-center gap-2 text-slate-300"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Running in the isolated sandbox…</div>}
               {tab === "public" && (!lastPublic ? <p className="text-slate-400">No run yet in this stage. Run the public tests to see detailed feedback.</p> : lastPublic.infra_error ? <Alert tone="warn">{lastPublic.infra_error}</Alert> : (
@@ -400,9 +417,9 @@ export default function Workspace() {
                   ))}
                 </ul>
               ))}
-              {tab === "check" && (!lastCheck ? <p className="text-slate-400">“Check submission” runs the full official {s.stage} suite. Hidden tests show only an aggregate count.</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
+              {tab === "check" && (!lastCheck ? <p className="text-slate-400">{build ? "“Submit BUILD” runs every official BUILD test. If any fail you keep working; if all pass, your BUILD is frozen and the DEBUG stage opens automatically." : "Your BUILD submission passed. Use Run Tests while you repair the code, then Finish Assessment."}</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2"><Badge tone={lastCheck.all_passed ? "teal" : "amber"}>{lastCheck.all_passed ? "✓ all official tests pass" : "✗ not all tests pass"}</Badge><span className="text-xs text-slate-400">code {lastCheck.code_sha} · {when(lastCheck.created_at)}</span></div>
+                  <div className="flex flex-wrap items-center gap-2"><Badge tone={lastCheck.all_passed ? "teal" : "amber"}>{lastCheck.all_passed ? "✓ all official tests pass" : "✗ not all tests pass — keep working and submit BUILD again"}</Badge><span className="text-xs text-slate-400">code {lastCheck.code_sha} · {when(lastCheck.created_at)}</span></div>
                   <p>Public: {lastCheck.public.filter((t: any) => t.outcome === "PASS").length} of {lastCheck.public.length} pass. Hidden: <b>{lastCheck.hidden_aggregate.passed} of {lastCheck.hidden_aggregate.total}</b> pass.</p>
                   <p className="text-xs text-slate-400">Hidden test inputs, outputs and errors are never shown. Use the statement’s rules to reason about what is missing.</p>
                 </div>
@@ -435,6 +452,8 @@ export default function Workspace() {
             <div className="border-b border-slate-700 p-3 text-xs">
               <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-slate-100">{pr.remaining} <span className="font-normal text-slate-400">prompts remaining</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.used + pr.pending} of ${pr.limit} prompts used`}><div className="h-full bg-teal-500" style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
+              <button className="mt-2 text-[11px] text-slate-300 underline" aria-expanded={showIntel} onClick={() => setShowIntel((v) => !v)}>{showIntel ? "Hide" : "Show"} Token Intelligence (advisory)</button>
+              {showIntel && s.token_intel && <TokenIntel ti={s.token_intel} />}
               {!build && <div role="note" className="mt-2 rounded border border-violet-400 bg-violet-950 p-2 text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
               {build && noPrompts && <div role="alert" className="mt-2 rounded border border-amber-400 bg-amber-950 p-2 text-amber-100">All {pr.limit} prompts are used. You can still apply a completed suggestion, run tests and submit.</div>}
             </div>
@@ -450,9 +469,13 @@ export default function Workspace() {
                 <div key={m.id} className="mr-6 rounded-lg bg-slate-700 p-2.5">
                   <div className="mb-1 text-[11px] text-slate-300">Assistant{m.evidence?.late ? " · arrived after time expired" : ""}</div>
                   <div className="whitespace-pre-wrap break-words">{m.text.replace(/```[\s\S]*?```/g, m.code_artifact ? "[proposed code — review below]" : "$&")}</div>
-                  {m.code_artifact && (m.applied_revision
+                  {m.evidence?.patch_error && <div className="mt-2 rounded border border-amber-500 bg-amber-950 p-1.5 text-xs text-amber-100">The assistant returned a patch that could not be applied safely ({m.evidence.patch_error}). Nothing was changed. You can ask again.</div>}
+                  {m.code_artifact && discarded.includes(m.id) && !m.applied_revision && <div className="mt-2 text-xs text-slate-400">Discarded. <button className="underline" onClick={() => setDiscarded((x) => x.filter((i) => i !== m.id))}>Undo</button></div>}
+                  {m.code_artifact && !(discarded.includes(m.id) && !m.applied_revision) && (m.applied_revision
                     ? <div className="mt-2 text-xs text-teal-300">✓ Applied as revision {m.applied_revision}</div>
                     : <Button size="sm" className="mt-2" disabled={!active || !build} reason={!build ? "Suggestions cannot be applied in the DEBUG stage" : "Session is not active"} onClick={() => setDiffMsg(m)}>Review diff &amp; apply</Button>)}
+                  {m.code_artifact && !m.applied_revision && !discarded.includes(m.id) && <button className="ml-2 mt-2 text-xs text-slate-300 underline" onClick={() => setDiscarded((x) => [...x, m.id])}>Discard</button>}
+                  {m.evidence?.response_mode === "PATCH" && m.code_artifact && <span className="ml-2 text-[11px] text-slate-400">focused patch</span>}
                 </div>
               ))}
               {(stream || s.active_request_id) && (
@@ -507,20 +530,29 @@ export default function Workspace() {
         {diffMsg && (<>
           <p className="mb-2 text-sm text-slate-600">Changes from your current code (revision {revRef.current}) to the assistant’s proposal. Nothing changes until you apply it.</p>
           <DiffView before={code} after={diffMsg.code_artifact} />
-          <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setDiffMsg(null)}>Cancel</Button><Button variant="primary" onClick={applyProposal}>Apply as new revision</Button></div>
+          <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setDiffMsg(null)}>Cancel</Button><Button onClick={() => { setDiscarded((x) => [...x, diffMsg.id]); setDiffMsg(null); }}>Discard</Button><Button variant="primary" onClick={applyProposal}>Apply as new revision</Button></div>
         </>)}
       </Dialog>
 
-      <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Submit your assessment?">
+      <Dialog open={buildOpen} onClose={() => setBuildOpen(false)} title="Submit BUILD?">
         <div className="space-y-3 text-sm text-slate-700">
-          <Alert tone="warn">This is final. Your current saved code (revision {revRef.current}) will be evaluated and the workspace becomes read-only.{s.stage === "BUILD" && !s.build_passed && " You have not passed the build tests yet, so the debug round will be marked as not reached."}{s.stage === "BUILD" && s.build_passed && " You have not entered the debug round; it will be marked as not reached."}</Alert>
+          <p>This runs every official BUILD test on your current code (revision {revRef.current}).</p>
+          <ul className="ml-5 list-disc space-y-1"><li>If any test fails, nothing is frozen and you keep working.</li><li>If all pass, your code, BUILD marks, prompts and verification note are frozen, and the DEBUG stage starts automatically: the assistant is switched off and you repair a defect by hand.</li></ul>
+          {!mq.data?.some((x: any) => x.kind === "DRAFT") && <p className="rounded bg-slate-50 p-2 text-xs text-slate-600">Optional: you have not saved a verification note. It cannot be added after BUILD passes.</p>}
+          <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setBuildOpen(false)}>Keep working</Button><Button variant="primary" onClick={() => { setBuildOpen(false); runTests("CHECK"); }}>Submit BUILD</Button></div>
+        </div>
+      </Dialog>
+
+      <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Finish the assessment?">
+        <div className="space-y-3 text-sm text-slate-700">
+          <Alert tone="warn">This is final. Your current saved code (revision {revRef.current}) will be evaluated and the workspace becomes read-only.{s.stage === "BUILD" && " Your BUILD has not passed yet, so the DEBUG stage will be marked as not reached. Use Submit BUILD first if you want to continue."}</Alert>
           {s.stage === "DEBUG" && (<>
             <p className="text-xs text-slate-500">Optional reflection. It is shown to evaluators and is <b>not scored</b>.</p>
             <Field label="What failed?"><input className={inputCls} value={reflection.what_failed} onChange={(e) => setReflection({ ...reflection, what_failed: e.target.value })} maxLength={1000} /></Field>
             <Field label="Which condition did you change?"><input className={inputCls} value={reflection.what_changed} onChange={(e) => setReflection({ ...reflection, what_changed: e.target.value })} maxLength={1000} /></Field>
             <Field label="Which regression check protects the fix?"><input className={inputCls} value={reflection.regression_check} onChange={(e) => setReflection({ ...reflection, regression_check: e.target.value })} maxLength={1000} /></Field>
           </>)}
-          <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setSubmitOpen(false)}>Keep working</Button><Button variant="danger" onClick={submit}>Submit final answer</Button></div>
+          <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setSubmitOpen(false)}>Keep working</Button><Button variant="danger" onClick={submit}>Finish and submit</Button></div>
         </div>
       </Dialog>
     </div>

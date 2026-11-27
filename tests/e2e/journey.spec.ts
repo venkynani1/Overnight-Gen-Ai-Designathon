@@ -40,9 +40,12 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await shot(admin, "01-admin-overview");
   await admin.goto("/admin/assessments");
   await admin.getByLabel("Assessment name").fill(title);
-  await admin.getByLabel(/^Challenge/).selectOption({ label: "Payment Settlement Reconciliation — v1" });
+  await expect(admin.getByLabel(/^Challenge/).locator("option", { hasText: "Payment Settlement Reconciliation" }).first()).toBeAttached();
+  const versions = await admin.getByLabel(/^Challenge/).locator("option").allInnerTexts();
+  await admin.getByLabel(/^Challenge/).selectOption({ label: versions.filter((v) => v.startsWith("Payment Settlement Reconciliation")).sort().pop()! });   // latest published version (15 BUILD tests)
   await admin.getByRole("button", { name: /Time, scoring and prompt allowance/ }).click();
   await admin.getByRole("button", { name: /40 prompts/ }).click();   // prompt allowance configured BEFORE the session
+  await admin.getByLabel("Advisory token target (optional)").fill("2000");
   await admin.getByRole("button", { name: /Candidates and invitations/ }).click();
   await admin.getByPlaceholder(/Priya Sharma/).fill(`E2E Candidate, ${email}`);
   await admin.getByRole("button", { name: /Proctoring/ }).click();
@@ -83,7 +86,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   // ---- prompt-driven generation, diff, apply, real execution
   await ask(page, "Write solve(payload) that sums settled events up to the cutoff and returns net_paise, count and transaction_ids.");
   await applyLatest(page);
-  await page.getByRole("button", { name: "Run public tests" }).click();
+  await page.getByRole("button", { name: "Run Tests", exact: true }).click();
   await expect(page.getByText("✗ fail").first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(/"count":3/).first()).toBeVisible();
   await shot(page, "04-workspace-failing-public-test");
@@ -110,15 +113,19 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(page.getByText("Verification note — not sent")).toBeVisible();
   await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 2 \/ 40/);   // the note used no prompt
   await shot(page, "06-prompt-count-and-note");
-  await page.getByRole("button", { name: /Check submission/ }).click();
-  await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText(/11 of 11/)).toBeVisible();
+  // ---- advisory Token Intelligence: past the target, still not blocked
+  await page.getByRole("button", { name: /Show Token Intelligence/ }).click();
+  await expect(page.getByTestId("token-intel")).toContainText("Advisory target");
+  await expect(page.getByTestId("token-intel")).toContainText(/does not block/);
+  await shot(page, "06b-token-intelligence");
 
-  // ---- reproducible bug injection and debugging
-  await page.getByRole("button", { name: "Enter the debug round" }).click();
-  await expect(page.getByText("DEBUG stage", { exact: true })).toBeVisible({ timeout: 90_000 });
+  // ---- Submit BUILD: one explicit action; on success the platform freezes BUILD, injects a validated defect and opens DEBUG by itself
+  await page.getByRole("button", { name: "Submit BUILD" }).click();
+  await page.getByRole("dialog", { name: "Submit BUILD?" }).getByRole("button", { name: "Submit BUILD" }).click();
+  await expect(page.getByText("DEBUG stage", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByRole("button", { name: "Submit BUILD" })).toHaveCount(0);
   await expect(page.getByText(/Debug round — Your accepted code with one injected defect/)).toBeVisible();
-  await page.getByRole("button", { name: "Run public tests" }).click();
+  await page.getByRole("button", { name: "Run Tests", exact: true }).click();
   await expect(page.getByText("✗ fail").first()).toBeVisible({ timeout: 60_000 });
   await shot(page, "07-debug-round");
   // the assistant is off: no prompt box, no Send, no Apply — the candidate repairs the code by hand
@@ -141,18 +148,20 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   });
   expect(edited).toBe(true);
   await expect(page.getByText(/Saved · rev/)).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: /Check submission/ }).click();
-  await expect(page.getByText("✓ all official tests pass")).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("button", { name: "Run Tests", exact: true }).click();
+  await expect(page.getByText("✓ pass")).toHaveCount(2, { timeout: 60_000 });
+  await expect(page.getByText("✗ fail")).toHaveCount(0);
   await page.getByRole("navigation", { name: "Explorer" }).getByRole("button", { name: "public_tests.json" }).click();
   await expect(page.getByText("read-only")).toBeVisible();
   await page.getByRole("tab", { name: "solution.py" }).getByRole("button").first().click();
   await page.getByRole("tab", { name: "Revision history" }).click();
-  await expect(page.getByText("Debug defect injected by platform")).toBeVisible();
+  await expect(page.getByText("Debug defect injected by platform").first()).toBeVisible();
+  await expect(page.getByText("Manual debug edit").first()).toBeVisible();
 
   // ---- submit (irreversible, confirmed)
-  await page.getByRole("button", { name: "Submit…" }).click();
+  await page.getByRole("button", { name: "Finish Assessment…" }).click();
   await page.getByLabel("What failed?").fill("D1: exact cutoff excluded");
-  await page.getByRole("button", { name: "Submit final answer" }).click();
+  await page.getByRole("button", { name: "Finish and submit" }).click();
   await expect(page.getByText("/ 100")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("30 / 30")).toBeVisible();
   await expect(page.getByText("20 / 20")).toBeVisible();
@@ -171,6 +180,22 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(ev.getByText("Correctness versus AI usage")).toBeVisible();
   await ev.getByRole("link", { name: "E2E Candidate" }).click();
   await expect(ev.getByText("REVIEW REQUIRED").first()).toBeVisible();
+  // ---- Evidence Replay: the whole attempt in order, from stored records
+  const replay = ev.getByRole("list", { name: "Evidence replay" });
+  await expect(replay).toContainText("Assessment started");
+  await expect(replay).toContainText("BUILD submission: 15 of 15 passed");
+  await expect(replay).toContainText("Validated bug injected — DEBUG begins");
+  await expect(replay).toContainText(/Manual DEBUG revision/);
+  await expect(replay).toContainText("Verification note saved (not sent)");
+  await shot(ev, "09a-evidence-replay");
+  // ---- Context Optimisation Inspector
+  await ev.getByRole("link", { name: "Open the Context Optimisation Inspector" }).click();
+  await expect(ev.getByRole("heading", { name: "Request construction" })).toBeVisible();
+  await expect(ev.getByText("Full-history baseline (not sent)")).toBeVisible();
+  await expect(ev.getByText(/Cache option not sent/)).toBeVisible();
+  await shot(ev, "09b-context-inspector");
+  await ev.getByRole("link", { name: "Back to the scorecard" }).click();
+  await expect(ev.getByText("REVIEW REQUIRED").first()).toBeVisible();
   await ev.getByRole("button", { name: /Constraints \/ edge cases/ }).click();
   await ev.getByRole("button", { name: /Initial build prompt/ }).click();
   await shot(ev, "09-evaluator-evidence");
@@ -181,7 +206,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(ev.getByText(/adjusted from/)).toBeVisible();
 
   await ev.goto("/review");
-  await ev.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort" }).getByRole("link", { name: "Open cohort" }).click();
+  await ev.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort v2" }).getByRole("link", { name: "Open cohort" }).click();
   await expect(ev.getByText("SYN-E (synthetic)")).toBeVisible();
   await expect(ev.getByText("SYNTHETIC demonstration fixtures")).toBeVisible();
   await ev.waitForTimeout(800);
@@ -191,7 +216,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   const file = path.join(SHOTS, "..", "sample-export-synthetic.xlsx");
   await download.saveAs(file);
   expect(fs.readFileSync(file).subarray(0, 2).toString()).toBe("PK");
-  await ev.getByRole("link", { name: "SYN-C (synthetic)" }).click();
+  await ev.getByRole("link", { name: "SYN-D (synthetic)" }).click();
   await ev.getByRole("button", { name: /Official DEBUG tests/ }).click();
   await ev.getByRole("button", { name: "Final debug evaluation" }).click();
   await ev.waitForTimeout(600);
@@ -202,7 +227,7 @@ test("narrow screens keep mandatory controls reachable", async ({ browser }) => 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });
   const page = await ctx.newPage();
   await login(page, "evaluator@forgeiq.demo", env.SEED_EVALUATOR_PASSWORD);
-  await page.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort" }).getByRole("link", { name: "Open cohort" }).click();
+  await page.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort v2" }).getByRole("link", { name: "Open cohort" }).click();
   await expect(page.getByRole("link", { name: /Export scorecards/ })).toBeVisible();
   await page.getByRole("link", { name: "SYN-A (synthetic)" }).click();
   await expect(page.getByText("/ 100").first()).toBeVisible();
@@ -223,4 +248,27 @@ test("dialog inputs accept continuous typing (regression: one-character bug)", a
   const slug = page.getByLabel("Slug");
   await slug.pressSequentially("typing-check", { delay: 15 });
   await expect(slug).toHaveValue("typing-check");
+});
+
+test("administrator: provider readiness without credentials, and the cost simulator", async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await login(page, "admin@forgeiq.demo", env.SEED_ADMIN_PASSWORD);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goto("/admin/provider");
+  await expect(page.getByRole("heading", { name: "Provider readiness checklist" })).toBeVisible();
+  await expect(page.getByText("REPLAY", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("AICREDITS_API_KEY", { exact: true })).toBeVisible();
+  await expect(page.getByText("missing").first()).toBeVisible();
+  await expect(page.getByText("Blocked only by credentials").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run one live generation" })).toBeDisabled();   // no paid request without a key and explicit authorisation
+  await shot(page, "13-provider-readiness");
+  await page.goto("/admin/cost");
+  await expect(page.getByText("No live provider usage yet")).toBeVisible();
+  await expect(page.getByTestId("sim-total")).toHaveText("₹18.06");
+  for (const [label, value] of [["Average prompts per attempt", "50"], ["Average input tokens per prompt", "1000"], ["Average output tokens per prompt", "340"]]) await page.getByLabel(label).fill(value);
+  await expect(page.getByText(/AI subtotal ₹1\.35 from 50,000 input and 17,000 output tokens/)).toBeVisible();   // the brief's first worked example
+  await expect(page.getByText("matches")).toHaveCount(4);
+  await page.getByRole("button", { name: "₹400" }).click();
+  await expect(page.getByText("₹400 per attempt")).toBeVisible();
+  await shot(page, "14-cost-intelligence");
 });

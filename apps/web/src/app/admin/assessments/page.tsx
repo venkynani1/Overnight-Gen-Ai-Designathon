@@ -44,7 +44,7 @@ export default function Assessments() {
   const tp = useQuery({ queryKey: ["email-templates"], queryFn: () => api("/email-templates") });
   const published = (ch.data || []).flatMap((c) => c.versions.filter((v: any) => v.status === "PUBLISHED").map((v: any) => ({ id: v.id, label: `${c.title} — v${v.version}`, languages: c.languages as string[] })));
   const [open, setOpen] = useState("general");
-  const [f, setF] = useState({ title: "", vid: "", minutes: 45, units: 15000, prompts: 50, warn: "70, 90", pass: 60, difficulty: "", skills: "", people: "", deadline: "", valid: 72, sendEmail: false, template: "", langs: ["python"] as string[],
+  const [f, setF] = useState({ title: "", vid: "", minutes: 45, units: 15000, prompts: 50, target: "", warn: "70, 90", pass: 60, difficulty: "", skills: "", people: "", deadline: "", valid: 72, sendEmail: false, template: "", langs: ["python"] as string[],
     proctor: { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" } });
   const [res, setRes] = useState<any>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState(""); const [showArchived, setShowArchived] = useState(false);
@@ -61,7 +61,7 @@ export default function Assessments() {
     if (!people.length) { setErr("Add at least one candidate email."); setOpen("candidates"); return; }
     setBusy(true);
     try {
-      const r = await api("/assessments", { body: { title: f.title, challenge_version_id: f.vid || published[0]?.id, time_limit_s: f.minutes * 60, token_budget: f.units, prompt_limit: f.prompts,
+      const r = await api("/assessments", { body: { title: f.title, challenge_version_id: f.vid || published[0]?.id, time_limit_s: f.minutes * 60, token_budget: f.units, prompt_limit: f.prompts, token_target: f.target ? +f.target : null,
         warn_thresholds: f.warn.split(",").map((x) => +x.trim() / 100).filter((x) => x > 0), pass_mark: f.pass, difficulty: f.difficulty || null,
         skill_tags: f.skills.split(",").map((x) => x.trim()).filter(Boolean), candidates: people, deadline_at: f.deadline ? new Date(f.deadline).toISOString() : null,
         invite_valid_hours: f.valid, send_email: f.sendEmail, template_id: f.template || null, proctoring: f.proctor, languages: f.langs } });
@@ -107,6 +107,7 @@ export default function Assessments() {
                     className={clsx("rounded-md border p-2.5 text-left text-sm", f.prompts === n ? "border-teal-700 bg-teal-50" : "border-slate-200 hover:bg-slate-50")}><span className="block font-medium">{n} prompts</span><span className="block text-xs text-slate-500">{n === 50 ? "default" : "preset"}</span></button>))}
                   <label className="rounded-md border border-slate-200 p-2 text-xs text-slate-500">Custom<input aria-label="Custom prompt allowance" className={inputCls + " mt-1"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></label></div>
                 <p className="mt-1.5 text-xs text-slate-500">One accepted request to the assistant = one prompt, whatever its size. Tests, applying a suggestion and the verification note are free. Token use and cost are tracked for you separately and never limit a candidate.</p></fieldset>
+              <Field label="Advisory token target (optional)" hint="Shown to candidates as guidance only. It never blocks prompting, never uses extra prompts and never changes marks."><input className={inputCls} type="number" min={1000} step={1000} placeholder="e.g. 60000" value={f.target} onChange={(e) => set({ target: e.target.value })} /></Field>
               <p className="rounded-md bg-slate-50 p-2.5 text-xs text-slate-600">Scoring is fixed at Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20, with partial credit per passed test.</p>
             </Section>
             <Section title="Candidates and invitations" summary={`${people.length} candidate(s)${f.sendEmail ? " · email invitations on" : ""}`} open={open === "candidates"} onToggle={() => tog("candidates")}>

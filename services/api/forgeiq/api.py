@@ -798,6 +798,10 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
         provider, model, mode = default_provider_for_new_assessment()
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
+    from .providers import REPLAY_SCRIPTS
+    if mode in ("REPLAY", "TEST") and cv.challenge.slug not in REPLAY_SCRIPTS:
+        raise DomainError(409, "no_replay_script", "Replay responses are authored only for Payment Settlement Reconciliation. "
+                          "This challenge is validated and ready, but it needs the live AI provider (AI_MODE=live) to be launched.")
     a = m.Assessment(languages=list(dict.fromkeys(body.languages)), prompt_limit=body.prompt_limit, token_target=body.token_target, org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
                      mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
                      warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id, pass_mark=body.pass_mark,

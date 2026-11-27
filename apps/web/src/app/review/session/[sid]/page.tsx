@@ -9,7 +9,7 @@ import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Field, inputCls, ModeBadge, Spinner, Tabs } from "@/components/ui";
 
 const LABEL: Record<string, string> = { PROMPT_QUALITY: "Prompt Quality", PROMPT_IMPROVEMENT: "Prompt Improvement", TEST_CASES: "Test Cases", DEBUG_TEST_CASES: "Debug Test Cases" };
-const ORIGIN: Record<string, string> = { STARTER: "Starter code", GENERATED: "AI-generated code applied by candidate", MANUAL: "Manual edit", MUTATED: "Platform-injected defect (debug round)", PREPARED_VARIANT: "Prepared debug variant (fallback)", RESTORED: "Restored earlier version" };
+const ORIGIN: Record<string, string> = { STARTER: "Starter code", GENERATED: "AI-generated code applied by candidate", MANUAL: "Manual DEBUG edit by the candidate", MUTATED: "Platform-injected defect (debug round)", PREPARED_VARIANT: "Prepared debug variant (fallback)", RESTORED: "Restored earlier version" };
 const SOURCE: Record<string, string> = { deterministic: "Deterministic (test results)", heuristic_replay: "Heuristic (replay mode) — needs review", model_evaluator: "Model evaluator — provisional", synthetic_fixture: "Synthetic fixture" };
 
 export default function ReviewSession() {
@@ -19,7 +19,7 @@ export default function ReviewSession() {
   const d = q.data;
   const [sel, setSel] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"timeline" | "tokens" | "events">("timeline");
+  const [tab, setTab] = useState<"replay" | "timeline" | "tokens" | "events">("replay");
   const [ov, setOv] = useState<Record<string, { points: string; reason: string }>>({});
   const [comment, setComment] = useState(""); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const refs = useRef<Record<string, HTMLElement | null>>({});
@@ -34,6 +34,39 @@ export default function ReviewSession() {
     ];
     return items.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
   }, [d]);
+  // Evidence Replay: the story of the attempt, built only from persisted events, messages, runs and code versions.
+  const replay = useMemo(() => {
+    if (!d) return [];
+    const out: { t: string; label: string; detail?: string; tone: string; focus?: string }[] = [];
+    const start = d.events.find((e: any) => e.type === "session.started");
+    if (start) out.push({ t: start.at, label: "Assessment started", tone: "slate" });
+    for (const it of timeline) {
+      if (it.kind === "message") {
+        const m = it.m;
+        if (m.role === "candidate" && m.kind === "DRAFT") out.push({ t: it.t, label: "Verification note saved (not sent)", detail: m.text.slice(0, 90), tone: "amber", focus: m.id });
+        else if (m.role === "candidate") out.push({ t: it.t, label: `Prompt ${m.stage === "BUILD" ? "" : "(" + m.stage + ")"}`.trim(), detail: m.text.slice(0, 90), tone: "blue", focus: m.id });
+        else out.push({ t: it.t, label: m.code_artifact ? "Generated response with code" : "Generated response", tone: "slate", focus: m.id });
+      } else if (it.kind === "snapshot") {
+        const o = it.s.origin;
+        if (o === "GENERATED") out.push({ t: it.t, label: `Applied generated code — revision ${it.s.revision}`, tone: "teal", focus: it.id });
+        else if (o === "MUTATED" || o === "PREPARED_VARIANT") out.push({ t: it.t, label: "Validated bug injected — DEBUG begins", detail: d.mutation ? `${d.mutation.operator}, public test ${d.mutation.public_failing_key} now fails` : undefined, tone: "violet", focus: "mutation" });
+        else if (o === "MANUAL") out.push({ t: it.t, label: `Manual DEBUG revision ${it.s.revision}`, tone: "violet", focus: it.id });
+      } else if (it.kind === "run") {
+        const r = it.r; const pass = r.passed_count === r.total_count && r.status === "COMPLETED";
+        const name = r.kind === "CHECK" ? (r.stage === "BUILD" ? "BUILD submission" : "Official DEBUG check") : r.kind === "FINAL" ? "Final evaluation" : "Test run";
+        out.push({ t: it.t, label: `${name}: ${r.status !== "COMPLETED" ? r.status.toLowerCase().replace(/_/g, " ") : `${r.passed_count} of ${r.total_count} passed`}`, tone: pass ? "teal" : "red", focus: it.id });
+      }
+    }
+    for (const e of d.events) {
+      if (e.type === "build.passed") out.push({ t: e.at, label: "BUILD frozen — marks, code and prompt evidence locked", tone: "teal" });
+      if (e.type === "session.submitted") out.push({ t: e.at, label: "Final submission", tone: "slate" });
+      if (e.type === "deadline.expired") out.push({ t: e.at, label: "Time expired — last saved code frozen", tone: "amber" });
+      if (e.type === "session.interrupted") out.push({ t: e.at, label: "Sent to technical review (platform could not prepare DEBUG)", tone: "red" });
+      if (e.type === "score.ready") out.push({ t: e.at, label: "Scorecard produced", tone: "slate" });
+      if (e.type === "review.updated") out.push({ t: e.at, label: `Review confirmed${e.payload?.by ? " by " + e.payload.by : ""}`, tone: "teal" });
+    }
+    return out.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+  }, [d, timeline]);
   useEffect(() => { if (focusId) { setTab("timeline"); setTimeout(() => refs.current[focusId]?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); } }, [focusId]);
 
   if (!d) return <Shell roles={["ADMIN", "EVALUATOR"]} title="Scorecard">{q.error ? <Alert tone="error">{(q.error as Error).message}</Alert> : <Spinner />}</Shell>;
@@ -120,8 +153,25 @@ export default function ReviewSession() {
 
         {/* -------- evidence -------- */}
         <Card className="xl:col-span-3">
-          <Tabs label="Evidence" value={tab} onChange={setTab} tabs={[{ id: "timeline", label: "Evidence timeline" }, { id: "tokens", label: "Token ledger & context" }, { id: "events", label: "Events & integrity" }]} />
+          <Tabs label="Evidence" value={tab} onChange={setTab} tabs={[{ id: "replay", label: "Evidence Replay" }, { id: "timeline", label: "Evidence detail" }, { id: "tokens", label: "Token ledger & context" }, { id: "events", label: "Events & integrity" }]} />
           <div className="max-h-[75vh] space-y-3 overflow-auto p-3">
+            {tab === "replay" && (
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500"><span>The attempt in order, from stored records only. Select a step to open its code version, prompt or test result. Selecting a score on the left opens its evidence.</span>
+                  <a className="text-teal-800 underline" href={`/review/session/${sid}/context`}>Open the Context Optimisation Inspector</a></div>
+                {!replay.length && <p className="text-sm text-slate-500">No recorded activity for this session yet.</p>}
+                <ol className="relative ml-2 space-y-2 border-l-2 border-slate-200 pl-4" aria-label="Evidence replay">
+                  {replay.map((r, i) => (
+                    <li key={i} className="relative">
+                      <span className={clsx("absolute -left-[1.45rem] top-1.5 h-3 w-3 rounded-full border-2 border-white", { teal: "bg-teal-600", red: "bg-red-600", blue: "bg-sky-600", violet: "bg-violet-600", amber: "bg-amber-500", slate: "bg-slate-400" }[r.tone])} aria-hidden />
+                      <button disabled={!r.focus} onClick={() => r.focus && setFocusId(r.focus)} className={clsx("w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-left text-sm", r.focus ? "hover:border-teal-600" : "cursor-default")}>
+                        <span className="font-medium">{r.label}</span><span className="ml-2 text-xs text-slate-500">{when(r.t)}</span>
+                        {r.detail && <div className="truncate text-xs text-slate-600">{r.detail}</div>}
+                      </button>
+                    </li>))}
+                </ol>
+              </div>
+            )}
             {tab === "timeline" && (<>
               {selected && <Alert tone="info">Showing evidence for <b>{LABEL[selected.component]} — {selected.dimension}</b>. Click an evidence link on the left to jump here.</Alert>}
               {timeline.map((it) => it.kind === "message" ? (

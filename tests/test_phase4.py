@@ -155,3 +155,23 @@ def test_fifty_prompts_then_the_fifty_first_is_rejected(admin, monkeypatch):
     assert r.status_code == 402 and r.json()["error"]["code"] == "prompts_exhausted"
     assert cand.get(f"/api/sessions/{sid}").json()["prompts"] == {"limit": 50, "used": 50, "pending": 0, "remaining": 0}
     assert run(cand, sid, "PUBLIC")["status"] == "COMPLETED"
+
+
+def test_benchmark_lab_fixture_run_is_labelled_and_invents_no_savings(admin):
+    r = admin.post("/api/admin/benchmark/fixture-run").json()
+    rows = {x["strategy"]: x for x in r["rows"]}
+    assert r["mode"] == "FIXTURE" and "FIXTURE RUN" in r["label"] and list(rows) == ["A", "B", "C", "D", "E"]
+    assert all(x["model_calls"] == 3 and x["correct"] and x["tests_total"] == 15 and x["error"] is None for x in rows.values())
+    assert len({x["output_tokens"] for x in rows.values()}) == 1                    # same scripted answers: no invented output saving
+    assert rows["A"]["input_vs_A_percent"] == 0 and rows["B"]["input_tokens"] < rows["A"]["input_tokens"]   # the real, constructed difference
+    assert rows["C"]["input_tokens"] > rows["B"]["input_tokens"]                    # the policy line costs input tokens, and that is reported
+    assert rows["D"]["patches_applied"] == rows["D"]["patches_failed"] == 0 and rows["D"]["input_tokens"] == rows["C"]["input_tokens"]   # patch mode is not forced on a short file
+    assert all(x["cache_read_tokens"] == 0 and x["cache_write_tokens"] == 0 for x in rows.values())        # no cache hit is claimed
+    from decimal import Decimal
+    assert Decimal(rows["A"]["ai_cost_inr"]) == cost.token_cost(rows["A"]["input_tokens"], rows["A"]["output_tokens"]).quantize(Decimal("0.0001"))
+
+
+def test_replay_mode_refuses_challenges_without_authored_responses_instead_of_failing_mid_session(admin):
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "api-usage-log")["versions"][0]["id"]
+    r = admin.post("/api/assessments", {"title": "no script", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700, "warn_thresholds": [0.7, 0.9], "candidate_emails": ["n@test.invalid"]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "no_replay_script" and "live AI provider" in r.json()["error"]["message"]
