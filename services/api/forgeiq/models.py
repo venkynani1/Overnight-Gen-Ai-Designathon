@@ -219,6 +219,13 @@ class Assessment(Base):
     warn_thresholds: Mapped[list] = mapped_column(J)
     retention_days: Mapped[int] = mapped_column(Integer, default=90)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    pass_mark: Mapped[float] = mapped_column(Float, default=60.0, server_default="60")
+    difficulty: Mapped[str | None] = mapped_column(String(20))
+    skill_tags: Mapped[list] = mapped_column(J, default=list, server_default="[]")
+    proctoring: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
+    deadline_at: Mapped[datetime | None] = ts()
+    invite_valid_hours: Mapped[int] = mapped_column(Integer, default=72, server_default="72")
+    archived_at: Mapped[datetime | None] = ts()
     created_by: Mapped[str | None] = fk("users.id")
     created_at: Mapped[datetime] = ts(default=now)
 
@@ -253,6 +260,38 @@ class Session(Base):
     ai_blocked_reason: Mapped[str | None] = mapped_column(String(200))
     reflection: Mapped[dict | None] = mapped_column(J)
     interruption_note: Mapped[str | None] = mapped_column(Text)
+    proctoring: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
+    consent_at: Mapped[datetime | None] = ts()
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class EmailTemplate(Base):
+    __tablename__ = "email_templates"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id", index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    support_contact: Mapped[str] = mapped_column(String(200), default="")
+    footer: Mapped[str] = mapped_column(Text, default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = ts(default=now)
+
+
+class Invitation(Base):
+    """Delivery log. status is SENT only when the provider accepted the message."""
+    __tablename__ = "invitations"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    assessment_id: Mapped[str] = fk("assessments.id", index=True)
+    email: Mapped[str] = mapped_column(String(200))
+    candidate_name: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(20))  # NOT_SENT | SENT | FAILED | NOT_CONFIGURED
+    provider: Mapped[str | None] = mapped_column(String(40))
+    provider_message_id: Mapped[str | None] = mapped_column(String(120))
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    sent_at: Mapped[datetime | None] = ts()
     created_at: Mapped[datetime] = ts(default=now)
 
 

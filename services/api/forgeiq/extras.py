@@ -1,0 +1,292 @@
+"""Assessment lifecycle, candidate invitations, email templates, proctoring enforcement and dashboard statistics."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from . import auth, mailer, service
+from . import models as m
+from .auth import Ctx, role
+from .config import get_settings
+from .db import get_db
+from .events import emit, integrity
+from .service import DomainError, utcnow
+
+router = APIRouter()
+VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste"}
+
+
+# ------------------------------------------------------------------ proctoring
+
+def violation_count(db, sess: m.Session) -> int:
+    p = sess.proctoring or {}
+    types = [t for t, key in VIOLATION_TYPES.items() if p.get(key)]
+    if not p.get("enabled") or not types:
+        return 0
+    return db.execute(select(func.count()).select_from(m.IntegrityEvent).where(
+        m.IntegrityEvent.session_id == sess.id, m.IntegrityEvent.type.in_(types))).scalar()
+
+
+def enforce_proctoring(db, sid: str, event_type: str) -> dict:
+    """Server-side warning threshold. Signals are review evidence; only the configured policy can end a session."""
+    sess = service.lock_session(db, sid)
+    p = sess.proctoring or {}
+    if not p.get("enabled") or not p.get(VIOLATION_TYPES.get(event_type, "")):
+        return {}
+    db.flush()
+    n, mx = violation_count(db, sess), int(p.get("max_warnings", 3))
+    out = {"violations": n, "max_warnings": mx, "action": "warned"}
+    if n > mx and sess.status == "ACTIVE":
+        if p.get("policy") == "auto_submit":
+            service.submit(db, sess, None)
+            integrity(db, sid, "proctoring_auto_submit", {"violations": n})
+            out["action"] = "submitted"
+        else:
+            out["action"] = "flagged"
+    return out
+
+
+# ------------------------------------------------------------------ candidates & invitations
+
+def _values(asm: m.Assessment, name: str, link: str) -> dict:
+    return {"candidate_name": name or "Candidate", "assessment_name": asm.title, "assessment_duration": f"{round(asm.time_limit_s / 60)} minutes",
+            "assessment_link": link, "assessment_deadline": asm.deadline_at.strftime("%d %b %Y, %H:%M UTC") if asm.deadline_at else "no fixed deadline"}
+
+
+def _template(db, ctx: Ctx, template_id: str | None) -> m.EmailTemplate:
+    if template_id:
+        t = db.get(m.EmailTemplate, template_id)
+        if t is None or t.org_id != ctx.user.org_id:
+            raise DomainError(404, "not_found", "Email template not found.")
+        return t
+    return mailer.ensure_default(db, ctx.user.org_id)
+
+
+def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_email: bool, template_id: str | None) -> list[dict]:
+    template = _template(db, ctx, template_id) if send_email else None
+    links, seen = [], set()
+    for p in people:
+        email = p["email"].lower().strip()
+        if not email or email in seen:
+            continue
+        seen.add(email)
+        u = db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none()
+        if u is None:
+            u = m.User(org_id=ctx.user.org_id, email=email, display_name=(p.get("name") or email.split("@")[0])[:200], role="CANDIDATE")
+            db.add(u)
+            db.flush()
+        elif u.role != "CANDIDATE" or u.org_id != ctx.user.org_id:
+            raise DomainError(422, "bad_candidate", f"{email} is not a candidate account in this organization.")
+        if db.execute(select(m.Session.id).where(m.Session.assessment_id == asm.id, m.Session.candidate_id == u.id)).first():
+            continue
+        s = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=asm.challenge_version_id, mode=asm.mode,
+                      provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
+                      time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {})
+        db.add(s)
+        db.flush()
+        tok = auth.new_join_token(db, s.id, hours=asm.invite_valid_hours)
+        url = f"{get_settings().public_url}/login?join={tok}"
+        inv = m.Invitation(session_id=s.id, assessment_id=asm.id, email=email, candidate_name=u.display_name, status="NOT_SENT")
+        db.add(inv)
+        if send_email:
+            mailer.send(inv, mailer.render(template, _values(asm, u.display_name, url)))
+        db.flush()
+        links.append({"email": email, "session_id": s.id, "join_token": tok, "join_url": url, "email_status": inv.status, "email_error": inv.error})
+    return links
+
+
+def _own(db, ctx: Ctx, aid: str) -> m.Assessment:
+    a = db.get(m.Assessment, aid)
+    if a is None or a.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Assessment not found.")
+    return a
+
+
+class PeopleIn(BaseModel):
+    candidates: list[dict] = Field(min_length=1, max_length=200)
+    send_email: bool = False
+    template_id: str | None = None
+
+
+@router.post("/api/assessments/{aid}/candidates")
+def add_more(aid: str, body: PeopleIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    a = _own(db, ctx, aid)
+    if a.archived_at or a.is_synthetic:
+        raise DomainError(409, "closed", "Candidates cannot be added to an archived or synthetic assessment.")
+    people = []
+    for c in body.candidates:
+        email = str(c.get("email", "")).strip()
+        if "@" not in email or len(email) > 200:
+            raise DomainError(422, "bad_email", f"'{email[:60]}' is not a valid email address.")
+        people.append({"email": email, "name": str(c.get("name", ""))[:200]})
+    links = add_candidates(db, ctx, a, people, body.send_email, body.template_id)
+    db.commit()
+    return {"sessions": links}
+
+
+@router.get("/api/assessments/{aid}/invitations")
+def invitations(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    a = _own(db, ctx, aid)
+    rows = db.execute(select(m.Invitation, m.Session).join(m.Session, m.Session.id == m.Invitation.session_id)
+                      .where(m.Invitation.assessment_id == a.id).order_by(m.Invitation.created_at)).all()
+    return {"provider": mailer.provider_status(),
+            "invitations": [{"id": i.id, "email": i.email, "name": i.candidate_name, "email_status": i.status, "error": i.error,
+                             "attempts": i.attempts, "sent_at": i.sent_at.isoformat() if i.sent_at else None,
+                             "participation": s.status, "session_id": s.id} for i, s in rows]}
+
+
+class ResendIn(BaseModel):
+    template_id: str | None = None
+
+
+@router.post("/api/invitations/{iid}/resend")
+def resend(iid: str, body: ResendIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Issues a fresh single-use link (older unused links for the session are revoked) and attempts delivery."""
+    inv = db.get(m.Invitation, iid)
+    if inv is None:
+        raise DomainError(404, "not_found", "Invitation not found.")
+    a = _own(db, ctx, inv.assessment_id)
+    sess = db.get(m.Session, inv.session_id)
+    if sess.status != "READY":
+        raise DomainError(409, "already_started", "This candidate has already started; a new invitation is not needed.")
+    for jt in db.execute(select(m.JoinToken).where(m.JoinToken.session_id == sess.id, m.JoinToken.used_at.is_(None))).scalars():
+        jt.used_at = utcnow()
+    tok = auth.new_join_token(db, sess.id, hours=a.invite_valid_hours)
+    url = f"{get_settings().public_url}/login?join={tok}"
+    mailer.send(inv, mailer.render(_template(db, ctx, body.template_id), _values(a, inv.candidate_name, url)))
+    db.commit()
+    return {"email_status": inv.status, "email_error": inv.error, "join_url": url}
+
+
+# ------------------------------------------------------------------ lifecycle
+
+@router.post("/api/assessments/{aid}/duplicate")
+def duplicate(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Copies the configuration (not the candidates). Add candidates to the copy afterwards."""
+    a = _own(db, ctx, aid)
+    if a.is_synthetic:
+        raise DomainError(409, "synthetic", "The synthetic demo cohort cannot be duplicated.")
+    c = m.Assessment(org_id=a.org_id, challenge_version_id=a.challenge_version_id, title=f"{a.title} (copy)"[:200], provider=a.provider,
+                     model_id=a.model_id, mode=a.mode, token_budget=a.token_budget, time_limit_s=a.time_limit_s,
+                     warn_thresholds=a.warn_thresholds, created_by=ctx.user.id, pass_mark=a.pass_mark, difficulty=a.difficulty,
+                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours)
+    db.add(c)
+    db.commit()
+    return {"id": c.id, "title": c.title}
+
+
+@router.post("/api/assessments/{aid}/archive")
+def archive(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Toggle. Archived assessments accept no new starts; sessions already in progress continue."""
+    a = _own(db, ctx, aid)
+    a.archived_at = None if a.archived_at else utcnow()
+    db.commit()
+    return {"archived": a.archived_at is not None}
+
+
+@router.delete("/api/assessments/{aid}")
+def delete(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Only assessments in which nobody has started can be deleted; anything with evidence must be archived instead."""
+    a = _own(db, ctx, aid)
+    ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id)).scalars().all()
+    if a.is_synthetic or any(s.status != "READY" for s in ss):
+        raise DomainError(409, "has_evidence", "Candidates have started this assessment, so it cannot be deleted. Archive it instead.")
+    for s in ss:
+        for model in (m.Invitation, m.JoinToken):
+            for row in db.execute(select(model).where(model.session_id == s.id)).scalars():
+                db.delete(row)
+        db.flush()
+        db.delete(s)
+    db.flush()
+    db.delete(a)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.get("/api/challenge-versions/{vid}/preview")
+def preview(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Exactly what a candidate is given: statement, starter code and PUBLIC tests only."""
+    cv = db.get(m.ChallengeVersion, vid)
+    if cv is None or cv.challenge.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Challenge version not found.")
+    return {"title": cv.challenge.title, "version": cv.version, "status": cv.status, "language": cv.language, "statement_md": cv.statement_md,
+            "starter_code": cv.starter_code, "time_limit_s": cv.time_limit_s,
+            "public_tests": [{"suite": t.suite, "key": t.key, "name": t.name, "input": t.input, "expected": t.expected}
+                             for t in cv.tests if t.visibility == "PUBLIC"],
+            "hidden_counts": {su: sum(1 for t in cv.tests if t.suite == su and t.visibility == "HIDDEN") for su in ("BUILD", "DEBUG")}}
+
+
+# ------------------------------------------------------------------ email templates
+
+class TemplateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    subject: str = Field(min_length=3, max_length=300)
+    body: str = Field(min_length=10, max_length=10000)
+    support_contact: str = Field(default="", max_length=200)
+    footer: str = Field(default="", max_length=2000)
+
+
+def _tview(t: m.EmailTemplate) -> dict:
+    return {"id": t.id, "name": t.name, "subject": t.subject, "body": t.body, "support_contact": t.support_contact, "footer": t.footer,
+            "is_default": t.is_default, "updated_at": t.updated_at.isoformat()}
+
+
+@router.get("/api/email-templates")
+def templates(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    mailer.ensure_default(db, ctx.user.org_id)
+    db.commit()
+    ts = db.execute(select(m.EmailTemplate).where(m.EmailTemplate.org_id == ctx.user.org_id).order_by(m.EmailTemplate.is_default.desc(), m.EmailTemplate.name)).scalars()
+    return {"templates": [_tview(t) for t in ts], "placeholders": mailer.PLACEHOLDERS, "provider": mailer.provider_status()}
+
+
+@router.post("/api/email-templates")
+def create_template(body: TemplateIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    t = m.EmailTemplate(org_id=ctx.user.org_id, **body.model_dump())
+    db.add(t)
+    db.commit()
+    return _tview(t)
+
+
+@router.put("/api/email-templates/{tid}")
+def update_template(tid: str, body: TemplateIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    t = _template(db, ctx, tid)
+    for k, v in body.model_dump().items():
+        setattr(t, k, v)
+    t.updated_at = utcnow()
+    db.commit()
+    return _tview(t)
+
+
+@router.delete("/api/email-templates/{tid}")
+def delete_template(tid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    t = _template(db, ctx, tid)
+    if t.is_default:
+        raise DomainError(409, "default_template", "The default template can be edited but not deleted.")
+    db.delete(t)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/api/email-templates/preview")
+def preview_template(body: TemplateIn, ctx: Ctx = Depends(role("ADMIN"))):
+    sample = {"candidate_name": "Priya Sharma", "assessment_name": "Backend Engineer Assessment", "assessment_duration": "45 minutes",
+              "assessment_link": f"{get_settings().public_url}/login?join=SAMPLE-LINK", "assessment_deadline": "30 Nov 2026, 18:00 UTC"}
+    return mailer.render(body.model_dump(), sample)
+
+
+# ------------------------------------------------------------------ dashboard
+
+def dashboard_stats(db, org_id: str) -> dict:
+    asms = db.execute(select(m.Assessment).where(m.Assessment.org_id == org_id, m.Assessment.is_synthetic.is_(False))).scalars().all()
+    by_id = {a.id: a for a in asms}
+    ss = db.execute(select(m.Session).where(m.Session.assessment_id.in_(list(by_id) or [""]))).scalars().all()
+    cards = dict(db.execute(select(m.Scorecard.session_id, m.Scorecard.total).where(m.Scorecard.is_current, m.Scorecard.session_id.in_([s.id for s in ss] or [""]))).all())
+    started = [s for s in ss if s.status != "READY"]
+    done = [s for s in ss if s.id in cards]
+    passed = sum(1 for s in done if cards[s.id] >= by_id[s.assessment_id].pass_mark)
+    return {"assessments_total": len(asms), "assessments_active": sum(1 for a in asms if a.archived_at is None),
+            "candidates_invited": len(ss), "candidates_started": len(started), "candidates_scored": len(done),
+            "completion_rate": round(100 * len(done) / len(started), 1) if started else None,
+            "passed": passed, "failed": len(done) - passed, "average_score": round(sum(cards.values()) / len(cards), 1) if cards else None,
+            "note": "Excludes the synthetic demo cohort. Pass/fail uses each assessment's pass mark."}

@@ -69,7 +69,15 @@ def setup(request: Request):
     from .seed import seed_core, seed_synthetic
     buf = io.StringIO()
     Base.metadata.create_all(engine())
+    from sqlalchemy import text as _text
+
+    from .schema_updates import STATEMENTS
+    with engine().begin() as conn:
+        for stmt in STATEMENTS:
+            conn.execute(_text(stmt))
     step = request.query_params.get("step", "all")
+    if step == "schema":
+        return {"ok": True, "log": [f"applied {len(STATEMENTS)} idempotent schema statements"]}
     with redirect_stdout(buf), session_scope() as db:
         from sqlalchemy import select as _sel
         org = db.execute(_sel(m.Organization).where(m.Organization.name == "ForgeIQ Demo Org")).scalar_one_or_none()
@@ -188,6 +196,8 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "active_request_id": active_req.id if active_req else None,
         "interruption_note": sess.interruption_note if staff else ("The platform interrupted this session. Your time is not being penalised; an administrator will resume it." if sess.status == "INTERRUPTED" else None),
         "last_event_seq": sess.event_seq,
+        "proctoring": {**(sess.proctoring or {}), "violations": __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)} if (sess.proctoring or {}).get("enabled") else {"enabled": False},
+        "deadline_to_start": asm.deadline_at.isoformat() if asm.deadline_at else None,
         "policy": {"expiry": "At expiry the last version saved to the server before the deadline is submitted. Later local edits and late AI answers are not accepted.",
                    "retention_days": asm.retention_days,
                    "recorded": "Prompts, AI answers, code versions, test runs, token usage and workspace events (focus changes, large pastes, restores) are recorded for evaluators. No webcam, microphone or clipboard capture."},
@@ -215,11 +225,25 @@ def get_session(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
     return session_state(db, sess, staff=ctx.user.role != "CANDIDATE")
 
 
+class StartIn(BaseModel):
+    consent: bool = False
+
+
 @app.post("/api/sessions/{sid}/start")
-def start(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     authorize_session(db, ctx, sid)
     sess = service.lock_session(db, sid)
     if sess.status == "READY":
+        asm = db.get(m.Assessment, sess.assessment_id)
+        if asm.archived_at is not None:
+            raise DomainError(409, "archived", "This assessment has been closed by the administrator.")
+        if asm.deadline_at is not None and utcnow() > asm.deadline_at:
+            raise DomainError(409, "deadline_passed", "The deadline for starting this assessment has passed.")
+        if (sess.proctoring or {}).get("enabled"):
+            if not (body and body.consent):
+                raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
+            sess.consent_at = utcnow()
+            integrity(db, sid, "proctoring_consent", {"monitors": ",".join(k for k in ("tab_switch", "fullscreen", "paste") if sess.proctoring.get(k))})
         rv = get_runner().validate()
         if not rv.get("ready"):
             raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
@@ -431,7 +455,7 @@ def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=D
 
 
 class IntegrityIn(BaseModel):
-    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect)$")
+    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit)$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -442,8 +466,12 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     auth.rate_limit(db, f"integrity:{sid}", 120, 60)
     meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target") and isinstance(v, (int, str)) and len(str(v)) < 40}
     integrity(db, sid, body.type, meta)
+    from .extras import enforce_proctoring
+    out = enforce_proctoring(db, sid, body.type)
     db.commit()
-    return {"ok": True}
+    if out.get("action") == "submitted":
+        enqueue("finalize", sid)
+    return {"ok": True, **out}
 
 
 def _events_after(sid: str, after: int, limit: int = 200) -> list[dict]:
@@ -682,51 +710,73 @@ def new_version(cid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
 
 # ============================================================ admin: assessments & operations
 
+class CandidateIn(BaseModel):
+    email: str = Field(min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    name: str = Field(default="", max_length=200)
+
+
+class ProctoringIn(BaseModel):
+    enabled: bool = False
+    tab_switch: bool = True
+    fullscreen: bool = False
+    paste: bool = True
+    max_warnings: int = Field(default=3, ge=1, le=50)
+    policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
+
+
 class AssessmentIn(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     challenge_version_id: str
     token_budget: int = Field(ge=1000, le=500_000)
     time_limit_s: int = Field(ge=300, le=4 * 3600)
     warn_thresholds: list[float] = Field(min_length=1, max_length=3)
-    candidate_emails: list[str] = Field(min_length=1, max_length=50)
+    candidate_emails: list[str] = Field(default_factory=list, max_length=200)
+    candidates: list[CandidateIn] = Field(default_factory=list, max_length=200)
+    pass_mark: float = Field(default=60, ge=0, le=100)
+    difficulty: str | None = Field(default=None, pattern="^(easy|medium|hard)$")
+    skill_tags: list[str] = Field(default_factory=list, max_length=12)
+    proctoring: ProctoringIn = Field(default_factory=ProctoringIn)
+    deadline_at: str | None = None
+    invite_valid_hours: int = Field(default=72, ge=1, le=24 * 60)
+    send_email: bool = False
+    template_id: str | None = None
 
 
 @app.post("/api/assessments")
 def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    from datetime import datetime
+
+    from .extras import add_candidates
     cv = _own_cv(db, ctx, body.challenge_version_id)
     if cv.status != "PUBLISHED":
         raise DomainError(409, "not_published", "Only a published challenge version can be launched.")
     if any(not 0 < t < 1 for t in body.warn_thresholds):
         raise DomainError(422, "bad_threshold", "Warning thresholds must be fractions between 0 and 1.")
+    deadline = None
+    if body.deadline_at:
+        try:
+            deadline = datetime.fromisoformat(body.deadline_at.replace("Z", "+00:00"))
+            deadline = deadline if deadline.tzinfo else deadline.replace(tzinfo=utcnow().tzinfo)
+        except ValueError:
+            raise DomainError(422, "bad_deadline", "The deadline is not a valid date and time.")
+        if deadline <= utcnow():
+            raise DomainError(422, "bad_deadline", "The deadline must be in the future.")
     try:
         provider, model, mode = default_provider_for_new_assessment()
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
     a = m.Assessment(org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
                      mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
-                     warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id)
+                     warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id, pass_mark=body.pass_mark,
+                     difficulty=body.difficulty or cv.challenge.difficulty, skill_tags=[t.strip()[:40] for t in body.skill_tags if t.strip()],
+                     proctoring=body.proctoring.model_dump(), deadline_at=deadline, invite_valid_hours=body.invite_valid_hours)
     db.add(a)
     db.flush()
-    links = []
-    for email in {e.lower().strip() for e in body.candidate_emails if e.strip()}:
-        u = db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none()
-        if u is None:
-            u = m.User(org_id=ctx.user.org_id, email=email, display_name=email.split("@")[0], role="CANDIDATE")
-            db.add(u)
-            db.flush()
-        elif u.role != "CANDIDATE" or u.org_id != ctx.user.org_id:
-            raise DomainError(422, "bad_candidate", f"{email} is not a candidate account in this organization.")
-        # Settings are locked onto the session: later edits never silently change an attempt.
-        s = m.Session(assessment_id=a.id, candidate_id=u.id, challenge_version_id=cv.id, mode=mode, provider=provider,
-                      model_id=model, token_budget=a.token_budget, warn_thresholds=a.warn_thresholds, time_limit_s=a.time_limit_s)
-        db.add(s)
-        db.flush()
-        tok = auth.new_join_token(db, s.id)
-        links.append({"email": email, "session_id": s.id, "join_token": tok,
-                      "join_url": f"{get_settings().public_url}/login?join={tok}"})
+    people = [c.model_dump() for c in body.candidates] + [{"email": e, "name": ""} for e in body.candidate_emails if e.strip()]
+    links = add_candidates(db, ctx, a, people, body.send_email, body.template_id)
     db.commit()
     return {"id": a.id, "mode": mode, "provider": provider, "model": model, "sessions": links,
-            "note": "Join tokens are shown once, are single-use and expire in 72 hours."}
+            "note": f"Join links are shown once, are single-use and expire in {a.invite_valid_hours} hours."}
 
 
 def _session_row(db, s: m.Session) -> dict:
@@ -770,6 +820,9 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
         out.append({"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
                     "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
                     "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
+                    "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None,
+                    "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
+                    "started": sum(1 for x in ss if x.status != "READY"),
                     "created_at": a.created_at.isoformat()})
     return out
 
@@ -792,7 +845,8 @@ def assessment_detail(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), 
     pricing = ledger.pricing_for(db, a.provider, a.model_id)
     return {"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
             "is_synthetic": a.is_synthetic, "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget,
-            "time_limit_s": a.time_limit_s, "warn_thresholds": a.warn_thresholds, "rows": rows,
+            "time_limit_s": a.time_limit_s, "warn_thresholds": a.warn_thresholds, "rows": rows, "pass_mark": a.pass_mark,
+            "archived": a.archived_at is not None, "proctoring": a.proctoring,
             "pricing": ({"id": pricing.id, "currency": pricing.currency, "effective_date": pricing.effective_date,
                          "is_synthetic": pricing.is_synthetic, "note": pricing.note} if pricing else None),
             "comparability": "Same task version, runtime, model/tokenizer, budget and policies. Raw tokens are not comparable across providers.",
@@ -811,7 +865,8 @@ def overview(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     st: dict = {}
     for s in ss:
         st[s.status] = st.get(s.status, 0) + 1
-    return {"sessions_total": len(ss), "status_counts": st, "live_sessions": sum(1 for s in ss if s.mode != "SYNTHETIC"),
+    from .extras import dashboard_stats
+    return {"stats": dashboard_stats(db, ctx.user.org_id), "sessions_total": len(ss), "status_counts": st, "live_sessions": sum(1 for s in ss if s.mode != "SYNTHETIC"),
             "synthetic_sessions": sum(1 for s in ss if s.mode == "SYNTHETIC"),
             "usage_by_purpose": [{"purpose": p, "processed_tokens": int(t or 0), "estimated_cost": round(c, 6) if c is not None else None,
                                   "requests": n} for p, t, c, n in led],
@@ -1009,3 +1064,8 @@ def export(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(
     name = f"forgeiq-scorecards-{slug}.xlsx"
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+from .extras import router as _extras_router  # noqa: E402
+
+app.include_router(_extras_router)

@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     runner_auth_token: str = ""
     judge0_language_id: int = 0
 
+    # Email (Resend HTTP API). Without both values invitations are logged as NOT_CONFIGURED, never as sent.
+    # Option A: SMTP (e.g. Gmail with an App Password). Option B: Resend HTTP API.
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    resend_api_key: str = ""
+    email_from: str = ""
+    company_name: str = "Hexaware Technologies"
     setup_token: str = ""          # enables POST /api/setup (one-time schema + seed on hosted deployments)
     tasks_eager: bool = False
     check_quota: int = 20

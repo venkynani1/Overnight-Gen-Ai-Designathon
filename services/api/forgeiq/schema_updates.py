@@ -1,0 +1,22 @@
+"""Idempotent additive schema changes (used by Alembic revision 0002 and by the hosted /api/setup bootstrap)."""
+STATEMENTS = [
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS pass_mark DOUBLE PRECISION NOT NULL DEFAULT 60",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS difficulty VARCHAR(20)",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS skill_tags JSONB NOT NULL DEFAULT '[]'",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS proctoring JSONB NOT NULL DEFAULT '{}'",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS invite_valid_hours INTEGER NOT NULL DEFAULT 72",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS proctoring JSONB NOT NULL DEFAULT '{}'",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ",
+    """CREATE TABLE IF NOT EXISTS email_templates (id VARCHAR(32) PRIMARY KEY, org_id VARCHAR(32) NOT NULL REFERENCES organizations(id),
+       name VARCHAR(120) NOT NULL, subject VARCHAR(300) NOT NULL, body TEXT NOT NULL, support_contact VARCHAR(200) NOT NULL DEFAULT '',
+       footer TEXT NOT NULL DEFAULT '', is_default BOOLEAN NOT NULL DEFAULT false, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    """CREATE TABLE IF NOT EXISTS invitations (id VARCHAR(32) PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES sessions(id),
+       assessment_id VARCHAR(32) NOT NULL REFERENCES assessments(id), email VARCHAR(200) NOT NULL, candidate_name VARCHAR(200) NOT NULL DEFAULT '',
+       status VARCHAR(20) NOT NULL, provider VARCHAR(40), provider_message_id VARCHAR(120), error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+       sent_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS ix_invitations_session_id ON invitations (session_id)",
+    "CREATE INDEX IF NOT EXISTS ix_invitations_assessment_id ON invitations (assessment_id)",
+    "CREATE INDEX IF NOT EXISTS ix_email_templates_org_id ON email_templates (org_id)",
+]
