@@ -42,8 +42,8 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
         ast.parse(cv.starter_code)
     except SyntaxError as e:
         err(f"Starter code does not parse: {e}")
-    if not cv.bug_recipes or not any(r.operator == "prepared_variant" for r in cv.bug_recipes):
-        err("At least one bug recipe and a prepared debug variant (fallback) are required.")
+    if not cv.bug_recipes:
+        err("At least one bug recipe (a comparison to change in a passing solution) is required.")
     if report["errors"]:
         return report
     try:

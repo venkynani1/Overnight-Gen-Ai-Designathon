@@ -67,21 +67,26 @@ def load_challenge(db, org: m.Organization, path: pathlib.Path, validate: bool =
     return cv
 
 
-def seed_core(db, validate: bool = True, only: str | None = None) -> m.Organization:
+def seed_core(db, validate: bool = True, only: str | None = None, reset_passwords: bool = False) -> m.Organization:
     s = get_settings()
     org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one_or_none()
     if org is None:
         org = m.Organization(name=DEMO_ORG)
         db.add(org)
         db.flush()
-    accounts = [("admin@forgeiq.demo", "Asha Admin", "ADMIN", s.seed_admin_password),
-                ("candidate@forgeiq.demo", "Dev Candidate", "CANDIDATE", s.seed_candidate_password),
-                ("evaluator@forgeiq.demo", "Eva Evaluator", "EVALUATOR", s.seed_evaluator_password)]
+    accounts = [(s.seed_admin_email, "HexaIQ Admin", "ADMIN", s.seed_admin_password),
+                (s.seed_candidate_email, "Demo Candidate", "CANDIDATE", s.seed_candidate_password)]
+    if s.enable_evaluator_role:
+        accounts.append((s.seed_evaluator_email, "Eva Evaluator", "EVALUATOR", s.seed_evaluator_password))
     for email, name, role, pw in accounts:
-        if not pw or len(pw) < 10:
-            raise SystemExit(f"Set SEED_{role}_PASSWORD (at least 10 characters) in the environment before seeding.")
-        if not db.execute(select(m.User).where(m.User.email == email)).first():
+        email = email.lower().strip()
+        if not pw or len(pw) < 8:
+            raise SystemExit(f"Set SEED_{role}_PASSWORD (at least 8 characters) in the environment before seeding.")
+        u = db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none()
+        if u is None:
             db.add(m.User(org_id=org.id, email=email, display_name=name, role=role, password_hash=hash_password(pw)))
+        elif reset_passwords:
+            u.password_hash, u.role, u.display_name = hash_password(pw), role, name
     db.flush()
     from .cost import CATALOGUE_PROFILES
     for p in CATALOGUE_PROFILES:   # list prices so live usage gets a calculated cost instead of "cost unavailable"
@@ -270,6 +275,53 @@ def seed_synthetic(db, org: m.Organization) -> m.Assessment | None:
         print(f"    {c['id']}: derived total {got:g}")
     print(f"  seeded {len(doc['candidates'])} SYNTHETIC sessions")
     return asm
+
+
+CLEAN_ASSESSMENTS = [   # (slug, title, difficulty, minutes, skills)
+    ("payment-settlement", "Payment Settlement Reconciliation", "medium", 45, ["Python", "Data reconciliation", "Edge cases"]),
+    ("inventory-ledger", "Inventory Ledger Reconciliation", "medium", 45, ["Python", "Data processing", "Boundaries"]),
+    ("api-usage-log", "API Usage Log Analysis", "easy", 40, ["Python", "Log analysis", "Sorting"]),
+]
+
+
+def clean_platform(db) -> list[str]:
+    """Remove every assessment, attempt and demonstration account, then create three ready assessments for the demo candidate."""
+    from types import SimpleNamespace
+
+    from .extras import add_candidates
+    from .manage import purge_assessments
+    from .providers import default_provider_for_new_assessment
+    s = get_settings()
+    log = []
+    org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one()
+    log.append(f"removed {purge_assessments(db, org.id)} assessments with all their attempts")
+    keep = {s.seed_admin_email.lower(), s.seed_candidate_email.lower()} | ({s.seed_evaluator_email.lower()} if s.enable_evaluator_role else set())
+    old = [u for u in db.execute(select(m.User)).scalars() if u.email not in keep]
+    for u in old:
+        db.execute(text("DELETE FROM auth_sessions WHERE user_id = :u"), {"u": u.id})
+        db.execute(text("UPDATE assessments SET created_by = NULL WHERE created_by = :u"), {"u": u.id})
+        db.delete(u)
+    db.flush()
+    log.append(f"removed {len(old)} old accounts")
+    seed_core(db, validate=False, reset_passwords=True)
+    db.flush()
+    admin = db.execute(select(m.User).where(m.User.email == s.seed_admin_email.lower())).scalar_one()
+    demo = db.execute(select(m.User).where(m.User.email == s.seed_candidate_email.lower())).scalar_one()
+    provider, model, mode = default_provider_for_new_assessment()
+    for slug, title, diff, minutes, skills in CLEAN_ASSESSMENTS:
+        ch = db.execute(select(m.Challenge).where(m.Challenge.slug == slug)).scalar_one_or_none()
+        cv = ch and next((v for v in sorted(ch.versions, key=lambda v: -v.version) if v.status == "PUBLISHED"), None)
+        if cv is None:
+            log.append(f"skipped {title}: no published version")
+            continue
+        a = m.Assessment(org_id=org.id, challenge_version_id=cv.id, title=title, provider=provider, model_id=model, mode=mode, token_budget=60000,
+                         time_limit_s=minutes * 60, warn_thresholds=[0.7, 0.9], created_by=admin.id, pass_mark=60, difficulty=diff, skill_tags=skills,
+                         proctoring={"enabled": False}, invite_valid_hours=168, languages=["python"], prompt_limit=50, token_target=None)
+        db.add(a)
+        db.flush()
+        add_candidates(db, SimpleNamespace(user=admin), a, [{"email": demo.email, "name": demo.display_name}], False, None)
+        log.append(f"created '{title}' ({mode}) and assigned {demo.email}")
+    return log
 
 
 def reset():

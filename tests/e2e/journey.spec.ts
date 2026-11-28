@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 // Deterministic integration mode (AI_MODE=replay, visibly labelled) with the REAL isolated runner.
-const env = Object.fromEntries(fs.readFileSync(path.resolve(__dirname, "../../services/api/.env"), "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+const env: Record<string, string> = Object.fromEntries(fs.readFileSync(path.resolve(__dirname, "../../services/api/.env"), "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+const ADMIN = env.SEED_ADMIN_EMAIL || "admin@forgeiq.demo";
 const SHOTS = process.env.E2E_SHOTS || path.resolve(__dirname, "../../docs/screenshots");
 const shot = (page: Page, name: string) => page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 
@@ -31,29 +32,31 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   const title = `E2E ${Date.now()}`;
   const email = `e2e-${Date.now()}@example.test`;
 
-  // ---- administrator configures and launches
+  // ---- administrator creates the assessment (one place: problem, time, scoring, prompts, proctoring) and invites
   const adminCtx = await browser.newContext();
   const admin = await adminCtx.newPage();
-  await login(admin, "admin@forgeiq.demo", env.SEED_ADMIN_PASSWORD);
+  await login(admin, ADMIN, env.SEED_ADMIN_PASSWORD);
   await expect(admin.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(admin.getByText("Isolated runner (forge) — ready")).toBeVisible({ timeout: 60_000 });
+  await expect(admin.getByText("Secure code runner")).toBeVisible({ timeout: 60_000 });
   await shot(admin, "01-admin-overview");
   await admin.goto("/admin/assessments");
+  await admin.getByRole("button", { name: "New assessment" }).first().click();
+  const picker = admin.getByLabel("Choose a problem");
+  await expect(picker.locator("option", { hasText: "Payment Settlement Reconciliation" }).first()).toBeAttached();
+  await picker.selectOption({ label: (await picker.locator("option").allInnerTexts()).find((v) => v.startsWith("Payment Settlement Reconciliation"))! });
   await admin.getByLabel("Assessment name").fill(title);
-  await expect(admin.getByLabel(/^Challenge/).locator("option", { hasText: "Payment Settlement Reconciliation" }).first()).toBeAttached();
-  const versions = await admin.getByLabel(/^Challenge/).locator("option").allInnerTexts();
-  await admin.getByLabel(/^Challenge/).selectOption({ label: versions.filter((v) => v.startsWith("Payment Settlement Reconciliation")).sort().pop()! });   // latest published version (15 BUILD tests)
-  await admin.getByRole("button", { name: /Time, scoring and prompt allowance/ }).click();
-  await admin.getByRole("button", { name: /40 prompts/ }).click();   // prompt allowance configured BEFORE the session
+  await admin.locator("button[aria-pressed]", { hasText: /^40$/ }).click();
   await admin.getByLabel("Advisory token target (optional)").fill("2000");
-  await admin.getByRole("button", { name: /Candidates and invitations/ }).click();
-  await admin.getByPlaceholder(/Priya Sharma/).fill(`E2E Candidate, ${email}`);
-  await admin.getByRole("button", { name: /Proctoring/ }).click();
-  await admin.getByLabel("Enable proctoring for this assessment").check();
-  await admin.getByRole("button", { name: "Launch assessment" }).click();
-  const joinUrl = (await admin.locator("div.font-mono.break-all").first().innerText()).trim();
+  await admin.getByLabel("Enable proctoring").check();
+  await shot(admin, "02-admin-new-assessment");
+  await admin.getByRole("button", { name: "Create assessment" }).click();
+  await expect(admin.getByText(title)).toBeVisible();
+  await admin.locator("div.rounded-lg").filter({ hasText: title }).getByRole("link", { name: "Invite" }).click();
+  await admin.getByLabel("Or paste candidates").fill(`E2E Candidate, ${email}`);
+  await admin.getByRole("button", { name: /invitation link|Send 1 invitation/ }).click();
+  const joinUrl = (await admin.getByTestId("join-url").first().innerText()).trim();
   expect(joinUrl).toContain("/login?join=");
-  await shot(admin, "02-admin-launch");
+  await shot(admin, "02b-invitations");
 
   // ---- candidate joins with the single-use link
   const candCtx = await browser.newContext();
@@ -74,7 +77,6 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await page.getByRole("button", { name: "Start assessment" }).click();
   await expect(page.getByRole("timer")).toBeVisible();
   await expect(page.getByText("BUILD stage")).toBeVisible();
-  await expect(page.getByText("Live", { exact: true })).toBeVisible();   // SSE connected
 
   // ---- BUILD rules: prompt count, read-only editor, typed prompts only
   await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 0 \/ 40/);
@@ -172,13 +174,17 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(page).toHaveURL(/\/login/);
 
   // ---- evaluator reviews evidence, adjusts with a reason, exports
-  const evalCtx = await browser.newContext();
-  const ev = await evalCtx.newPage();
-  await login(ev, "evaluator@forgeiq.demo", env.SEED_EVALUATOR_PASSWORD);
-  await ev.getByRole("link", { name: "Open cohort" }).first().waitFor();
-  await ev.locator("div.rounded-lg").filter({ hasText: title }).getByRole("link", { name: "Open cohort" }).click();
-  await expect(ev.getByText("Correctness versus AI usage")).toBeVisible();
-  await ev.getByRole("link", { name: "E2E Candidate" }).click();
+  // ---- administrator results: scores, score sheet, then the evidence scorecard
+  const ev = admin;
+  await ev.goto("/admin/results");
+  await ev.getByRole("button", { name: new RegExp(title) }).click();
+  await expect(ev.getByRole("cell", { name: /E2E Candidate/ })).toBeVisible();
+  const [sheet] = await Promise.all([ev.waitForEvent("download"), ev.getByRole("button", { name: /Download score sheet/ }).click()]);
+  const sheetFile = path.join(SHOTS, "..", "sample-score-sheet.xlsx");
+  await sheet.saveAs(sheetFile);
+  expect(fs.readFileSync(sheetFile).subarray(0, 2).toString()).toBe("PK");
+  await shot(ev, "09-results");
+  await ev.getByRole("link", { name: "Scorecard" }).first().click();
   await expect(ev.getByText("REVIEW REQUIRED").first()).toBeVisible();
   // ---- Evidence Replay: the whole attempt in order, from stored records
   const replay = ev.getByRole("list", { name: "Evidence replay" });
@@ -205,39 +211,21 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(ev.getByText("REVIEWED").first()).toBeVisible();
   await expect(ev.getByText(/adjusted from/)).toBeVisible();
 
-  await ev.goto("/review");
-  await ev.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort v2" }).getByRole("link", { name: "Open cohort" }).click();
-  await expect(ev.getByText("SYN-E (synthetic)")).toBeVisible();
-  await expect(ev.getByText("SYNTHETIC demonstration fixtures")).toBeVisible();
-  await ev.waitForTimeout(800);
-  await shot(ev, "10-synthetic-cohort");
-  const [download] = await Promise.all([ev.waitForEvent("download"), ev.getByRole("link", { name: /Export scorecards/ }).click()]);
-  expect(download.suggestedFilename()).toMatch(/\.xlsx$/);
-  const file = path.join(SHOTS, "..", "sample-export-synthetic.xlsx");
-  await download.saveAs(file);
-  expect(fs.readFileSync(file).subarray(0, 2).toString()).toBe("PK");
-  await ev.getByRole("link", { name: "SYN-D (synthetic)" }).click();
-  await ev.getByRole("button", { name: /Official DEBUG tests/ }).click();
-  await ev.getByRole("button", { name: "Final debug evaluation" }).click();
-  await ev.waitForTimeout(600);
-  await shot(ev, "11-synthetic-scorecard");
 });
 
 test("narrow screens keep mandatory controls reachable", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });
   const page = await ctx.newPage();
-  await login(page, "evaluator@forgeiq.demo", env.SEED_EVALUATOR_PASSWORD);
-  await page.locator("div.rounded-lg").filter({ hasText: "Synthetic cohort v2" }).getByRole("link", { name: "Open cohort" }).click();
-  await expect(page.getByRole("link", { name: /Export scorecards/ })).toBeVisible();
-  await page.getByRole("link", { name: "SYN-A (synthetic)" }).click();
-  await expect(page.getByText("/ 100").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm review" })).toBeVisible();
-  await page.screenshot({ path: path.join(SHOTS, "12-mobile-scorecard.png") });
+  await login(page, ADMIN, env.SEED_ADMIN_PASSWORD);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goto("/admin/results");
+  await expect(page.getByRole("button", { name: /Download score sheet/ })).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, "12-mobile-results.png") });
 });
 
 test("dialog inputs accept continuous typing (regression: one-character bug)", async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
-  await login(page, "admin@forgeiq.demo", env.SEED_ADMIN_PASSWORD);
+  await login(page, ADMIN, env.SEED_ADMIN_PASSWORD);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await page.goto("/admin/challenges");
   await page.getByRole("button", { name: "New challenge" }).click();
@@ -250,25 +238,19 @@ test("dialog inputs accept continuous typing (regression: one-character bug)", a
   await expect(slug).toHaveValue("typing-check");
 });
 
-test("administrator: provider readiness without credentials, and the cost simulator", async ({ browser }) => {
+test("administrator: AI & Cost page without credentials, and the cost calculator", async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
-  await login(page, "admin@forgeiq.demo", env.SEED_ADMIN_PASSWORD);
+  await login(page, ADMIN, env.SEED_ADMIN_PASSWORD);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.goto("/admin/provider");
-  await expect(page.getByRole("heading", { name: "Provider readiness checklist" })).toBeVisible();
-  await expect(page.getByText("REPLAY", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("AICREDITS_API_KEY", { exact: true })).toBeVisible();
-  await expect(page.getByText("missing").first()).toBeVisible();
-  await expect(page.getByText("Blocked only by credentials").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run one live generation" })).toBeDisabled();   // no paid request without a key and explicit authorisation
-  await shot(page, "13-provider-readiness");
-  await page.goto("/admin/cost");
-  await expect(page.getByText("No live provider usage yet")).toBeVisible();
+  await page.goto("/admin/ai");
+  await expect(page.getByRole("heading", { name: "AI connection" })).toBeVisible();
+  await expect(page.getByText(/Demo mode: candidates get scripted/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run one live answer" })).toBeDisabled();
+  await shot(page, "13-ai-connection");
+  await page.getByRole("tab", { name: "Cost calculator" }).click();
   await expect(page.getByTestId("sim-total")).toHaveText("₹18.06");
   for (const [label, value] of [["Average prompts per attempt", "50"], ["Average input tokens per prompt", "1000"], ["Average output tokens per prompt", "340"]]) await page.getByLabel(label).fill(value);
-  await expect(page.getByText(/AI subtotal ₹1\.35 from 50,000 input and 17,000 output tokens/)).toBeVisible();   // the brief's first worked example
+  await expect(page.getByText(/AI subtotal ₹1\.35 from 50,000 input and 17,000 output tokens/)).toBeVisible();
   await expect(page.getByText("matches")).toHaveCount(4);
-  await page.getByRole("button", { name: "₹400" }).click();
-  await expect(page.getByText("₹400 per attempt")).toBeVisible();
-  await shot(page, "14-cost-intelligence");
+  await shot(page, "14-cost-calculator");
 });

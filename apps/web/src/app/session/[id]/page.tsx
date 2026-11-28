@@ -296,10 +296,10 @@ export default function Workspace() {
     <div className="flex h-screen flex-col bg-slate-900 text-slate-100">
       {/* ---------- header ---------- */}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-700 bg-slate-950 px-3 py-2 text-sm">
-        <span className="font-bold">Forge<span className="text-teal-400">IQ</span></span>
+        <span className="font-bold">Hexa<span className="text-teal-400">IQ</span></span>
         <span className="max-w-[16rem] truncate text-slate-300" title={s.title}>{s.title}</span>
         <Badge tone={s.stage === "BUILD" ? "blue" : "violet"}>{s.stage} stage</Badge>
-        <ModeBadge mode={s.mode} />
+        {s.mode !== "LIVE" && <span className="text-[11px] text-amber-300" title="The assistant gives scripted, labelled answers in this environment.">{s.mode === "REPLAY" ? "demo assistant" : s.mode.toLowerCase()}</span>}
         <span className={clsx("ml-auto flex items-center gap-1.5 rounded px-2 py-0.5 font-mono text-base tabular-nums", low ? "bg-red-900 text-red-100" : "text-slate-100")} role="timer" aria-label="Time remaining">
           {low && <AlertTriangle className="h-4 w-4" aria-hidden />}{clock(remaining)}<span className="font-sans text-xs text-slate-400">left</span>
         </span>
@@ -309,9 +309,11 @@ export default function Workspace() {
         <span data-testid="prompt-count" className={clsx("rounded px-2 py-0.5 text-xs tabular-nums", noPrompts ? "bg-amber-900 text-amber-100" : "bg-slate-800 text-slate-200")} title="One accepted request to the assistant uses one prompt, whatever its length. Tests, applying a suggestion and the verification note use none.">
           Prompts <b>{pr.used + pr.pending}</b> / {pr.limit}
         </span>
-        <span className={clsx("flex items-center gap-1 text-xs", conn === "live" ? "text-teal-300" : conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
-          {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", live: "Live", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}
+        {conn !== "live" && (
+          <span className={clsx("flex items-center gap-1 text-xs", conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
+          {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}
         </span>
+        )}
         <Button size="sm" variant="primary" disabled={!active} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Finish Assessment…</Button>
       </header>
 
@@ -372,15 +374,13 @@ export default function Workspace() {
             <span className="text-slate-400">{ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "Edited"}</span>
             <Badge tone={build ? "blue" : "violet"}>{build ? "Read-only — change code through the assistant" : "Manual editing — assistant off"}</Badge>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <label className="flex items-center gap-1 text-slate-400">Font<select aria-label="Editor font size" className="rounded bg-slate-700 px-1 py-0.5 text-slate-100" value={fontSize} onChange={(e) => setFontSize(+e.target.value)}>{[12, 13, 14, 16, 18].map((n) => <option key={n}>{n}</option>)}</select></label>
               <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700" onClick={() => setTheme((t) => (t === "vs-dark" ? "light" : "vs-dark"))} title="Switch editor theme">{theme === "vs-dark" ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}Theme</button>
-              <button className="hidden items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700 lg:flex" onClick={() => setFocus((f) => !f)} aria-pressed={focus}>{focus ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{focus ? "Exit focus" : "Focus mode"}</button>
               <Button size="sm" disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => runTests("PUBLIC")}><Play className="h-3.5 w-3.5" aria-hidden />Run Tests</Button>
               {build && <Button size="sm" variant="primary" disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => setBuildOpen(true)}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Submit BUILD</Button>}
             </div>
           </div>
           <div className="flex min-h-0 flex-[3]">
-            <nav aria-label="Explorer" className="hidden w-48 shrink-0 overflow-auto border-r border-slate-700 bg-slate-900 py-2 text-[13px] md:block">
+            <nav aria-label="Explorer" className="hidden">
               <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Explorer</div>
               {TREE.map((n) => n.folder ? (
                 <div key={n.folder}>
@@ -390,7 +390,7 @@ export default function Workspace() {
                 </div>) : <FileRow key={n.file} path={n.file!} active={file === n.file} onOpen={openFile} />)}
             </nav>
             <div className="flex min-w-0 flex-1 flex-col">
-              <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-700 bg-slate-900 text-[13px]">
+              <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-700 bg-slate-900 text-[13px] [&>*:not(:first-child)]:hidden">
                 {openFiles.map((f) => (
                   <div key={f} role="tab" aria-selected={file === f} className={clsx("flex shrink-0 items-center gap-1.5 border-r border-slate-700 px-3 py-1.5", file === f ? "border-t-2 border-t-teal-400 bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200")}>
                     <button onClick={() => setFile(f)}>{f === "src/solution.py" ? mainName : f.split("/").pop()}{f === "src/solution.py" && saveState !== "saved" ? " ●" : ""}</button>

@@ -35,7 +35,7 @@ MAX_BODY = 512 * 1024
 async def limit_body(request: Request, call_next):
     cl = request.headers.get("content-length")
     # challenge authoring (administrators only) may carry a contract-sized test input such as 10,000 events
-    if cl and int(cl) > (8 * MAX_BODY if request.url.path.startswith("/api/challenge-versions/") else MAX_BODY):
+    if cl and int(cl) > (8 * MAX_BODY if request.url.path.startswith(("/api/challenge-versions/", "/api/problems/upload")) else MAX_BODY):
         return JSONResponse({"error": {"code": "too_large", "message": "Request body is too large."}}, status_code=413)
     return await call_next(request)
 
@@ -77,6 +77,11 @@ def setup(request: Request):
         for stmt in STATEMENTS:
             conn.execute(_text(stmt))
     step = request.query_params.get("step", "all")
+    if step == "clean":
+        from .seed import clean_platform
+        with session_scope() as db:
+            log = clean_platform(db)
+        return {"ok": True, "log": log}
     if step == "schema":
         return {"ok": True, "log": [f"applied {len(STATEMENTS)} idempotent schema statements"]}
     with redirect_stdout(buf), session_scope() as db:
@@ -859,6 +864,7 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
                     "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
                     "prompt_limit": a.prompt_limit, "token_target": a.token_target, "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
                     "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
+                    "challenge_version_id": a.challenge_version_id, "challenge_slug": cv.challenge.slug, "invite_valid_hours": a.invite_valid_hours,
                     "started": sum(1 for x in ss if x.status != "READY"),
                     "created_at": a.created_at.isoformat()})
     return out
@@ -1108,3 +1114,6 @@ app.include_router(_extras_router)
 from .intel import router as _intel_router  # noqa: E402
 
 app.include_router(_intel_router)
+from .manage import router as _manage_router  # noqa: E402
+
+app.include_router(_manage_router)

@@ -172,6 +172,6 @@ def test_benchmark_lab_fixture_run_is_labelled_and_invents_no_savings(admin):
 
 
 def test_replay_mode_refuses_challenges_without_authored_responses_instead_of_failing_mid_session(admin):
-    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "api-usage-log")["versions"][0]["id"]
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "ticket-priority")["versions"][0]["id"]
     r = admin.post("/api/assessments", {"title": "no script", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700, "warn_thresholds": [0.7, 0.9], "candidate_emails": ["n@test.invalid"]})
     assert r.status_code == 409 and r.json()["error"]["code"] == "no_replay_script" and "live AI provider" in r.json()["error"]["message"]

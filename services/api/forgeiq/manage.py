@@ -1,0 +1,420 @@
+"""HexaIQ administrator workflow: editable assessments, problem upload from an Excel template, the results score sheet,
+and a clean-up that removes demonstration data."""
+from __future__ import annotations
+
+import base64
+import copy
+import io
+import json
+import re
+from datetime import datetime
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import Response
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from pydantic import BaseModel, Field
+from sqlalchemy import select, text
+
+from . import models as m
+from .auth import Ctx, role
+from .db import get_db
+from .service import DomainError, utcnow
+
+router = APIRouter()
+HEAD_FILL, HEAD_FONT = PatternFill("solid", fgColor="0B3B66"), Font(bold=True, color="FFFFFF")
+
+
+def _own(db, ctx: Ctx, aid: str) -> m.Assessment:
+    a = db.get(m.Assessment, aid)
+    if a is None or a.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Assessment not found.")
+    return a
+
+
+# ------------------------------------------------------------------ edit an assessment at any time
+
+class ProctorPatch(BaseModel):
+    enabled: bool = False
+    tab_switch: bool = True
+    fullscreen: bool = False
+    paste: bool = True
+    webcam: bool = False
+    microphone: bool = False
+    identity: bool = False
+    max_warnings: int = Field(default=3, ge=1, le=50)
+    policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
+
+
+class AssessmentPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    difficulty: str | None = Field(default=None, pattern="^(easy|medium|hard)$")
+    skill_tags: list[str] | None = Field(default=None, max_length=12)
+    time_limit_s: int | None = Field(default=None, ge=300, le=4 * 3600)
+    pass_mark: float | None = Field(default=None, ge=0, le=100)
+    prompt_limit: int | None = Field(default=None, ge=1, le=200)
+    token_target: int | None = Field(default=None, ge=0, le=5_000_000)
+    proctoring: ProctorPatch | None = None
+    deadline_at: str | None = None          # ISO time, or "" to clear
+    invite_valid_hours: int | None = Field(default=None, ge=1, le=24 * 60)
+
+
+@router.patch("/api/assessments/{aid}")
+def edit_assessment(aid: str, body: AssessmentPatch, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Settings can be changed at any time. They apply to everyone who has not started yet; a candidate already
+    in progress keeps the conditions they started with, so the attempt stays fair."""
+    a = _own(db, ctx, aid)
+    if a.is_synthetic:
+        raise DomainError(409, "synthetic", "Synthetic demonstration data cannot be edited.")
+    d = body.model_dump(exclude_unset=True)
+    if "deadline_at" in d:
+        if not d["deadline_at"]:
+            a.deadline_at = None
+        else:
+            try:
+                dt = datetime.fromisoformat(d["deadline_at"].replace("Z", "+00:00"))
+            except ValueError:
+                raise DomainError(422, "bad_deadline", "The deadline is not a valid date and time.")
+            a.deadline_at = dt if dt.tzinfo else dt.replace(tzinfo=utcnow().tzinfo)
+    for k in ("title", "difficulty", "time_limit_s", "pass_mark", "prompt_limit", "invite_valid_hours"):
+        if d.get(k) is not None:
+            setattr(a, k, d[k])
+    if "token_target" in d:
+        a.token_target = d["token_target"] or None
+    if d.get("skill_tags") is not None:
+        a.skill_tags = [t.strip()[:40] for t in d["skill_tags"] if t.strip()]
+    if d.get("proctoring") is not None:
+        a.proctoring = d["proctoring"]
+    pending = db.execute(select(m.Session).where(m.Session.assessment_id == a.id, m.Session.status == "READY")).scalars().all()
+    for s in pending:
+        s.time_limit_s, s.prompt_limit, s.token_target, s.proctoring = a.time_limit_s, a.prompt_limit, a.token_target, a.proctoring or {}
+    db.commit()
+    return {"id": a.id, "updated_waiting_candidates": len(pending)}
+
+
+# ------------------------------------------------------------------ problem template (Excel)
+
+PROBLEM_FIELDS = [
+    ("title", "Overdue Invoice Summary", "Short name shown to candidates."),
+    ("difficulty", "easy", "easy, medium or hard."),
+    ("description", "", "The full problem statement candidates read (Markdown allowed): business context, input, rules, output and one example."),
+    ("starter_code", 'def solve(payload):\n    """Implement the contract from the problem statement."""\n    raise NotImplementedError\n', "Code the candidate starts from. Must define solve(payload) and must NOT already pass the tests."),
+    ("reference_solution", "", "Your correct Python solution. Kept private. Used to check the tests and to compute any expected output you leave blank."),
+    ("time_limit_minutes", 45, "Default duration (you can change it per assessment)."),
+    ("debug_bug_from", "<", "The comparison in a passing solution that the platform flips to create the DEBUG bug: one of > >= < <= == !="),
+    ("debug_bug_to", "<=", "What it becomes."),
+    ("debug_bug_involves", "due_s, today", "Words that must appear in that comparison (comma separated), so the right line is chosen."),
+]
+EXAMPLE_DESCRIPTION = """# Overdue Invoice Summary
+
+**Business context.** Finance needs to know which unpaid invoices are overdue today.
+
+Implement `solve(payload)` in Python. `payload` is a JSON object; return a JSON-serialisable dict.
+
+**Input**
+- `today_s` — integer current time.
+- `invoices` — list of objects with `id` (string), `amount` (integer paise), `due_s` (integer) and `paid` (boolean).
+
+**Rules**
+1. An invoice is overdue when it is not paid and `due_s < today_s`. An invoice due exactly today is NOT overdue.
+2. Paid invoices are never overdue.
+
+**Output**
+`{"overdue_count": <int>, "overdue_total": <int>, "overdue_ids": [<str>, ...]}` with ids sorted in plain string order.
+
+**Example**
+Input: `{"today_s":100,"invoices":[{"id":"B","amount":500,"due_s":90,"paid":false},{"id":"A","amount":300,"due_s":100,"paid":false}]}`
+Output: `{"overdue_count":1,"overdue_total":500,"overdue_ids":["B"]}`
+"""
+EXAMPLE_REFERENCE = '''def solve(payload):
+    today = payload["today_s"]
+    ids = []
+    total = 0
+    for invoice in payload["invoices"]:
+        if invoice["paid"]:
+            continue
+        if invoice["due_s"] < today:
+            ids.append(invoice["id"])
+            total += invoice["amount"]
+    ids.sort()
+    return {"overdue_count": len(ids), "overdue_total": total, "overdue_ids": ids}
+'''
+
+
+def _inv(i, amount, due, paid=False):
+    return {"id": i, "amount": amount, "due_s": due, "paid": paid}
+
+
+EXAMPLE_TESTS = [
+    ("BUILD", "PUBLIC", "P1", "Statement example", {"today_s": 100, "invoices": [_inv("B", 500, 90), _inv("A", 300, 100)]}, ""),
+    ("BUILD", "PUBLIC", "P2", "No invoices", {"today_s": 5, "invoices": []}, ""),
+    ("BUILD", "HIDDEN", "H1", "Paid invoices are ignored", {"today_s": 50, "invoices": [_inv("X", 10, 1, True), _inv("Y", 20, 2)]}, ""),
+    ("BUILD", "HIDDEN", "H2", "Ids sorted as strings", {"today_s": 50, "invoices": [_inv("I10", 1, 1), _inv("I2", 1, 1), _inv("I1", 1, 1)]}, ""),
+    ("BUILD", "HIDDEN", "H3", "Due exactly today is not overdue", {"today_s": 50, "invoices": [_inv("T", 70, 50)]}, ""),
+    ("DEBUG", "PUBLIC", "D1", "Invoice due exactly today is not overdue", {"today_s": 200, "invoices": [_inv("E", 900, 200), _inv("F", 100, 150)]}, "defect"),
+    ("DEBUG", "PUBLIC", "D2", "Clearly overdue and clearly not due", {"today_s": 200, "invoices": [_inv("G", 5, 10), _inv("H", 7, 999)]}, "stable"),
+    ("DEBUG", "HIDDEN", "D3", "Paid invoices stay excluded", {"today_s": 200, "invoices": [_inv("J", 5, 10, True)]}, "stable"),
+]
+TEST_HEAD = ["stage", "visibility", "id", "name", "input_json", "expected_json", "debug_role"]
+
+
+def _style(ws, widths):
+    for c in ws[1]:
+        c.fill, c.font, c.alignment = HEAD_FILL, HEAD_FONT, Alignment(vertical="center", wrap_text=True)
+    ws.freeze_panes = "A2"
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+
+def problem_template() -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "How to fill"
+    for row in [["HexaIQ problem template"], [""],
+                ["1. Fill the 'Problem' sheet: one value per field (column B). The example values describe a complete, working problem."],
+                ["2. Fill the 'Test cases' sheet: one row per test. Inputs and expected outputs are JSON."],
+                ["   stage: BUILD (the main task) or DEBUG (used after the platform injects a bug). visibility: PUBLIC (candidate sees details) or HIDDEN."],
+                ["   expected_json may be left blank: it is then computed by running your reference solution in the isolated runner."],
+                ["   DEBUG tests need debug_role: 'defect' (fails once the bug is injected; at least one must be PUBLIC) or 'stable' (must keep passing)."],
+                ["3. Upload the file in Assessments → New assessment → Upload problem. HexaIQ runs your reference solution and the bug against every test"],
+                ["   and publishes the problem only if everything checks out. Otherwise it lists exactly what to fix."],
+                [""], ["Required: at least one PUBLIC and one HIDDEN BUILD test, one PUBLIC DEBUG test with debug_role 'defect', and one 'stable' DEBUG test."]]:
+        ws.append(row)
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.column_dimensions["A"].width = 140
+    p = wb.create_sheet("Problem")
+    p.append(["field", "value", "help"])
+    for k, v, h in PROBLEM_FIELDS:
+        val = {"description": EXAMPLE_DESCRIPTION, "reference_solution": EXAMPLE_REFERENCE}.get(k, v)
+        p.append([k, val, h])
+    _style(p, [22, 90, 70])
+    for r in p.iter_rows(min_row=2):
+        for c in r:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    t = wb.create_sheet("Test cases")
+    t.append(TEST_HEAD)
+    for st, vis, key, name, inp, role_ in EXAMPLE_TESTS:
+        t.append([st, vis, key, name, json.dumps(inp), "", role_])
+    _style(t, [10, 12, 8, 40, 90, 50, 12])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.get("/api/problem-template.xlsx")
+def download_problem_template(ctx: Ctx = Depends(role("ADMIN"))):
+    return Response(problem_template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="hexaiq-problem-template.xlsx"'})
+
+
+OPS = {">": "Gt", ">=": "GtE", "<": "Lt", "<=": "LtE", "==": "Eq", "!=": "NotEq"}
+GENERIC_CONSTRAINTS = [
+    {"label": "boundary / inclusive or exclusive", "pattern": r"inclusive|exclusive|boundary|exact(ly)?|<=|>=|at or before|equal"},
+    {"label": "duplicates", "pattern": r"duplicat|once|unique|distinct|repeated"},
+    {"label": "ordering", "pattern": r"sort|order|lexicograph|descending|ascending"},
+    {"label": "empty input", "pattern": r"empty|no (items|records|events|input)|nothing"},
+    {"label": "types / exact output", "pattern": r"integer|\bint\b|null|None|type|json"},
+    {"label": "filters / conditions", "pattern": r"only|exclude|ignore|skip|filter|status"},
+]
+
+
+class UploadIn(BaseModel):
+    filename: str = Field(max_length=200)
+    content_b64: str = Field(max_length=6_000_000)
+
+
+def parse_problem(data: bytes) -> tuple[dict, list[dict], list[str]]:
+    errs: list[str] = []
+    try:
+        wb = load_workbook(io.BytesIO(data), data_only=True)
+    except Exception:
+        return {}, [], ["The file is not a readable .xlsx workbook. Start from the downloaded template."]
+    if "Problem" not in wb.sheetnames or "Test cases" not in wb.sheetnames:
+        return {}, [], ["The workbook must contain the sheets 'Problem' and 'Test cases' (use the template)."]
+    prob = {str(r[0].value).strip(): r[1].value for r in wb["Problem"].iter_rows(min_row=2) if r[0].value}
+    for k in ("title", "description", "starter_code", "reference_solution", "debug_bug_from", "debug_bug_to"):
+        if not str(prob.get(k) or "").strip():
+            errs.append(f"Problem sheet: '{k}' is empty.")
+    if str(prob.get("difficulty") or "medium").strip().lower() not in ("easy", "medium", "hard"):
+        errs.append("Problem sheet: difficulty must be easy, medium or hard.")
+    for k in ("debug_bug_from", "debug_bug_to"):
+        if prob.get(k) and str(prob[k]).strip() not in OPS:
+            errs.append(f"Problem sheet: '{k}' must be one of {' '.join(OPS)}.")
+    sheet = wb["Test cases"]
+    head = [str(c.value or "").strip().lower() for c in sheet[1]]
+    if head[:len(TEST_HEAD)] != TEST_HEAD:
+        errs.append("Test cases sheet: the header row must be " + ", ".join(TEST_HEAD) + ".")
+        return prob, [], errs
+    tests, seen = [], set()
+    for n, r in enumerate(sheet.iter_rows(min_row=2, values_only=True), 2):
+        if not any(v not in (None, "") for v in r[:7]):
+            continue
+        st, vis, key, name, inp, exp, role_ = (list(r) + [None] * 7)[:7]
+        st, vis, key = str(st or "").strip().upper(), str(vis or "").strip().upper(), str(key or "").strip()
+        if st not in ("BUILD", "DEBUG") or vis not in ("PUBLIC", "HIDDEN") or not key:
+            errs.append(f"Test cases row {n}: stage must be BUILD/DEBUG, visibility PUBLIC/HIDDEN, and id is required.")
+            continue
+        if (st, key) in seen:
+            errs.append(f"Test cases row {n}: id {key} is repeated in {st}.")
+        seen.add((st, key))
+        try:
+            inp_v = json.loads(str(inp))
+        except (ValueError, TypeError):
+            errs.append(f"Test cases row {n}: input_json is not valid JSON.")
+            continue
+        exp_v, has_exp = None, exp not in (None, "")
+        if has_exp:
+            try:
+                exp_v = json.loads(str(exp))
+            except (ValueError, TypeError):
+                errs.append(f"Test cases row {n}: expected_json is not valid JSON.")
+                continue
+        role_ = str(role_ or "").strip().lower()
+        tests.append({"suite": st, "visibility": vis, "key": key, "name": str(name or key)[:200], "input": inp_v, "expected": exp_v,
+                      "has_expected": has_exp, "tags": [role_] if role_ in ("defect", "stable") else [], "weight": 1.0})
+    if not tests:
+        errs.append("Test cases sheet: no tests found.")
+    return prob, tests, errs
+
+
+def _slug(db, title: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "problem"
+    slug, i = base, 2
+    while db.execute(select(m.Challenge).where(m.Challenge.slug == slug)).first():
+        slug, i = f"{base}-{i}", i + 1
+    return slug
+
+
+@router.post("/api/problems/upload")
+def upload_problem(body: UploadIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    from .runner import RunnerUnavailable, get_runner, run_one
+    from .validation import validate_version
+    try:
+        data = base64.b64decode(body.content_b64, validate=True)
+    except ValueError:
+        raise DomainError(422, "bad_file", "The upload could not be read.")
+    prob, tests, errs = parse_problem(data)
+    if errs:
+        return {"ok": False, "errors": errs[:30]}
+    ref = str(prob["reference_solution"])
+    try:
+        r = get_runner()
+        for t in tests:   # fill blank expected values from the reference solution, in the isolated runner
+            if not t["has_expected"]:
+                out = run_one(r, ref, t["input"], None)
+                if out["actual"] is None:
+                    return {"ok": False, "errors": [f"Your reference solution did not return a JSON result for test {t['key']} ({out['outcome']}). {out['stderr'][-300:]}"]}
+                t["expected"] = out["actual"]
+    except RunnerUnavailable as e:
+        raise DomainError(503, "runner_unavailable", f"The isolated runner is not available: {e}")
+    title = str(prob["title"]).strip()[:200]
+    ch = m.Challenge(org_id=ctx.user.org_id, slug=_slug(db, title), title=title, difficulty=str(prob.get("difficulty") or "medium").strip().lower())
+    db.add(ch)
+    db.flush()
+    donor = db.execute(select(m.ChallengeVersion).where(m.ChallengeVersion.status == "PUBLISHED")).scalars().first()
+    rubric = copy.deepcopy(donor.rubric) if donor else {}
+    if rubric.get("signals"):
+        rubric["signals"]["constraints_edge_cases"] = GENERIC_CONSTRAINTS
+    minutes = int(prob.get("time_limit_minutes") or 45)
+    cv = m.ChallengeVersion(challenge_id=ch.id, version=1, statement_md=str(prob["description"]), starter_code=str(prob["starter_code"]),
+                            contract={"function": "solve", "input": "JSON object", "output": "JSON-serialisable dict", "comparison": "strict JSON equality"},
+                            language="python", rubric=rubric, rubric_version=donor.rubric_version if donor else "hexaiq-rubric-1",
+                            time_limit_s=max(300, minutes * 60), token_budget=15000, warn_thresholds=[0.7, 0.9],
+                            ai_policy={"BUILD": True, "DEBUG": False}, debug_policy={"mode": "mutate_accepted_code", "fallback": "technical_review"})
+    for i, t in enumerate(tests):
+        cv.tests.append(m.TestCase(suite=t["suite"], visibility=t["visibility"], key=t["key"], name=t["name"], input=t["input"],
+                                   expected=t["expected"], weight=1.0, tags=t["tags"], ordinal=i))
+    involves = [w.strip() for w in str(prob.get("debug_bug_involves") or "").split(",") if w.strip()]
+    cv.bug_recipes.append(m.BugRecipe(ordinal=0, operator="cmp_swap", params={"from": OPS[str(prob["debug_bug_from"]).strip()], "to": OPS[str(prob["debug_bug_to"]).strip()], "involves": involves},
+                                      description_private=f"{prob['debug_bug_from']} becomes {prob['debug_bug_to']}"))
+    cv.reference = m.ReferenceSolution(code=ref)
+    db.add(cv)
+    db.flush()
+    cv.validation_report = validate_version(cv)
+    if cv.validation_report["ok"]:
+        cv.status, cv.published_at = "PUBLISHED", m.now()
+    db.commit()
+    return {"ok": cv.validation_report["ok"], "challenge_version_id": cv.id, "title": title, "tests": len(tests),
+            "errors": cv.validation_report["errors"], "checks": cv.validation_report.get("checks"),
+            "note": "Published and ready to use." if cv.validation_report["ok"] else "Saved as a draft. Fix the listed problems and upload again."}
+
+
+# ------------------------------------------------------------------ results score sheet
+
+@router.get("/api/assessments/{aid}/score-sheet.xlsx")
+def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    from .api import _session_row
+    from .scoring import PI_CRITERIA, PQ_DIMS
+    from .service import prompt_usage
+    a = _own(db, ctx, aid)
+    cv = db.get(m.ChallengeVersion, a.challenge_version_id)
+    sessions = db.execute(select(m.Session).where(m.Session.assessment_id == a.id).order_by(m.Session.created_at)).scalars().all()
+    pq_labels = [lbl for _, lbl in PQ_DIMS]
+    pi_labels = [lbl for _, lbl, _ in PI_CRITERIA]
+    head = (["Candidate", "Email", "Status", "Submitted (UTC)"] + [f"Prompt Quality: {x} (10)" for x in pq_labels] + ["Prompt Quality total (40)"]
+            + [f"Prompt Improvement: {lbl} ({mx})" for _, lbl, mx in PI_CRITERIA] + ["Prompt Improvement total (10)", "Test Cases (30)", "Debug Test Cases (20)",
+               "Total (100)", f"Result (pass mark {a.pass_mark:g})", "Score status", "Prompts used"])
+    ws_rows = []
+    for s in sessions:
+        u = db.get(m.User, s.candidate_id)
+        row = _session_row(db, s)
+        card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == s.id, m.Scorecard.is_current)).scalar_one_or_none()
+        per: dict = {}
+        for c in (card.criteria if card else []):
+            per[(c.component, c.dimension)] = per.get((c.component, c.dimension), 0.0) + float(c.points)
+        pq = [round(next((v for (comp, dim), v in per.items() if comp == "PROMPT_QUALITY" and dim.startswith(lbl)), 0.0), 2) if card else None for lbl in pq_labels]
+        pi = [round(next((v for (comp, dim), v in per.items() if comp == "PROMPT_IMPROVEMENT" and dim.startswith(lbl)), 0.0), 2) if card else None for lbl in pi_labels]
+        sc, total = row["scores"], row["total"]
+        ws_rows.append([u.display_name, u.email, s.status.replace("_", " ").title(), s.submitted_at.isoformat(timespec="minutes") if s.submitted_at else ""]
+                       + pq + [sc.get("PROMPT_QUALITY")] + pi + [sc.get("PROMPT_IMPROVEMENT"), sc.get("TEST_CASES"), sc.get("DEBUG_TEST_CASES"), total,
+                                                                ("" if total is None else "Pass" if total >= a.pass_mark else "Below pass mark"),
+                                                                (row["review_status"] or "Not scored").replace("_", " ").title(), prompt_usage(db, s)["used"]])
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Score sheet"
+    ws.append(head)
+    for r in ws_rows:
+        ws.append([("'" + v) if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for v in r])
+    _style(ws, [24, 30, 16, 18] + [16] * (len(head) - 4))
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(head))}{max(2, len(ws_rows) + 1)}"
+    ws.row_dimensions[1].height = 48
+    info = wb.create_sheet("Rubric")
+    info.append(["Item", "Description"])
+    for r in [["Assessment", a.title], ["Problem", f"{cv.challenge.title} (version {cv.version})"], ["Generated (UTC)", utcnow().isoformat(timespec="minutes")],
+              ["Total", "Prompt Quality 40 + Prompt Improvement 10 + Test Cases 30 + Debug Test Cases 20 = 100."],
+              ["Prompt Quality (40)", "Four dimensions scored 0-10 each: " + "; ".join(pq_labels) + "."],
+              ["Prompt Improvement (10)", "; ".join(f"{lbl} 0-{mx}" for _, lbl, mx in PI_CRITERIA) + "."],
+              ["Test Cases (30)", "30 x passed / total official BUILD tests (public and hidden). Frozen when BUILD is submitted and passes."],
+              ["Debug Test Cases (20)", "20 x passed / total official DEBUG tests after the platform injects one bug and the candidate repairs it by hand."],
+              ["Score status", "'Review Required' means prompt marks were produced automatically and have not been confirmed by an administrator yet."],
+              ["Not scored", "Prompt count, tokens and cost are reported separately and never change the score."]]:
+        info.append(r)
+    _style(info, [26, 120])
+    buf = io.BytesIO()
+    wb.save(buf)
+    slug = re.sub(r"[^a-z0-9]+", "-", a.title.lower()).strip("-")[:40] or "assessment"
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="hexaiq-scores-{slug}.xlsx"'})
+
+
+# ------------------------------------------------------------------ clean-up of demonstration data
+
+def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
+    ids = [a.id for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == org_id)).scalars() if a.id not in (keep or set())]
+    if not ids:
+        return 0
+    p = {"a": ids}
+    S = "(SELECT id FROM sessions WHERE assessment_id = ANY(:a))"
+    for sql in [f"DELETE FROM test_results WHERE run_id IN (SELECT id FROM execution_runs WHERE session_id IN {S})",
+                f"DELETE FROM score_criteria WHERE scorecard_id IN (SELECT id FROM scorecards WHERE session_id IN {S})",
+                f"DELETE FROM review_actions WHERE session_id IN {S}"] + [
+                f"DELETE FROM {t} WHERE session_id IN {S}" for t in ("scorecards", "token_ledger", "model_requests", "execution_runs", "mutation_events",
+                                                                       "integrity_events", "session_events", "prompt_messages", "code_snapshots",
+                                                                       "context_snapshots", "join_tokens", "invitations")] + [
+                "DELETE FROM sessions WHERE assessment_id = ANY(:a)", "DELETE FROM invitations WHERE assessment_id = ANY(:a)",
+                "DELETE FROM assessments WHERE id = ANY(:a)"]:
+        db.execute(text(sql), p)
+    db.execute(text("DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE is_synthetic)"))
+    db.execute(text("DELETE FROM users WHERE is_synthetic AND id NOT IN (SELECT candidate_id FROM sessions)"))
+    return len(ids)

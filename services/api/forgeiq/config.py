@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     check_quota: int = 20
     public_run_quota: int = 60
 
+    seed_admin_email: str = "admin@forgeiq.demo"
+    seed_candidate_email: str = "candidate@forgeiq.demo"
+    seed_evaluator_email: str = "evaluator@forgeiq.demo"
+    enable_evaluator_role: bool = False       # HexaIQ has no evaluator persona; results are an administrator section
     seed_admin_password: str = ""
     seed_candidate_password: str = ""
     seed_evaluator_password: str = ""

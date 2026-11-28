@@ -35,7 +35,7 @@ export async function loadMe(): Promise<Me> {
   return me;
 }
 
-export const homeFor = (role: string) => (role === "ADMIN" ? "/admin" : role === "EVALUATOR" ? "/review" : "/candidate");
+export const homeFor = (role: string) => (role === "ADMIN" ? "/admin" : role === "EVALUATOR" ? "/admin/results" : "/candidate");
 export const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US"));
 export const score = (n: number | null | undefined) => (n === null || n === undefined ? "—" : (Math.round(n * 10) / 10).toString());
 export const clock = (s: number) => { const t = Math.max(0, Math.floor(s)); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };

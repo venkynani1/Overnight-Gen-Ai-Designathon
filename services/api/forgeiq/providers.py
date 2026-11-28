@@ -351,7 +351,50 @@ def _payment_script(meta: dict) -> str:
     return "\n".join(notes) + "\n\n```python\n" + "\n".join(lines) + "\n```\n"
 
 
-REPLAY_SCRIPTS = {"payment-settlement": _payment_script}
+def _asked(meta: dict) -> tuple[str, bool]:
+    asked = "\n".join(meta.get("candidate_texts") or [])
+    whole = _has(asked, r"(all|every|each)\s+(of\s+)?(the\s+)?(rules|requirements|constraints)|per the (statement|contract|spec)|follow the (statement|contract|spec)")
+    return asked, whole
+
+
+def _ledger_script(meta: dict) -> str:
+    """Inventory Ledger Reconciliation. Reacts only to what the candidate asked for (same policy as the payment script)."""
+    asked, whole = _asked(meta)
+    dedup = whole or _has(asked, r"once|duplicat|dedup|unique|repeat")
+    neg = whole or _has(asked, r"negative|below zero|less than zero")
+    lines = ["def solve(payload):", "    as_of = payload[\"as_of_seq\"]", "    balances = dict(payload[\"opening\"])"]
+    lines += (["    seen = set()"] if dedup else []) + ["    applied = 0", "    for move in payload[\"movements\"]:", "        if move[\"seq\"] > as_of:", "            continue"]
+    lines += (["        if move[\"id\"] in seen:", "            continue", "        seen.add(move[\"id\"])"] if dedup else [])
+    lines += ["        qty = move[\"qty\"]", "        if move[\"type\"] == \"OUT\":", "            qty = -qty",
+              "        balances[move[\"sku\"]] = balances.get(move[\"sku\"], 0) + qty", "        applied += 1",
+              "    negative = sorted(sku for sku in balances if balances[sku] < 0)" if neg else "    negative = []",
+              "    return {\"balances\": balances, \"negative_skus\": negative, \"movements_applied\": applied}"]
+    notes = ["Applies IN, OUT and ADJUST movements up to and including as_of_seq; unknown SKUs start at zero."]
+    notes.append("Each movement id is applied once." if dedup else "Note: you did not ask for duplicate handling, so a repeated movement id is applied again.")
+    notes.append("negative_skus lists SKUs below zero in string order." if neg else "Note: you did not say how to fill negative_skus, so it is left empty.")
+    return "\n".join(notes) + "\n\n```python\n" + "\n".join(lines) + "\n```\n"
+
+
+def _usage_script(meta: dict) -> str:
+    """API Usage Log Analysis. Reacts only to what the candidate asked for."""
+    asked, whole = _asked(meta)
+    sort = whole or _has(asked, r"sort|order|descending|tie|rank")
+    fivexx = whole or _has(asked, r"5xx|\b500\b|server error|>= ?500")
+    lines = ["def solve(payload):", "    start = payload[\"window_start_s\"]", "    end = payload[\"window_end_s\"]", "    stats = {}", "    slowest = None", "    total = 0",
+             "    for record in payload[\"records\"]:", "        ts = record[\"ts_s\"]", "        if ts < start:", "            continue", "        if ts >= end:", "            continue",
+             "        total += 1", "        entry = stats.setdefault(record[\"api_key\"], [0, 0])", "        entry[0] += 1",
+             f"        if record[\"status\"] >= {500 if fivexx else 400}:", "            entry[1] += 1",
+             "        if slowest is None or record[\"latency_ms\"] > slowest:", "            slowest = record[\"latency_ms\"]",
+             "    rows = [{\"api_key\": key, \"requests\": value[0], \"errors\": value[1]} for key, value in stats.items()]"]
+    lines += (["    rows.sort(key=lambda row: (-row[\"requests\"], row[\"api_key\"]))"] if sort else [])
+    lines += ["    return {\"total_requests\": total, \"by_key\": rows, \"slowest_ms\": slowest}"]
+    notes = ["Counts records with window_start_s <= ts_s < window_end_s per api_key and keeps the slowest latency (null when nothing is included)."]
+    notes.append("Errors are statuses of 500 or higher." if fivexx else "Note: you did not define an error, so any status of 400 or higher is counted.")
+    notes.append("by_key is sorted by requests (descending), then api_key." if sort else "Note: you did not specify an order for by_key, so it follows the input order.")
+    return "\n".join(notes) + "\n\n```python\n" + "\n".join(lines) + "\n```\n"
+
+
+REPLAY_SCRIPTS = {"payment-settlement": _payment_script, "inventory-ledger": _ledger_script, "api-usage-log": _usage_script}
 
 
 class ReplayProvider:

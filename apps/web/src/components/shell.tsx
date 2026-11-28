@@ -19,8 +19,8 @@ export function useMe(roles?: string[]) {
 }
 
 const NAV: Record<string, { href: string; label: string }[]> = {
-  ADMIN: [{ href: "/admin", label: "Overview" }, { href: "/admin/challenges", label: "Challenges" }, { href: "/admin/assessments", label: "Assessments" }, { href: "/admin/emails", label: "Email templates" }, { href: "/admin/provider", label: "AI provider" }, { href: "/admin/cost", label: "Cost intelligence" }, { href: "/review", label: "Review & analytics" }],
-  EVALUATOR: [{ href: "/review", label: "Review & analytics" }],
+  ADMIN: [{ href: "/admin", label: "Overview" }, { href: "/admin/assessments", label: "Assessments" }, { href: "/admin/invitations", label: "Invitations" }, { href: "/admin/results", label: "Results" }, { href: "/admin/ai", label: "AI & Cost" }],
+  EVALUATOR: [{ href: "/admin/results", label: "Results" }],
   CANDIDATE: [{ href: "/candidate", label: "My assessments" }],
 };
 
@@ -35,7 +35,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
     <div className="min-h-full">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5">
-          <Link href="/" className="text-base font-bold tracking-tight text-slate-900">Forge<span className="text-teal-700">IQ</span></Link>
+          <Link href="/" className="text-base font-bold tracking-tight text-slate-900">Hexa<span className="text-teal-700">IQ</span></Link>
           <nav aria-label="Main" className="flex flex-wrap gap-1">
             {NAV[u.role].map((n) => {
               const active = n.href === "/admin" ? path === "/admin" : path.startsWith(n.href);
@@ -44,7 +44,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
             })}
           </nav>
           <div className="ml-auto flex items-center gap-3 text-sm text-slate-600">
-            {me.data.demo_mode && <Badge tone="amber" title="Explicitly marked demo environment">Demo environment</Badge>}
+            
             <span>{u.display_name} · <span className="lowercase">{u.role}</span></span>
             <button className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100" onClick={async () => { await api("/auth/logout", { method: "POST" }); qc.clear(); router.replace("/login"); }}>
               <LogOut className="h-4 w-4" aria-hidden />Sign out
