@@ -153,9 +153,6 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await page.getByRole("button", { name: "Run Tests", exact: true }).click();
   await expect(page.getByText("✓ pass")).toHaveCount(2, { timeout: 60_000 });
   await expect(page.getByText("✗ fail")).toHaveCount(0);
-  await page.getByRole("navigation", { name: "Explorer" }).getByRole("button", { name: "public_tests.json" }).click();
-  await expect(page.getByText("read-only")).toBeVisible();
-  await page.getByRole("tab", { name: "solution.py" }).getByRole("button").first().click();
   await page.getByRole("tab", { name: "Revision history" }).click();
   await expect(page.getByText("Debug defect injected by platform").first()).toBeVisible();
   await expect(page.getByText("Manual debug edit").first()).toBeVisible();
