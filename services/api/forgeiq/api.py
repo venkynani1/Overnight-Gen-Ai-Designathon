@@ -1,6 +1,7 @@
 """ForgeIQ REST API. All business rules are enforced here; the frontend is never authoritative."""
 from __future__ import annotations
 
+import logging
 import asyncio
 import json
 from datetime import timedelta
@@ -39,6 +40,13 @@ async def limit_body(request: Request, call_next):
     if cl and int(cl) > (8 * MAX_BODY if request.url.path.startswith(("/api/challenge-versions/", "/api/problems/upload")) else MAX_BODY):
         return JSONResponse({"error": {"code": "too_large", "message": "Request body is too large."}}, status_code=413)
     return await call_next(request)
+
+
+@app.exception_handler(Exception)
+async def unhandled(request: Request, e: Exception):
+    # One searchable line per failure (the platform log viewer truncates long tracebacks).
+    logging.getLogger("forgeiq.api").error("UNHANDLED %s %s -> %s: %s", request.method, request.url.path, type(e).__name__, str(e)[:500])
+    return JSONResponse({"error": {"code": "server_error", "message": "Something went wrong on our side. Please try again."}}, status_code=500)
 
 
 @app.exception_handler(DomainError)
