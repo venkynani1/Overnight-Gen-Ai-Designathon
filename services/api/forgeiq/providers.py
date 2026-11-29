@@ -362,6 +362,15 @@ def _ledger_script(meta: dict) -> str:
     asked, whole = _asked(meta)
     dedup = whole or _has(asked, r"once|duplicat|dedup|unique|repeat")
     neg = whole or _has(asked, r"negative|below zero|less than zero")
+    if meta.get("language") == "javascript":
+        js = ["function solve(payload) {", "  const as_of = payload.as_of_seq;", "  const balances = { ...payload.opening };"]
+        js += (["  const seen = new Set();"] if dedup else []) + ["  let applied = 0;", "  for (const move of payload.movements) {", "    if (move.seq > as_of) continue;"]
+        js += (["    if (seen.has(move.id)) continue;", "    seen.add(move.id);"] if dedup else [])
+        js += ["    let qty = move.qty;", "    if (move.type === \"OUT\") qty = -qty;", "    balances[move.sku] = (balances[move.sku] || 0) + qty;", "    applied += 1;", "  }",
+               "  const negative = Object.keys(balances).filter((sku) => balances[sku] < 0).sort();" if neg else "  const negative = [];",
+               "  return { balances, negative_skus: negative, movements_applied: applied };", "}"]
+        note = "Applies movements up to and including as_of_seq." + ("" if dedup else " Repeated movement ids are applied again.") + ("" if neg else " negative_skus is left empty.")
+        return note + "\n\n```javascript\n" + "\n".join(js) + "\n```\n"
     lines = ["def solve(payload):", "    as_of = payload[\"as_of_seq\"]", "    balances = dict(payload[\"opening\"])"]
     lines += (["    seen = set()"] if dedup else []) + ["    applied = 0", "    for move in payload[\"movements\"]:", "        if move[\"seq\"] > as_of:", "            continue"]
     lines += (["        if move[\"id\"] in seen:", "            continue", "        seen.add(move[\"id\"])"] if dedup else [])
@@ -380,6 +389,16 @@ def _usage_script(meta: dict) -> str:
     asked, whole = _asked(meta)
     sort = whole or _has(asked, r"sort|order|descending|tie|rank")
     fivexx = whole or _has(asked, r"5xx|\b500\b|server error|>= ?500")
+    if meta.get("language") == "javascript":
+        js = ["function solve(payload) {", "  const start = payload.window_start_s;", "  const end = payload.window_end_s;", "  const stats = new Map();", "  let slowest = null;", "  let total = 0;",
+              "  for (const record of payload.records) {", "    const ts = record.ts_s;", "    if (ts < start) continue;", "    if (ts >= end) continue;", "    total += 1;",
+              "    if (!stats.has(record.api_key)) stats.set(record.api_key, [0, 0]);", "    const entry = stats.get(record.api_key);", "    entry[0] += 1;",
+              f"    if (record.status >= {500 if fivexx else 400}) entry[1] += 1;", "    if (slowest === null || record.latency_ms > slowest) slowest = record.latency_ms;", "  }",
+              "  const rows = [...stats].map(([key, v]) => ({ api_key: key, requests: v[0], errors: v[1] }));"]
+        js += (["  rows.sort((a, b) => b.requests - a.requests || (a.api_key < b.api_key ? -1 : a.api_key > b.api_key ? 1 : 0));"] if sort else [])
+        js += ["  return { total_requests: total, by_key: rows, slowest_ms: slowest };", "}"]
+        note = "Counts records with window_start_s <= ts_s < window_end_s per api_key." + ("" if fivexx else " Any status of 400 or higher is counted as an error.") + ("" if sort else " by_key follows the input order.")
+        return note + "\n\n```javascript\n" + "\n".join(js) + "\n```\n"
     lines = ["def solve(payload):", "    start = payload[\"window_start_s\"]", "    end = payload[\"window_end_s\"]", "    stats = {}", "    slowest = None", "    total = 0",
              "    for record in payload[\"records\"]:", "        ts = record[\"ts_s\"]", "        if ts < start:", "            continue", "        if ts >= end:", "            continue",
              "        total += 1", "        entry = stats.setdefault(record[\"api_key\"], [0, 0])", "        entry[0] += 1",

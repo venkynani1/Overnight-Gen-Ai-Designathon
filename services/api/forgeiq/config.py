@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     aicredits_eval_model: str = ""            # prompt-quality evaluator, e.g. openai/gpt-6-luna; empty = same model as the assistant
     ai_prompt_caching: bool = False           # sends the documented `cache: true` option; UNVERIFIED until a live check
     ai_stream_usage: bool = True              # ask for usage in the final stream chunk (OpenAI convention; unverified here)
-    enable_javascript: bool = False           # JavaScript is parked until deterministic JS mutation exists
+    enable_javascript: bool = True            # JavaScript uses the deterministic JS comparison mutation (no substitute exercise)
     anthropic_api_key: str = ""
     anthropic_model: str = ""
     ai_max_output_tokens: int = 1500

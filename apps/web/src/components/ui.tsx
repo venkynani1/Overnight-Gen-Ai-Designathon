@@ -8,9 +8,9 @@ type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "pri
 export function Button({ variant = "secondary", size = "md", busy, reason, className, children, disabled, ...p }: BtnProps) {
   return (
     <button {...p} disabled={disabled || busy} title={disabled && reason ? reason : p.title}
-      className={clsx("inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        size === "sm" ? "h-7 px-2.5 text-xs" : "h-9 px-3.5 text-sm",
-        variant === "primary" && "bg-teal-700 text-white hover:bg-teal-800",
+      className={clsx("inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        size === "sm" ? "h-8 px-3 text-xs" : "h-10 px-4 text-sm",
+        variant === "primary" && "bg-teal-700 text-white shadow-sm hover:bg-teal-800",
         variant === "secondary" && "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50",
         variant === "ghost" && "text-slate-700 hover:bg-slate-100",
         variant === "danger" && "bg-red-700 text-white hover:bg-red-800", className)}>
@@ -20,11 +20,11 @@ export function Button({ variant = "secondary", size = "md", busy, reason, class
 }
 
 export function Card({ className, children, ...p }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div {...p} className={clsx("rounded-lg border border-slate-200 bg-white", className)}>{children}</div>;
+  return <div {...p} className={clsx("rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(10,26,102,0.06)]", className)}>{children}</div>;
 }
 
 const TONES: Record<string, string> = {
-  slate: "bg-slate-100 text-slate-700 border-slate-200", teal: "bg-teal-50 text-teal-800 border-teal-200", amber: "bg-amber-50 text-amber-900 border-amber-300",
+  slate: "bg-slate-100 text-slate-700 border-slate-200", teal: "bg-emerald-50 text-emerald-800 border-emerald-200", amber: "bg-amber-50 text-amber-900 border-amber-300",
   red: "bg-red-50 text-red-800 border-red-200", blue: "bg-sky-50 text-sky-800 border-sky-200", violet: "bg-violet-50 text-violet-800 border-violet-200",
 };
 export function Badge({ tone = "slate", children, className, title }: { tone?: keyof typeof TONES | string; children: React.ReactNode; className?: string; title?: string }) {
@@ -103,7 +103,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, dark, label }: {
 export const Field = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
   <label className="block text-sm"><span className="mb-1 block font-medium text-slate-700">{label}</span>{children}{hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}</label>
 );
-export const inputCls = "w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400";
+export const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100";
 export const Spinner = ({ label = "Loading…" }: { label?: string }) => <div role="status" className="flex items-center gap-2 p-6 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{label}</div>;
 
 /** Minimal, safe renderer for the challenge statement (headings, bold, inline code, lists). No raw HTML. */

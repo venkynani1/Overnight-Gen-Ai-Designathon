@@ -452,7 +452,17 @@ export default function Workspace() {
             <div className="border-b border-slate-700 p-3 text-xs">
               <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-slate-100">{pr.remaining} <span className="font-normal text-slate-400">prompts remaining</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
               <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.used + pr.pending} of ${pr.limit} prompts used`}><div className="h-full bg-teal-500" style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
-              <button className="mt-2 text-[11px] text-slate-300 underline" aria-expanded={showIntel} onClick={() => setShowIntel((v) => !v)}>{showIntel ? "Hide" : "Show"} Token Intelligence (advisory)</button>
+              {s.token_intel && (() => {
+                const ti = s.token_intel; const tgt = ti.advisory_target; const pct = tgt ? Math.min(100, (100 * ti.processed_tokens) / tgt) : 0;
+                return (
+                  <div className="mt-3" data-testid="token-meter">
+                    <div className="flex items-baseline justify-between"><span className="text-slate-200"><b className="tabular-nums text-slate-100">{ti.processed_tokens.toLocaleString()}</b> tokens used</span>
+                      <span className="text-slate-400">{tgt ? `${Math.max(0, tgt - ti.processed_tokens).toLocaleString()} left of ${tgt.toLocaleString()} (advisory)` : "no token target"}</span></div>
+                    {tgt ? <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${Math.round(pct)}% of the advisory token target used`}><div className={pct >= 90 ? "h-full bg-red-400" : pct >= 70 ? "h-full bg-amber-400" : "h-full bg-sky-400"} style={{ width: `${pct}%` }} /></div> : null}
+                    {tgt && pct >= 70 && <div role="status" className="mt-1.5 text-amber-200">High token use. Ask for a focused change and refer to the failing test instead of repeating the problem.</div>}
+                  </div>);
+              })()}
+              <button className="mt-2 text-[11px] text-slate-300 underline" aria-expanded={showIntel} onClick={() => setShowIntel((v) => !v)}>{showIntel ? "Hide" : "Show"} usage trend and tips</button>
               {showIntel && s.token_intel && <TokenIntel ti={s.token_intel} />}
               {!build && <div role="note" className="mt-2 rounded border border-violet-400 bg-violet-950 p-2 text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
               {build && noPrompts && <div role="alert" className="mt-2 rounded border border-amber-400 bg-amber-950 p-2 text-amber-100">All {pr.limit} prompts are used. You can still apply a completed suggestion, run tests and submit.</div>}

@@ -34,6 +34,7 @@ function Detail({ aid }: { aid: string }) {
         </div>
       </div>
       {err && <Alert tone="error" className="mb-3">{err}</Alert>}
+      {d.is_synthetic && <Alert tone="warn" className="mb-3" title="Synthetic demonstration data">These five candidates are authored examples (prompts, token usage and scores) that show how HexaIQ reports results. They are not real participants.</Alert>}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">{[["Invited", d.rows.length], ["Scored", scored.length], ["Average score", avg === null ? "—" : score(avg)],
         ["Passed", scored.filter((r: any) => r.total >= d.pass_mark).length]].map(([k, v]) => (
         <Card key={k as string} className="p-4"><div className="text-xs font-medium uppercase tracking-wide text-slate-500">{k}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{v as any}</div></Card>))}</div>
@@ -60,15 +61,20 @@ function Page() {
   const params = useSearchParams();
   const as = useQuery({ queryKey: ["assessments"], queryFn: () => api<any[]>("/assessments") });
   const list = (as.data || []).filter((a) => !a.is_synthetic);
+  const samples = (as.data || []).filter((a) => a.is_synthetic && !a.archived);
   const [aid, setAid] = useState(params.get("a") || "");
   useEffect(() => { if (!aid && list.length) setAid(list[0].id); }, [list.length]); // eslint-disable-line
   return (
     <Shell roles={["ADMIN"]} title="Results">
-      {as.isLoading ? <Spinner /> : !list.length ? <Card className="p-8 text-center text-sm text-slate-500">No assessments yet.</Card> : (
+      {as.isLoading ? <Spinner /> : !list.length && !samples.length ? <Card className="p-8 text-center text-sm text-slate-500">No assessments yet.</Card> : (
         <div className="grid gap-4 lg:grid-cols-4">
           <div className="space-y-2">{list.map((a) => (
             <button key={a.id} onClick={() => setAid(a.id)} className={clsx("w-full rounded-md border p-3 text-left text-sm", aid === a.id ? "border-teal-700 bg-teal-50" : "border-slate-200 bg-white hover:bg-slate-50")}>
-              <div className="font-medium">{a.title}</div><div className="text-xs text-slate-500">{a.sessions} candidate(s){a.archived ? " · archived" : ""} · created {when(a.created_at)}</div></button>))}</div>
+              <div className="font-medium">{a.title}</div><div className="text-xs text-slate-500">{a.sessions} candidate(s){a.archived ? " · archived" : ""} · created {when(a.created_at)}</div></button>))}
+            {samples.length > 0 && <div className="pt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Sample scorecards</div>}
+            {samples.map((a) => (
+            <button key={a.id} onClick={() => setAid(a.id)} className={clsx("w-full rounded-md border p-3 text-left text-sm", aid === a.id ? "border-teal-700 bg-teal-50" : "border-dashed border-slate-300 bg-white hover:bg-slate-50")}>
+              <div className="font-medium">Five synthetic candidates</div><div className="text-xs text-slate-500">Authored demonstration data, clearly labelled</div></button>))}</div>
           <div className="lg:col-span-3">{aid && <Detail key={aid} aid={aid} />}</div>
         </div>)}
     </Shell>

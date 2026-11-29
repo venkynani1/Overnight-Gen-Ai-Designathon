@@ -51,7 +51,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await shot(admin, "02-admin-new-assessment");
   await admin.getByRole("button", { name: "Create assessment" }).click();
   await expect(admin.getByText(title)).toBeVisible();
-  await admin.locator("div.rounded-lg").filter({ hasText: title }).getByRole("link", { name: "Invite" }).click();
+  await admin.locator("div.rounded-xl").filter({ hasText: title }).getByRole("link", { name: "Invite" }).click();
   await admin.getByLabel("Or paste candidates").fill(`E2E Candidate, ${email}`);
   await admin.getByRole("button", { name: /invitation link|Send 1 invitation/ }).click();
   const joinUrl = (await admin.getByTestId("join-url").first().innerText()).trim();
@@ -63,7 +63,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   const page = await candCtx.newPage();
   page.on("pageerror", (e) => console.log("PAGEERROR", e.message.slice(0, 400)));
   await page.goto(new URL(joinUrl).pathname + new URL(joinUrl).search);
-  await expect(page.getByText("You have been invited to an assessment")).toBeVisible();
+  await expect(page.getByText(/invited to an assessment/)).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);   // invited candidates never see the sign-in form
   await page.getByRole("button", { name: "Join assessment" }).click();
   await expect(page.getByText("Score (100)")).toBeVisible();
@@ -116,7 +116,8 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 2 \/ 40/);   // the note used no prompt
   await shot(page, "06-prompt-count-and-note");
   // ---- advisory Token Intelligence: past the target, still not blocked
-  await page.getByRole("button", { name: /Show Token Intelligence/ }).click();
+  await expect(page.getByTestId("token-meter")).toContainText(/High token use/);
+  await page.getByRole("button", { name: /Show usage trend and tips/ }).click();
   await expect(page.getByTestId("token-intel")).toContainText("Advisory target");
   await expect(page.getByTestId("token-intel")).toContainText(/does not block/);
   await shot(page, "06b-token-intelligence");

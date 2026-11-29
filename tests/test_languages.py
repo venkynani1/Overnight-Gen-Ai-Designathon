@@ -15,7 +15,7 @@ from forgeiq.config import get_settings
 
 @pytest.fixture(autouse=True)
 def _javascript_flag(request):
-    """JavaScript is parked behind ENABLE_JAVASCRIPT; these tests exercise the preserved implementation."""
+    """ENABLE_JAVASCRIPT can switch JavaScript off; tests named *flag_off* check that switch."""
     on = "flag_off" not in request.node.name
     old, get_settings().enable_javascript = get_settings().enable_javascript, on
     yield
@@ -28,25 +28,35 @@ def test_flag_off_javascript_is_not_offered_for_new_assessments(admin):
     assert r.status_code == 422 and r.json()["error"]["code"] == "bad_language"
 
 
-def test_javascript_packs_pass_all_tests_and_variants_are_valid_debug_starters():
+def test_javascript_packs_pass_all_tests_and_the_deterministic_bug_is_valid_in_javascript():
+    from forgeiq import mutation
+    from forgeiq.tasks import validate_mutant
     r = get_runner()
+    checked = []
     for path in sorted((ROOT / "fixtures" / "challenges").glob("*.json")):
         doc = json.loads(path.read_text())
         if ("javascript", doc["slug"]) not in languages.REFERENCE:
-            continue   # the three Phase 4 challenges are Python-only (JavaScript is parked)
-        doc["tests"] = [t for t in doc["tests"] if "large" not in t["tags"]]   # totals above 2^53 are a Python-only case
-        ref, variant = languages.REFERENCE[("javascript", doc["slug"])], languages.VARIANT[("javascript", doc["slug"])]
-        assert all(run_one(r, ref, t["input"], t["expected"], "javascript")["outcome"] == "PASS" for t in doc["tests"]), path.name
-        dbg = {t["key"]: (run_one(r, variant, t["input"], t["expected"], "javascript")["outcome"], t["tags"], t["visibility"]) for t in doc["tests"] if t["suite"] == "DEBUG"}
-        assert any(o == "FAIL" and "defect" in tags and vis == "PUBLIC" for o, tags, vis in dbg.values()), path.name
-        assert all(o == "PASS" for o, tags, _ in dbg.values() if "stable" in tags), path.name
-        assert languages.supported(doc["slug"]) == ["python", "javascript"] or set(languages.supported(doc["slug"])) == {"python", "javascript"}
+            continue
+        tests = doc["tests"]
+        ref = languages.REFERENCE[("javascript", doc["slug"])]
+        assert all(run_one(r, ref, t["input"], t["expected"], "javascript")["outcome"] == "PASS" for t in tests), path.name
+        valid = []
+        for op, recipe, mutated, fb in mutation.candidates(ref, [{**x, "ordinal": i} for i, x in enumerate(doc["bug_recipes"]) if x["operator"] == "cmp_swap"], 7, "javascript"):
+            assert fb == "NONE" and op == "cmp_swap" and recipe["language"] == "javascript"
+            res = [{"test": type("T", (), {"key": t["key"], "tags": t["tags"], "visibility": t["visibility"]})(), **run_one(r, mutated, t["input"], t["expected"], "javascript")}
+                   for t in tests if t["suite"] == "DEBUG"]
+            valid.append(validate_mutant(res)["valid"])
+            assert mutation.replay(ref, recipe, 7) == mutated                       # reproducible
+        assert any(valid), path.name
+        assert languages.supported(doc["slug"]) == ["python", "javascript"]
+        checked.append(doc["slug"])
+    assert {"payment-settlement", "inventory-ledger", "api-usage-log", "ticket-priority"} <= set(checked)
     loop = run_one(r, "function solve(p) { while (true) {} }", {}, {}, "javascript")
     net = run_one(r, "function solve(p) { try { require('child_process').execSync('getent hosts example.com'); return {net:'OPEN'} } catch (e) { return {net:'BLOCKED'} } }", {}, {"net": "BLOCKED"}, "javascript")
     assert loop["outcome"] == "TIMEOUT" and net["outcome"] == "PASS"
 
 
-def test_javascript_session_end_to_end_with_prepared_debug_variant(admin, evaluator):
+def test_javascript_candidate_gets_a_mutation_of_their_own_code_not_a_substitute(admin, evaluator):
     assert admin.post("/api/assessments", BASE(admin, candidates=[{"email": "x1@test.invalid"}], languages=["rust"])).status_code == 422
     r = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "js1@test.invalid"}], languages=["python", "javascript"])).json()
     cand = Api()
@@ -60,16 +70,34 @@ def test_javascript_session_end_to_end_with_prepared_debug_variant(admin, evalua
     code = apply_last(cand, sid)["content"]
     assert "function solve" in code and "def solve" not in code
     assert run(cand, sid, "CHECK")["all_passed"]
-    st = cand.post(f"/api/sessions/{sid}/debug/start").json()
-    assert st["stage"] == "DEBUG" and st["code_origin"] == "PREPARED_VARIANT" and st["debug"]["variant_label"] == "Prepared debug variant"
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["stage"] == "DEBUG" and st["code_origin"] == "MUTATED" and "settled_at_s >= cutoff" in st["code"]
     assert any(t["outcome"] == "FAIL" for t in run(cand, sid, "PUBLIC")["public"])
-    fixed = st["code"].replace(">= payload.cutoff_s", "> payload.cutoff_s")
+    fixed = st["code"].replace("settled_at_s >= cutoff", "settled_at_s > cutoff")
     assert cand.put(f"/api/sessions/{sid}/code", {"content": fixed, "expected_revision": st["code_revision"]}).status_code == 200
     assert run(cand, sid, "CHECK")["all_passed"]
     cand.post(f"/api/sessions/{sid}/submit", {})
     ev = evaluator.get(f"/api/review/sessions/{sid}").json()
     comp = ev["scorecard"]["components"]
     assert ev["session"]["language"] == "javascript" and comp["TEST_CASES"]["points"] == 30 and comp["DEBUG_TEST_CASES"]["points"] == 20
+    assert ev["mutation"]["fallback_type"] == "NONE" and ev["mutation"]["recipe"]["language"] == "javascript"
+
+
+def test_javascript_replay_for_the_inventory_ledger(admin):
+    vid = [v for v in next(c for c in admin.get("/api/challenges").json() if c["slug"] == "inventory-ledger")["versions"] if v["status"] == "PUBLISHED"][-1]["id"]
+    r = admin.post("/api/assessments", {"title": "js ledger", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700, "warn_thresholds": [0.7, 0.9],
+                                        "candidates": [{"email": "jsl@test.invalid"}], "languages": ["python", "javascript"]}).json()
+    cand = Api()
+    sid = cand.join(r["sessions"][0]["join_token"])
+    cand.post(f"/api/sessions/{sid}/start", {"language": "javascript"})
+    ask(cand, sid, "Write solve(payload) that applies movements up to as_of_seq and returns balances and movements_applied.")
+    apply_last(cand, sid)
+    assert [t["key"] for t in run(cand, sid, "PUBLIC")["public"] if t["outcome"] != "PASS"] == ["P1"]
+    ask(cand, sid, "P1 fails: list SKUs whose balance is below zero, sorted, and apply each movement id once.")
+    apply_last(cand, sid)
+    assert run(cand, sid, "CHECK")["all_passed"]
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["stage"] == "DEBUG" and st["code_origin"] == "MUTATED" and "move.seq >= as_of" in st["code"]
 
 
 def test_camera_microphone_and_identity_require_consent_and_are_staff_only(admin, evaluator):

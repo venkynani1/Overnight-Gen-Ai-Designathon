@@ -249,11 +249,9 @@ def prepare_debug(session_id: str):
         tests = list(db.execute(select(m.TestCase).where(m.TestCase.challenge_version_id == cv.id, m.TestCase.suite == "DEBUG")
                                 .order_by(m.TestCase.ordinal)).scalars())
         lang = sess.language
-        if lang == "python":   # v2: never switch a candidate to a different exercise; no registered operator -> technical review
-            recipes = [r for r in recipes if r["operator"] != "prepared_variant"]
-        if lang != "python":  # AST mutation is Python-only: other languages use the disclosed, validated prepared variant
-            from . import languages
-            recipes = [{"operator": "prepared_variant", "params": {}, "ordinal": 0, "variant_code": languages.VARIANT.get((lang, cv.challenge.slug))}]
+        # Never switch a candidate to a different exercise: only deterministic mutations of THEIR code are used.
+        # If no registered operator applies, the session goes to technical review.
+        recipes = [r for r in recipes if r["operator"] != "prepared_variant"]
         db.expunge_all()
     seed = zlib.crc32(session_id.encode()) & 0x7FFFFFFF
     chosen, attempts, infra = None, 0, None
@@ -261,7 +259,7 @@ def prepare_debug(session_id: str):
         clean = run_suite(source, tests, lang)
         clean_ok = all(r["outcome"] == "PASS" for r in clean)
         clean_summary = {r["test"].key: r["outcome"] for r in clean}
-        for op, recipe, mutated, fallback in mutation.candidates(source, recipes, seed):
+        for op, recipe, mutated, fallback in mutation.candidates(source, recipes, seed, lang):
             attempts += 1
             if op == "cmp_swap" and not clean_ok:
                 continue  # baseline must pass the debug suite before its own source may be mutated

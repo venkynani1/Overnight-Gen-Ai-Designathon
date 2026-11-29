@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { api, ApiError, loadMe } from "@/lib/api";
+import { Logo } from "./brand";
 import { Badge, Spinner } from "./ui";
 
 export function useMe(roles?: string[]) {
@@ -33,28 +34,28 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
   const u = me.data.user;
   return (
     <div className="min-h-full">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5">
-          <Link href="/" className="text-base font-bold tracking-tight text-slate-900">Hexa<span className="text-teal-700">IQ</span></Link>
+      <header className="sticky top-0 z-30 bg-navy text-white shadow-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-8 gap-y-2 px-6 py-3">
+          <Link href="/" aria-label="HexaIQ home"><Logo light size="sm" /></Link>
           <nav aria-label="Main" className="flex flex-wrap gap-1">
             {NAV[u.role].map((n) => {
               const active = n.href === "/admin" ? path === "/admin" : path.startsWith(n.href);
               return <Link key={n.href} href={n.href} aria-current={active ? "page" : undefined}
-                className={clsx("rounded-md px-2.5 py-1.5 text-sm font-medium", active ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100")}>{n.label}</Link>;
+                className={clsx("rounded-lg px-3 py-1.5 text-sm font-medium transition-colors", active ? "bg-white/15 text-white" : "text-blue-100 hover:bg-white/10 hover:text-white")}>{n.label}</Link>;
             })}
           </nav>
-          <div className="ml-auto flex items-center gap-3 text-sm text-slate-600">
+          <div className="ml-auto flex items-center gap-3 text-sm text-blue-100">
             
-            <span>{u.display_name} · <span className="lowercase">{u.role}</span></span>
-            <button className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100" onClick={async () => { await api("/auth/logout", { method: "POST" }); qc.clear(); router.replace("/login"); }}>
+            <span className="hidden sm:inline"><span className="grid h-8 w-8 place-items-center rounded-full bg-lime text-xs font-bold text-navy" title={`${u.display_name} · ${u.role.toLowerCase()}`} aria-label={u.display_name}>{u.display_name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span></span>
+            <button className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/10" onClick={async () => { await api("/auth/logout", { method: "POST" }); qc.clear(); router.replace("/login"); }}>
               <LogOut className="h-4 w-4" aria-hidden />Sign out
             </button>
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-4 py-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <main className="mx-auto max-w-7xl px-6 py-8">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold tracking-tight text-navy">{title}</h1>
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
         {children}

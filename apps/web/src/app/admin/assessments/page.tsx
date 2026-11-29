@@ -10,7 +10,9 @@ import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner
 
 const PROMPT_PRESETS = [40, 45, 50];
 const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" };
-const BLANK = { id: "", title: "", vid: "", difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "", proctor: PROCTOR0 };
+const BLANK = { id: "", title: "", vid: "", difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], proctor: PROCTOR0 };
+const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript" };
+const RUBRIC = [["Prompt Quality", 40, "Task and output clarity · constraints and edge cases · appropriate guidance · verification awareness (10 each)"], ["Prompt Improvement", 10, "Identifies the failure (3) · addresses the cause (3) · focused change (2) · verification check (2)"], ["Test Cases", 30, "Share of official BUILD tests passed, public and hidden"], ["Debug Test Cases", 20, "Share of official DEBUG tests passed after the manual repair"]] as const;
 type Form = typeof BLANK;
 
 const Toggle = ({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => (
@@ -40,20 +42,21 @@ export default function Assessments() {
   const note = (t: string) => { setToast(t); setTimeout(() => setToast(null), 4000); };
   const refresh = () => { qc.invalidateQueries({ queryKey: ["assessments"] }); qc.invalidateQueries({ queryKey: ["challenges"] }); };
 
-  const openNew = () => { setErr(null); setUpload(null); setF({ ...BLANK, vid: problems[0]?.v.id || "" }); };
+  const langsFor = (vid: string) => (problems.find((p) => p.v.id === vid)?.c.languages as string[]) || ["python"];
+  const openNew = () => { setErr(null); setUpload(null); const vid = problems[0]?.v.id || ""; setF({ ...BLANK, vid, langs: langsFor(vid) }); };
   const openEdit = (a: any) => {
     setErr(null); setUpload(null);
     setF({ id: a.id, title: a.title, vid: a.challenge_version_id, difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
-      pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", proctor: { ...PROCTOR0, ...(a.proctoring || {}) } });
+      pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], proctor: { ...PROCTOR0, ...(a.proctoring || {}) } });
   };
   const save = async () => {
     if (!f) return;
     setBusy(true); setErr(null);
     const common = { title: f.title, difficulty: f.difficulty, skill_tags: f.skills.split(",").map((x) => x.trim()).filter(Boolean), time_limit_s: f.minutes * 60,
-      pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor };
+      pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor, languages: f.langs };
     try {
       if (f.id) { const r = await api(`/assessments/${f.id}`, { method: "PATCH", body: { ...common, token_target: f.target ? +f.target : 0 } }); note(`Saved. ${r.updated_waiting_candidates} invited candidate(s) who have not started get the new settings.`); }
-      else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, token_budget: 15000, warn_thresholds: [0.7, 0.9], languages: ["python"], token_target: f.target ? +f.target : null } }); note("Assessment created. Invite candidates from the Invitations section."); }
+      else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null } }); note("Assessment created. Invite candidates from the Invitations section."); }
       setF(null); refresh();
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -82,6 +85,7 @@ export default function Assessments() {
               <div className="min-w-0"><div className="font-semibold text-slate-900">{a.title}</div><div className="text-xs text-slate-500">Problem: {a.challenge}</div></div>
               <div className="flex shrink-0 flex-wrap justify-end gap-1"><ModeBadge mode={a.mode} />{a.difficulty && <Badge>{a.difficulty}</Badge>}{a.proctoring?.enabled && <Badge tone="blue">proctored</Badge>}{a.archived && <Badge>archived</Badge>}</div>
             </div>
+            <div className="mt-1 text-xs text-slate-500">{(a.languages || ["python"]).map((l: string) => LANG_LABEL[l] || l).join(" · ")}</div>
             <div className="mt-3 grid grid-cols-4 gap-2 text-center text-xs">{[["Duration", `${Math.round(a.time_limit_s / 60)} min`], ["Prompts", a.prompt_limit], ["Pass mark", `${a.pass_mark}%`], ["Candidates", `${a.sessions}`]].map(([k, v]) => (
               <div key={k as string} className="rounded-md bg-slate-50 py-2"><div className="text-sm font-semibold text-slate-800">{v as any}</div><div className="text-slate-500">{k}</div></div>))}</div>
             {(a.skill_tags?.length > 0 || a.deadline_at) && <div className="mt-2 text-xs text-slate-500">{a.skill_tags?.join(" · ")}{a.deadline_at ? `${a.skill_tags?.length ? " · " : ""}complete by ${when(a.deadline_at)}` : ""}</div>}
@@ -105,7 +109,7 @@ export default function Assessments() {
             <section>
               <H>Problem</H>
               {f.id ? <p className="text-sm">{chosen ? chosen.c.title : "—"} <span className="text-xs text-slate-500">(the problem cannot change after creation; duplicate the assessment to use another)</span></p> : (<>
-                <Field label="Choose a problem"><select className={inputCls} value={f.vid} onChange={(e) => set({ vid: e.target.value })}>
+                <Field label="Choose a problem"><select className={inputCls} value={f.vid} onChange={(e) => set({ vid: e.target.value, langs: langsFor(e.target.value) })}>
                   {problems.map(({ c, v }) => <option key={v.id} value={v.id}>{c.title} — {c.difficulty}</option>)}</select></Field>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-slate-600">Or add your own:</span>
@@ -123,7 +127,10 @@ export default function Assessments() {
               <Field label="Assessment name"><input className={inputCls} value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Python developer — round 1" /></Field>
               <Field label="Difficulty"><select className={inputCls} value={f.difficulty} onChange={(e) => set({ difficulty: e.target.value })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></Field>
               <Field label="Skill tags" hint="Comma separated"><input className={inputCls} value={f.skills} onChange={(e) => set({ skills: e.target.value })} placeholder="Python, data processing" /></Field>
-              <Field label="Language"><select className={inputCls} disabled value="python"><option value="python">Python</option></select></Field>
+              <Field label="Languages candidates may choose" hint={langsFor(f.vid).length > 1 ? "Each candidate picks one before starting" : "This problem is available in Python only"}>
+                <div className="flex gap-4 pt-1.5">{langsFor(f.vid).map((l) => (
+                  <label key={l} className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-teal-700" checked={f.langs.includes(l)}
+                    onChange={(e) => set({ langs: e.target.checked ? [...f.langs, l] : f.langs.length > 1 ? f.langs.filter((x) => x !== l) : f.langs })} />{LANG_LABEL[l] || l}</label>))}</div></Field>
             </section>
             <section className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2"><H>Time and scoring</H></div>
@@ -134,7 +141,9 @@ export default function Assessments() {
                   className={clsx("rounded-md border px-3 py-1.5 text-sm", f.prompts === n ? "border-teal-700 bg-teal-50 font-medium" : "border-slate-300")}>{n}</button>)}
                   <input aria-label="Custom prompt allowance" className={inputCls + " w-20"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></div></Field>
               <Field label="Advisory token target (optional)" hint="Guidance only — never blocks or changes marks"><input className={inputCls} type="number" min={0} step={1000} value={f.target} onChange={(e) => set({ target: e.target.value })} placeholder="e.g. 60000" /></Field>
-              <p className="text-xs text-slate-500 sm:col-span-2">Scoring is fixed: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20.</p>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-2">
+                <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Scoring rubric (out of 100, set by the designathon brief)</div>
+                <ul className="space-y-1 text-xs text-slate-600">{RUBRIC.map(([t, n, d]) => <li key={t}><span className="font-semibold text-navy">{t} · {n}</span> — {d}</li>)}</ul></div>
             </section>
             <section>
               <H>Proctoring</H>

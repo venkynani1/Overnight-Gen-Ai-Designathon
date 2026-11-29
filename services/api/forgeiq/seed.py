@@ -316,7 +316,7 @@ def clean_platform(db) -> list[str]:
             continue
         a = m.Assessment(org_id=org.id, challenge_version_id=cv.id, title=title, provider=provider, model_id=model, mode=mode, token_budget=60000,
                          time_limit_s=minutes * 60, warn_thresholds=[0.7, 0.9], created_by=admin.id, pass_mark=60, difficulty=diff, skill_tags=skills,
-                         proctoring={"enabled": False}, invite_valid_hours=168, languages=["python"], prompt_limit=50, token_target=None)
+                         proctoring={"enabled": False}, invite_valid_hours=168, languages=__import__("forgeiq.languages", fromlist=["x"]).supported(slug), prompt_limit=50, token_target=60000)
         db.add(a)
         db.flush()
         add_candidates(db, SimpleNamespace(user=admin), a, [{"email": demo.email, "name": demo.display_name}], False, None)

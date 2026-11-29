@@ -1,16 +1,30 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #0f172a;
-  --color-primary: #0f766e;
-  --color-primary-hover: #115e59;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-ink: #0a1a66;
+  --color-primary: #0d2af2;
+  --color-primary-hover: #0b22c4;
+  --color-navy: #0a1a66;
+  --color-lime: #d7f12c;
+  /* Hexaware brand blue replaces the default teal scale everywhere in the app */
+  --color-teal-50: #eef1ff;
+  --color-teal-100: #dfe4ff;
+  --color-teal-200: #c3cbff;
+  --color-teal-300: #9ba7ff;
+  --color-teal-400: #7f8dff;
+  --color-teal-500: #4458f7;
+  --color-teal-600: #1f37f4;
+  --color-teal-700: #0d2af2;
+  --color-teal-800: #0b22c4;
+  --color-teal-900: #0a1a66;
+  --color-teal-950: #060f40;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 html, body { height: 100%; }
-body { background: #f8fafc; color: #0f172a; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+body { background: #f6f7fb; color: #0f172a; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid #0d2af2; outline-offset: 2px; }
 .reserved-stripes { background-image: repeating-linear-gradient(45deg, #d97706 0 4px, #fbbf24 4px 8px); }
 .md h1 { font-size: 1.05rem; font-weight: 700; margin: 0 0 .5rem; }
 .md p, .md ul, .md ol { margin: .5rem 0; line-height: 1.55; }

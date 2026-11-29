@@ -58,6 +58,7 @@ class AssessmentPatch(BaseModel):
     proctoring: ProctorPatch | None = None
     deadline_at: str | None = None          # ISO time, or "" to clear
     invite_valid_hours: int | None = Field(default=None, ge=1, le=24 * 60)
+    languages: list[str] | None = Field(default=None, min_length=1, max_length=4)
 
 
 @router.patch("/api/assessments/{aid}")
@@ -86,6 +87,13 @@ def edit_assessment(aid: str, body: AssessmentPatch, ctx: Ctx = Depends(role("AD
         a.skill_tags = [t.strip()[:40] for t in d["skill_tags"] if t.strip()]
     if d.get("proctoring") is not None:
         a.proctoring = d["proctoring"]
+    if d.get("languages") is not None:
+        from . import languages as langs
+        cv = db.get(m.ChallengeVersion, a.challenge_version_id)
+        allowed = langs.supported(cv.challenge.slug)
+        if any(x not in allowed for x in d["languages"]):
+            raise DomainError(422, "bad_language", f"This problem supports: {', '.join(allowed)}.")
+        a.languages = list(dict.fromkeys(d["languages"]))
     pending = db.execute(select(m.Session).where(m.Session.assessment_id == a.id, m.Session.status == "READY")).scalars().all()
     for s in pending:
         s.time_limit_s, s.prompt_limit, s.token_target, s.proctoring = a.time_limit_s, a.prompt_limit, a.token_target, a.proctoring or {}
