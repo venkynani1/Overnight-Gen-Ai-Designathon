@@ -58,7 +58,7 @@ export default function Home() {
                   <div className="h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-teal-700" style={{ width: `${(100 * v) / m}%` }} /></div></div>))}</div>
               <div className="mt-5 flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden />Every mark links to the exact prompt, code version and test run.</div>
             </div>
-            <div className="absolute -bottom-6 -left-6 hidden rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 shadow-xl sm:block">
+            <div className="absolute -bottom-12 -left-8 hidden rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 shadow-xl sm:block">
               <div className="text-xs text-slate-500">Prompts used</div><div className="text-xl font-bold tabular-nums">12 <span className="text-sm font-medium text-slate-400">/ 50</span></div>
             </div>
           </div>
