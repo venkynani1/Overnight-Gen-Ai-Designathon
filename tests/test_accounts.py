@@ -111,3 +111,16 @@ def test_guided_demo_start_and_return(admin):
     assert r.status_code == 200 and r.json()["user"]["role"] == "ADMIN"
     assert Api().c.post("/api/demo/return", json={"token": d["return_token"]}).status_code == 401   # single use
     assert admin.post("/api/demo/start").json()["assessment_id"] == d["assessment_id"]               # one demo assessment, reused
+
+
+def test_assessment_list_never_scores_expired_attempts_inline(admin):
+    aid, cand, sid = started(admin)
+    with session_scope() as db:
+        db.get(m.Session, sid).deadline_at = m.now() - timedelta(minutes=1)
+    assert admin.get("/api/assessments").status_code == 200
+    with session_scope() as db:
+        assert db.get(m.Session, sid).status == "EXPIRED"                       # expiry recorded by the list...
+        assert not db.query(m.ExecutionRun).filter_by(session_id=sid, kind="FINAL").count()   # ...but no scoring work in it
+    assert cand.get(f"/api/sessions/{sid}/result").status_code == 200          # opening the attempt scores it
+    with session_scope() as db:
+        assert db.get(m.Session, sid).status not in ("EXPIRED", "ACTIVE")

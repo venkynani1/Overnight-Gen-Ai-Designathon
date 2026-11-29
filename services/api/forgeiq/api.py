@@ -228,9 +228,13 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
 
 
 def _touch(db, sess: m.Session):
+    """Called when one attempt is opened: expire it if its time is up, and score it if it expired unscored."""
     if service.expire_if_due(db, sess):
         db.commit()
         enqueue("finalize", sess.id)
+    elif sess.status == "EXPIRED":
+        db.commit()
+        enqueue("finalize", sess.id)   # idempotent: expired by a list view or by an earlier interrupted request
 
 
 @app.get("/api/my/sessions")
@@ -869,8 +873,11 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
     for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == ctx.user.org_id).order_by(m.Assessment.created_at.desc())).scalars():
         cv = db.get(m.ChallengeVersion, a.challenge_version_id)
         ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id)).scalars().all()
-        for s in ss:
-            _touch(db, s)
+        if a.archived_at is None:
+            # A list view only records expiry (cheap). Scoring is never done here: with many expired attempts it would
+            # run every hidden-test suite inside this one request. Each attempt is scored when it is opened.
+            if [s for s in ss if s.status in ("ACTIVE", "TRANSITIONING") and service.expire_if_due(db, s)]:   # every one, not just the first
+                db.commit()
         st: dict = {}
         for s in ss:
             st[s.status] = st.get(s.status, 0) + 1
