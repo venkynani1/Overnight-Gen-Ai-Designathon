@@ -362,7 +362,8 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
     pi_labels = [lbl for _, lbl, _ in PI_CRITERIA]
     head = (["Candidate", "Email", "Status", "Submitted (UTC)"] + [f"Prompt Quality: {x} (10)" for x in pq_labels] + ["Prompt Quality total (40)"]
             + [f"Prompt Improvement: {lbl} ({mx})" for _, lbl, mx in PI_CRITERIA] + ["Prompt Improvement total (10)", "Test Cases (30)", "Debug Test Cases (20)",
-               "Total (100)", f"Result (pass mark {a.pass_mark:g})", "Score status", "Prompts used"])
+               "Total (100)", f"Result (pass mark {a.pass_mark:g})", "Score status", "Prompts used", "Tokens used",
+               "Estimated AI cost (INR)", "Score per 1,000 tokens", "Score per prompt"])
     ws_rows = []
     for s in sessions:
         u = db.get(m.User, s.candidate_id)
@@ -374,10 +375,14 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
         pq = [round(next((v for (comp, dim), v in per.items() if comp == "PROMPT_QUALITY" and dim.startswith(lbl)), 0.0), 2) if card else None for lbl in pq_labels]
         pi = [round(next((v for (comp, dim), v in per.items() if comp == "PROMPT_IMPROVEMENT" and dim.startswith(lbl)), 0.0), 2) if card else None for lbl in pi_labels]
         sc, total = row["scores"], row["total"]
+        used, tok = prompt_usage(db, s)["used"], row.get("tokens_used")
         ws_rows.append([u.display_name, u.email, s.status.replace("_", " ").title(), s.submitted_at.isoformat(timespec="minutes") if s.submitted_at else ""]
                        + pq + [sc.get("PROMPT_QUALITY")] + pi + [sc.get("PROMPT_IMPROVEMENT"), sc.get("TEST_CASES"), sc.get("DEBUG_TEST_CASES"), total,
                                                                 ("" if total is None else "Pass" if total >= a.pass_mark else "Below pass mark"),
-                                                                (row["review_status"] or "Not scored").replace("_", " ").title(), prompt_usage(db, s)["used"]])
+                                                                (row["review_status"] or "Not scored").replace("_", " ").title(), used]
+                       + [tok or 0, row.get("estimated_cost"),
+                          (round(1000 * total / tok, 2) if total is not None and tok else None),   # AI-usage efficiency: advisory, never part of the score
+                          (round(total / used, 2) if total is not None and used else None)])
     wb = Workbook()
     ws = wb.active
     ws.title = "Score sheet"
@@ -393,6 +398,8 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
               ["Total", "Prompt Quality 40 + Prompt Improvement 10 + Test Cases 30 + Debug Test Cases 20 = 100."],
               ["Prompt Quality (40)", "Four dimensions scored 0-10 each: " + "; ".join(pq_labels) + "."],
               ["Prompt Improvement (10)", "; ".join(f"{lbl} 0-{mx}" for _, lbl, mx in PI_CRITERIA) + "."],
+              ["AI-usage efficiency", "Tokens used, estimated AI cost, score per 1,000 tokens and score per prompt compare each solution with the AI it consumed. "
+                                      "They are advisory and never change the 100-point score."],
               ["Test Cases (30)", "30 x passed / total official BUILD tests (public and hidden). Frozen when BUILD is submitted and passes."],
               ["Debug Test Cases (20)", "20 x passed / total official DEBUG tests after the platform injects one bug and the candidate repairs it by hand."],
               ["Score status", "'Review Required' means prompt marks were produced automatically and have not been confirmed by an administrator yet."],
