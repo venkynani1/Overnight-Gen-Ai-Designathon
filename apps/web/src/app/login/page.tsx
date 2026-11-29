@@ -70,6 +70,7 @@ function Login() {
                   <Field label="Email"><input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" placeholder="you@hexaware.com" /></Field>
                   <Field label="Password"><input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></Field>
                   <Button variant="primary" type="submit" busy={busy === "login"} className="h-11 w-full">Sign in</Button>
+                  <p className="text-center text-sm"><Link href="/forgot-password" className="text-teal-700 underline">Forgot password?</Link></p>
                 </form>
               ) : (
                 <form onSubmit={join} className="mt-6 space-y-4">

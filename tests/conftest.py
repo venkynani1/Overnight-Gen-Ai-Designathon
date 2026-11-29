@@ -27,7 +27,7 @@ os.environ.update({
     "TASKS_EAGER": "true", "AI_MODE": "replay", "DEMO_MODE": "true",
     "RUNNER_KIND": "forge", "RUNNER_URL": os.environ.get("RUNNER_URL", _env.get("RUNNER_URL", "http://127.0.0.1:8101")),
     "RUNNER_AUTH_TOKEN": os.environ.get("RUNNER_AUTH_TOKEN", _env.get("RUNNER_AUTH_TOKEN", "")),
-    "SEED_ADMIN_PASSWORD": "test-admin-pw-1", "ENABLE_EVALUATOR_ROLE": "true", "SEED_CANDIDATE_PASSWORD": "test-cand-pw-1", "SEED_EVALUATOR_PASSWORD": "test-eval-pw-1",
+    "SEED_ADMIN_PASSWORD": "test-admin-pw-1", "APP_SECRET": "test-app-secret-not-for-production", "ENABLE_EVALUATOR_ROLE": "true", "SEED_CANDIDATE_PASSWORD": "test-cand-pw-1", "SEED_EVALUATOR_PASSWORD": "test-eval-pw-1",
 })
 
 from fastapi.testclient import TestClient  # noqa: E402

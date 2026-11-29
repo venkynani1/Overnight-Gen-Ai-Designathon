@@ -307,7 +307,7 @@ export default function Workspace() {
           <SaveIcon className={clsx("h-3.5 w-3.5", saveState === "saving" && "animate-spin")} aria-hidden />{saveText} · rev {revRef.current}
         </span>
         <span data-testid="prompt-count" className={clsx("rounded px-2 py-0.5 text-xs tabular-nums", noPrompts ? "bg-amber-900 text-amber-100" : "bg-slate-800 text-slate-200")} title="One accepted request to the assistant uses one prompt, whatever its length. Tests, applying a suggestion and the verification note use none.">
-          Prompts <b>{pr.used + pr.pending}</b> / {pr.limit}
+          <b>{pr.remaining}</b> of {pr.limit} prompts left
         </span>
         {conn !== "live" && (
           <span className={clsx("flex items-center gap-1 text-xs", conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
@@ -450,9 +450,11 @@ export default function Workspace() {
           <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
             {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded bg-black object-cover" aria-label="Your camera preview" />Camera on for presence only — not recorded.</div>}
             <div className="border-b border-slate-700 p-3 text-xs">
-              <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-slate-100">{pr.remaining} <span className="font-normal text-slate-400">prompts remaining</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
-              <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.used + pr.pending} of ${pr.limit} prompts used`}><div className="h-full bg-teal-500" style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
-              {s.token_intel && (() => {
+              <div className="flex items-baseline justify-between"><span className="text-base font-semibold text-slate-100">{pr.remaining} <span className="text-sm font-normal text-slate-400">prompts left</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
+              <div data-testid="prompt-meter" className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.remaining} of ${pr.limit} prompts left`}><div className={pr.remaining <= Math.ceil(pr.limit * 0.1) ? "h-full bg-red-400" : pr.remaining <= Math.ceil(pr.limit * 0.2) ? "h-full bg-amber-400" : "h-full bg-teal-500"} style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
+              {build && !noPrompts && pr.remaining <= Math.ceil(pr.limit * 0.2) && <div role="status" className="mt-1.5 text-amber-200">Only {pr.remaining} prompt{pr.remaining === 1 ? "" : "s"} left. Make each request specific: name the failing test and the change you want.</div>}
+              <button className="mt-2 text-[11px] text-slate-300 underline" aria-expanded={showIntel} onClick={() => setShowIntel((v) => !v)}>{showIntel ? "Hide" : "Show"} token usage and tips</button>
+              {showIntel && <>{s.token_intel && (() => {
                 const ti = s.token_intel; const tgt = ti.advisory_target; const pct = tgt ? Math.min(100, (100 * ti.processed_tokens) / tgt) : 0;
                 return (
                   <div className="mt-3" data-testid="token-meter">
@@ -462,8 +464,7 @@ export default function Workspace() {
                     {tgt && pct >= 70 && <div role="status" className="mt-1.5 text-amber-200">High token use. Ask for a focused change and refer to the failing test instead of repeating the problem.</div>}
                   </div>);
               })()}
-              <button className="mt-2 text-[11px] text-slate-300 underline" aria-expanded={showIntel} onClick={() => setShowIntel((v) => !v)}>{showIntel ? "Hide" : "Show"} usage trend and tips</button>
-              {showIntel && s.token_intel && <TokenIntel ti={s.token_intel} />}
+              {s.token_intel && <TokenIntel ti={s.token_intel} />}</>}
               {!build && <div role="note" className="mt-2 rounded border border-violet-400 bg-violet-950 p-2 text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
               {build && noPrompts && <div role="alert" className="mt-2 rounded border border-amber-400 bg-amber-950 p-2 text-amber-100">All {pr.limit} prompts are used. You can still apply a completed suggestion, run tests and submit.</div>}
             </div>

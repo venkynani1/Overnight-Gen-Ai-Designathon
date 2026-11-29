@@ -237,10 +237,15 @@ def _self_check() -> dict:
             "isolation": "linux-namespaces", "checked_at": time.time()}
 
 
+_health_lock = threading.Lock()
+
+
 def health_report(force: bool = False) -> dict:
     if force or _health_cache["report"] is None or time.time() - _health_cache["at"] > 300:
-        _health_cache["report"] = _self_check()
-        _health_cache["at"] = time.time()
+        with _health_lock:   # one self-check at a time, even when many requests arrive as the cache expires
+            if force or _health_cache["report"] is None or time.time() - _health_cache["at"] > 300:
+                _health_cache["report"] = _self_check()
+                _health_cache["at"] = time.time()
     return _health_cache["report"]
 
 

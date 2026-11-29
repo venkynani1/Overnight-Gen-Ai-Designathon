@@ -1,0 +1,73 @@
+"""Change password, forgot/reset password, automatic recovery of stuck runs, rubric calibration check."""
+from datetime import timedelta
+
+from conftest import Api, started
+from forgeiq import accounts, auth, tasks
+from forgeiq import models as m
+from forgeiq.db import session_scope
+
+
+def _user(email, pw="Start-pass-1"):
+    with session_scope() as db:
+        org = db.query(m.Organization).first()
+        u = db.query(m.User).filter_by(email=email).one_or_none()
+        if u is None:
+            u = m.User(org_id=org.id, email=email, display_name="Account Test", role="ADMIN")
+            db.add(u)
+        u.password_hash = auth.hash_password(pw)
+        db.flush()
+        return u.id
+
+
+def test_change_password_signs_out_other_devices():
+    _user("acct-change@test.invalid")
+    a, b = Api("acct-change@test.invalid", "Start-pass-1"), Api("acct-change@test.invalid", "Start-pass-1")
+    assert a.post("/api/auth/change-password", {"current_password": "wrong", "new_password": "Better-pass-2"}).status_code == 400
+    assert a.post("/api/auth/change-password", {"current_password": "Start-pass-1", "new_password": "weak"}).status_code == 422
+    r = a.post("/api/auth/change-password", {"current_password": "Start-pass-1", "new_password": "Better-pass-2"})
+    assert r.status_code == 200, r.text
+    assert a.get("/api/auth/me").status_code == 200          # this device stays signed in
+    assert b.get("/api/auth/me").status_code == 401          # the other device is signed out
+    assert Api().c.post("/api/auth/login", json={"email": "acct-change@test.invalid", "password": "Start-pass-1"}).status_code == 401
+    Api("acct-change@test.invalid", "Better-pass-2")
+
+
+def test_forgot_and_reset_link_is_single_use_and_does_not_reveal_accounts():
+    uid = _user("acct-reset@test.invalid")
+    anon = Api()
+    known = anon.c.post("/api/auth/forgot-password", json={"email": "acct-reset@test.invalid"})
+    unknown = anon.c.post("/api/auth/forgot-password", json={"email": "nobody@test.invalid"})
+    assert known.status_code == unknown.status_code == 200 and known.json() == unknown.json()
+    with session_scope() as db:
+        tok = accounts.make_token(db.get(m.User, uid))
+    assert anon.c.post("/api/auth/reset-password", json={"token": tok + "x", "new_password": "Reset-pass-3"}).status_code == 400
+    assert anon.c.post("/api/auth/reset-password", json={"token": tok, "new_password": "Reset-pass-3"}).status_code == 200
+    assert anon.c.post("/api/auth/reset-password", json={"token": tok, "new_password": "Again-pass-4"}).status_code == 400  # used
+    Api("acct-reset@test.invalid", "Reset-pass-3")
+    with session_scope() as db:
+        old = accounts.make_token(db.get(m.User, uid), now=0)   # expired long ago
+    assert anon.c.post("/api/auth/reset-password", json={"token": old, "new_password": "Reset-pass-5"}).status_code == 400
+
+
+def test_stuck_run_is_recovered_automatically(admin):
+    _, cand, sid = started(admin)
+    r = cand.post(f"/api/sessions/{sid}/runs", {"kind": "PUBLIC"})
+    rid = r.json()["id"]
+    with session_scope() as db:   # simulate a worker that died mid-run
+        run = db.get(m.ExecutionRun, rid)
+        run.status, run.created_at, run.attempts, run.completed_at = "RUNNING", m.now() - timedelta(minutes=10), 1, None
+    runs = cand.get(f"/api/sessions/{sid}/runs").json()
+    assert next(x for x in runs if x["id"] == rid)["status"] == "COMPLETED"
+    with session_scope() as db:
+        run = db.get(m.ExecutionRun, rid)
+        run.status, run.created_at, run.attempts = "RUNNING", m.now() - timedelta(minutes=10), tasks.INFRA_RETRIES
+    runs = cand.get(f"/api/sessions/{sid}/runs").json()
+    assert next(x for x in runs if x["id"] == rid)["status"] == "INFRA_ERROR"
+
+
+def test_calibration_report(admin):
+    r = admin.get("/api/admin/calibration")
+    assert r.status_code == 200, r.text
+    s = r.json()["sets"][0]
+    assert s["challenge"] == "payment-settlement" and s["count"] == 8 and 0 <= s["agreement"] <= 1
+    assert all(len(i["dimensions"]) == 4 for i in s["items"])

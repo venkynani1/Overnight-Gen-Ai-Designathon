@@ -46,7 +46,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
           </nav>
           <div className="ml-auto flex items-center gap-3 text-sm text-blue-100">
             
-            <span className="hidden sm:inline"><span className="grid h-8 w-8 place-items-center rounded-full bg-lime text-xs font-bold text-navy" title={`${u.display_name} · ${u.role.toLowerCase()}`} aria-label={u.display_name}>{u.display_name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span></span>
+            <Link href="/account" className="hidden sm:inline" title="Account and password"><span className="grid h-8 w-8 place-items-center rounded-full bg-lime text-xs font-bold text-navy" title={`${u.display_name} · ${u.role.toLowerCase()}`} aria-label={u.display_name}>{u.display_name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span></Link>
             <button className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/10" onClick={async () => { await api("/auth/logout", { method: "POST" }); qc.clear(); router.replace("/login"); }}>
               <LogOut className="h-4 w-4" aria-hidden />Sign out
             </button>

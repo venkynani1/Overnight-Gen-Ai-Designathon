@@ -43,6 +43,10 @@ class RunnerUnavailable(Exception):
     """Infrastructure failure. Never converted into a failed test."""
 
 
+class RunnerBusy(RunnerUnavailable):
+    """Capacity, not failure: the job waits and retries without using up its infrastructure retries."""
+
+
 @dataclass
 class ExecResult:
     status: str  # OK | RUNTIME_ERROR | TIMEOUT | OUTPUT_LIMIT | COMPILE_ERROR
@@ -60,17 +64,24 @@ class ForgeRunner:
     def _h(self):
         return {"Authorization": f"Bearer {self.token}"}
 
+    _cache = {"report": None, "at": 0.0}
+
     def validate(self) -> dict:
         if not self.url or not self.token:
             return {"ready": False, "reason": "RUNNER_URL / RUNNER_AUTH_TOKEN are not configured."}
+        c = ForgeRunner._cache
+        if c["report"] and c["report"].get("ready") and time.time() - c["at"] < 60:
+            return c["report"]   # many candidates start at once: do not re-probe the runner for each of them
         try:
             h = httpx.get(f"{self.url}/v1/health", headers=self._h(), timeout=60).raise_for_status().json()
             rt = httpx.get(f"{self.url}/v1/runtimes", headers=self._h(), timeout=20).raise_for_status().json()
         except Exception as e:
             return {"ready": False, "reason": f"Runner unreachable: {type(e).__name__}: {e}"}
-        return {"ready": bool(h.get("ready")), "kind": self.name, "checks": h.get("checks"),
-                "detail": h.get("detail"), "runtimes": rt, "runtime_label": rt[0]["name"] if rt else None,
-                "isolation": h.get("isolation")}
+        rep = {"ready": bool(h.get("ready")), "kind": self.name, "checks": h.get("checks"),
+               "detail": h.get("detail"), "runtimes": rt, "runtime_label": rt[0]["name"] if rt else None,
+               "isolation": h.get("isolation")}
+        ForgeRunner._cache = {"report": rep, "at": time.time()}
+        return rep
 
     def execute(self, source: str, stdin: str, runtime: str = "python3") -> ExecResult:
         try:
@@ -78,6 +89,8 @@ class ForgeRunner:
                            json={"runtime": runtime, "source": source, "stdin": stdin, "limits": LIMITS})
         except httpx.HTTPError as e:
             raise RunnerUnavailable(f"{type(e).__name__}: {e}") from e
+        if r.status_code == 429:
+            raise RunnerBusy("runner at capacity")
         if r.status_code != 200:
             raise RunnerUnavailable(f"runner HTTP {r.status_code}: {r.text[:200]}")
         d = r.json()
@@ -193,7 +206,10 @@ class VercelSandboxRunner:
         except RunnerUnavailable:
             raise
         except Exception as e:
-            raise RunnerUnavailable(f"{type(e).__name__}: {str(e)[:300]}") from e
+            msg = f"{type(e).__name__}: {str(e)[:300]}"
+            if "429" in msg or "rate limit" in msg.lower() or "too many" in msg.lower() or "concurrency" in msg.lower():
+                raise RunnerBusy(msg) from e
+            raise RunnerUnavailable(msg) from e
         return out
 
     def execute(self, source: str, stdin: str, runtime: str = "python3") -> ExecResult:

@@ -23,6 +23,7 @@ from .providers import ProviderConfigError, default_provider_for_new_assessment,
 from .runner import get_runner
 from .service import DomainError, utcnow
 from .tasks import enqueue
+from . import tasks as _tasks
 
 app = FastAPI(title="ForgeIQ API", version="1.0.0",
               description="AI-assisted coding challenge assessment platform. See docs/API.md.")
@@ -113,7 +114,7 @@ def _me(ctx: Ctx):
 
 @app.post("/api/auth/login")
 def login(body: LoginIn, request: Request, response: Response, db=Depends(get_db)):
-    auth.rate_limit(db, f"login:{request.client.host if request.client else '?'}", 20, 60)
+    auth.rate_limit(db, f"login:{auth.client_ip(request)}", 60, 60)
     auth.rate_limit(db, f"login-email:{body.email.lower()}", 10, 300)
     u = db.execute(select(m.User).where(m.User.email == body.email.lower().strip())).scalar_one_or_none()
     if u is None or u.is_synthetic or not auth.verify_password(u.password_hash, body.password):
@@ -127,7 +128,7 @@ def login(body: LoginIn, request: Request, response: Response, db=Depends(get_db
 @app.post("/api/auth/join")
 def join(body: JoinIn, request: Request, response: Response, db=Depends(get_db)):
     """Single-use, expiring join token bound to exactly one candidate session."""
-    auth.rate_limit(db, f"join:{request.client.host if request.client else '?'}", 15, 60)
+    auth.rate_limit(db, f"join:{auth.client_ip(request)}", 300, 60)   # many candidates share one office IP; tokens are 256-bit
     jt = db.execute(select(m.JoinToken).where(m.JoinToken.token_hash == auth.hash_token(body.token.strip())).with_for_update()).scalar_one_or_none()
     if jt is None or jt.used_at is not None or jt.expires_at < utcnow():
         raise DomainError(401, "bad_join_token", "This join link is invalid, expired or has already been used. Ask your administrator for a new one.")
@@ -440,6 +441,7 @@ def create_run(sid: str, body: RunIn, ctx: Ctx = Depends(role("CANDIDATE")), db=
 @app.get("/api/sessions/{sid}/runs")
 def list_runs(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
     authorize_session(db, ctx, sid)
+    _tasks.recover_stale_runs(sid)
     runs = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid, m.ExecutionRun.kind.in_(["PUBLIC", "CHECK", "FINAL"]))
                       .order_by(m.ExecutionRun.created_at.desc()).limit(40)).scalars()
     return [service.run_view(db, r, private=ctx.user.role != "CANDIDATE") for r in runs]
@@ -1117,3 +1119,9 @@ app.include_router(_intel_router)
 from .manage import router as _manage_router  # noqa: E402
 
 app.include_router(_manage_router)
+from .accounts import router as _accounts_router  # noqa: E402
+
+app.include_router(_accounts_router)
+from .calibration import router as _calibration_router  # noqa: E402
+
+app.include_router(_calibration_router)

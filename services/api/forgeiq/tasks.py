@@ -3,11 +3,13 @@ every task re-checks the row state under a lock, so retries and duplicate delive
 from __future__ import annotations
 
 import logging
+import random
+from datetime import timedelta
 import time
 import zlib
 
 from celery import Celery
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from . import ledger, mutation
 from . import models as m
@@ -15,7 +17,7 @@ from .config import get_settings
 from .db import session_scope
 from .events import emit, integrity
 from .providers import ProviderConfigError, ProviderRejected, extract_code, get_provider
-from .runner import RunnerUnavailable, get_runner, run_batch, run_one
+from .runner import RunnerBusy, RunnerUnavailable, get_runner, run_batch, run_one
 
 log = logging.getLogger("forgeiq.tasks")
 celery_app = Celery("forgeiq", broker=get_settings().redis_url)
@@ -34,29 +36,59 @@ def enqueue(name: str, *args):
         celery_app.send_task(f"forgeiq.{name}", args=list(args))
 
 
+STALE_RUN_S = 150
+
+
+def recover_stale_runs(session_id: str) -> int:
+    """Automatic recovery: a run left QUEUED or RUNNING by a lost worker (crash, cold-start timeout, deploy) is re-queued,
+    up to INFRA_RETRIES attempts, then closed as an infrastructure error the candidate can simply re-run. Never scores it."""
+    cutoff = m.now() - timedelta(seconds=STALE_RUN_S)
+    requeue = []
+    with session_scope() as db:
+        stuck = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == session_id, m.ExecutionRun.status.in_(["QUEUED", "RUNNING"]),
+                                                        m.ExecutionRun.created_at < cutoff).with_for_update(skip_locked=True)).scalars().all()
+        for run in stuck:
+            if run.attempts < INFRA_RETRIES:
+                run.status, run.created_at = "QUEUED", m.now()   # fresh clock so concurrent pollers do not re-queue it again
+                db.execute(delete(m.TestResult).where(m.TestResult.run_id == run.id))   # drop any partial results
+                requeue.append(run.id)
+            else:
+                run.status, run.infra_error, run.completed_at = "INFRA_ERROR", "Interrupted repeatedly; run the tests again.", m.now()
+            log.warning("recovered stale run %s (attempts %s)", run.id, run.attempts)
+    for rid in requeue:
+        enqueue("execute_run", rid)
+    return len(stuck)
+
+
 def run_suite(code: str, tests: list[m.TestCase], language: str = "python") -> list[dict]:
     """Run each test separately (one input per sandbox execution). Bounded retries on infra errors only."""
     runner = get_runner()
     if hasattr(runner, "run_many"):
-        for attempt in range(INFRA_RETRIES):
-            try:
-                out = run_batch(runner, code, [(t.input, t.expected) for t in tests], language)
-                return [{"test": t, **r} for t, r in zip(tests, out)]
-            except RunnerUnavailable:
-                if attempt == INFRA_RETRIES - 1:
-                    raise
-                time.sleep(0.5 * (attempt + 1))
-    results = []
-    for t in tests:
-        for attempt in range(INFRA_RETRIES):
-            try:
-                results.append({"test": t, **run_one(runner, code, t.input, t.expected, language)})
-                break
-            except RunnerUnavailable:
-                if attempt == INFRA_RETRIES - 1:
-                    raise
-                time.sleep(0.4 * (attempt + 1))
-    return results
+        return _with_retries(lambda: [{"test": t, **r} for t, r in zip(tests, run_batch(runner, code, [(t.input, t.expected) for t in tests], language))])
+    return [_with_retries(lambda t=t: {"test": t, **run_one(runner, code, t.input, t.expected, language)}) for t in tests]
+
+
+BUSY_WAIT_S = 90
+
+
+def _with_retries(fn):
+    """Infrastructure errors: INFRA_RETRIES attempts. A busy runner (capacity) waits with jittered backoff for up to
+    BUSY_WAIT_S without using up those attempts, so a burst of candidates queues instead of failing."""
+    attempt, waited = 0, 0.0
+    while True:
+        try:
+            return fn()
+        except RunnerBusy:
+            if waited >= BUSY_WAIT_S:
+                raise
+            d = min(5.0, 0.5 * 2 ** min(attempt, 4)) * (0.5 + random.random())
+            time.sleep(d)
+            waited += d
+        except RunnerUnavailable:
+            attempt += 1
+            if attempt >= INFRA_RETRIES:
+                raise
+            time.sleep(0.5 * attempt)
 
 
 def weights(results: list[dict]) -> tuple[float, float, int]:

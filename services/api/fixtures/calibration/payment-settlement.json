@@ -1,0 +1,23 @@
+{
+  "challenge_slug": "payment-settlement",
+  "note": "Reference labels written by Team GSVS against the published anchors (0 absent, 2 weak, 5 partial, 8 good, 10 complete) before the scorer was run on them. Not an external panel.",
+  "tolerance": 3,
+  "items": [
+    {"id": "C1", "prompt": "write the code",
+     "human": {"task_output_clarity": 2, "constraints_edge_cases": 0, "appropriate_guidance": 0, "verification_awareness": 0}},
+    {"id": "C2", "prompt": "Implement solve per the pinned statement. Count each transaction_id once, include settled_at_s == cutoff_s, sort ids. Check against P1.",
+     "human": {"task_output_clarity": 10, "constraints_edge_cases": 8, "appropriate_guidance": 5, "verification_awareness": 8}},
+    {"id": "C3", "prompt": "Please solve the payment settlement problem in Python.",
+     "human": {"task_output_clarity": 2, "constraints_edge_cases": 0, "appropriate_guidance": 0, "verification_awareness": 0}},
+    {"id": "C4", "prompt": "Return net_paise, count and sorted transaction_ids for SETTLED events only. Ignore events after the cutoff; an event exactly at cutoff_s counts. If a transaction appears twice, count it once.",
+     "human": {"task_output_clarity": 8, "constraints_edge_cases": 10, "appropriate_guidance": 2, "verification_awareness": 0}},
+    {"id": "C5", "prompt": "P2 fails: a duplicate transaction is counted twice. Change only the de-duplication step, keep everything else unchanged, and make sure P1 and P2 still pass.",
+     "human": {"task_output_clarity": 5, "constraints_edge_cases": 5, "appropriate_guidance": 8, "verification_awareness": 8}},
+    {"id": "C6", "prompt": "You are a world-class senior engineer. Write amazing, beautiful, production-grade code. Be very careful and thorough and think hard.",
+     "human": {"task_output_clarity": 0, "constraints_edge_cases": 0, "appropriate_guidance": 2, "verification_awareness": 0}},
+    {"id": "C7", "prompt": "First filter to SETTLED events at or before cutoff_s, then de-duplicate by transaction_id, then sum amount_paise. Use the standard library only and return the dict described in the statement. For example the statement example should return count 2.",
+     "human": {"task_output_clarity": 10, "constraints_edge_cases": 8, "appropriate_guidance": 8, "verification_awareness": 5}},
+    {"id": "C8", "prompt": "fix it, tests fail",
+     "human": {"task_output_clarity": 0, "constraints_edge_cases": 0, "appropriate_guidance": 0, "verification_awareness": 2}}
+  ]
+}

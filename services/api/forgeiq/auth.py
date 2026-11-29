@@ -40,6 +40,14 @@ def verify_password(hash_: str | None, pw: str) -> bool:
         return False
 
 
+def client_ip(request) -> str:
+    """Real client address. Behind Vercel's edge the socket peer is the platform, so use the header the edge sets
+    (it overwrites any client-supplied value); fall back to the socket peer locally."""
+    h = request.headers
+    ip = h.get("x-real-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+    return (ip or (request.client.host if request.client else "?"))[:64]
+
+
 def rate_limit(db, key: str, limit: int, window_s: int):
     win = int(time.time()) // window_s
     n = db.execute(text("INSERT INTO rate_buckets (key, window_start, count) VALUES (:k, :w, 1) "

@@ -79,7 +79,7 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await expect(page.getByText("BUILD stage")).toBeVisible();
 
   // ---- BUILD rules: prompt count, read-only editor, typed prompts only
-  await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 0 \/ 40/);
+  await expect(page.getByTestId("prompt-count")).toHaveText(/40 of 40 prompts left/);
   await expect(page.getByText("Read-only — change code through the assistant")).toBeVisible();
   await page.getByLabel("Request to the assistant").dispatchEvent("paste");
   await expect(page.getByText(/Pasting and dropping text into the prompt box is switched off/)).toBeVisible();
@@ -109,15 +109,16 @@ test("admin launch → candidate prompt/apply/run/refine (read-only BUILD) → m
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("button", { name: /Review diff/ }).last()).toBeVisible({ timeout: 60_000 });
   await applyLatest(page);
-  await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 2 \/ 40/);
+  await expect(page.getByTestId("prompt-count")).toHaveText(/38 of 40 prompts left/);
   await page.getByLabel("Request to the assistant").fill("Before submitting I would verify the exact cutoff boundary and that T10 sorts before T2; keep the dedup unchanged and re-check P1.");
   await page.getByRole("button", { name: "Save verification note (not sent)" }).click();
   await expect(page.getByText("Verification note — not sent")).toBeVisible();
-  await expect(page.getByTestId("prompt-count")).toHaveText(/Prompts 2 \/ 40/);   // the note used no prompt
+  await expect(page.getByTestId("prompt-count")).toHaveText(/38 of 40 prompts left/);   // the note used no prompt
   await shot(page, "06-prompt-count-and-note");
   // ---- advisory Token Intelligence: past the target, still not blocked
+  await expect(page.getByTestId("token-meter")).toHaveCount(0);   // candidates see prompts left; token detail is opt-in
+  await page.getByRole("button", { name: /Show token usage and tips/ }).click();
   await expect(page.getByTestId("token-meter")).toContainText(/High token use/);
-  await page.getByRole("button", { name: /Show usage trend and tips/ }).click();
   await expect(page.getByTestId("token-intel")).toContainText("Advisory target");
   await expect(page.getByTestId("token-intel")).toContainText(/does not block/);
   await shot(page, "06b-token-intelligence");

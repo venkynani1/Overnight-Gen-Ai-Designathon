@@ -66,12 +66,40 @@ function Connection() {
   );
 }
 
+const DIM: Record<string, string> = { task_output_clarity: "Clarity", constraints_edge_cases: "Constraints", appropriate_guidance: "Guidance", verification_awareness: "Verification" };
+function Calibration() {
+  const q = useQuery({ queryKey: ["calibration"], queryFn: () => api("/admin/calibration") });
+  if (q.isLoading) return <Spinner />;
+  if (q.error) return <Alert tone="error">{(q.error as ApiError).message}</Alert>;
+  const d = q.data;
+  return (
+    <div className="space-y-4">
+      {d.sets.map((s: any) => (
+        <Card key={s.challenge} className="p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-semibold text-navy">Prompt Quality calibration · {s.challenge}</h2>
+            <span className="text-xs text-slate-500">Scorer: {d.scorer}</span></div>
+          <div className="mt-3 grid grid-cols-3 gap-3 text-center">{[["Dimension scores within one anchor step", `${Math.round(100 * s.agreement)}%`], ["Mean difference per dimension", `${s.mean_abs_error} pts`], ["Prompt totals within 8 of /40", `${s.total_within_8} / ${s.count}`]].map(([k, v]) => (
+            <div key={k} className="rounded-lg bg-slate-50 p-3"><div className="text-2xl font-bold text-navy">{v}</div><div className="text-xs text-slate-500">{k}</div></div>))}</div>
+          <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs">
+            <thead><tr className="border-b text-slate-500"><th className="py-2 pr-2">Prompt</th>{Object.values(DIM).map((x) => <th key={x} className="px-2">{x}<div className="font-normal">ref / scorer</div></th>)}<th className="px-2">Total /40</th></tr></thead>
+            <tbody>{s.items.map((i: any) => (
+              <tr key={i.id} className="border-b align-top"><td className="max-w-xs py-2 pr-2 text-slate-700">{i.prompt}</td>
+                {i.dimensions.map((x: any) => <td key={x.dimension} className={`px-2 py-2 tabular-nums ${x.within_tolerance ? "" : "font-semibold text-amber-700"}`}>{x.human} / {x.scorer}</td>)}
+                <td className="px-2 py-2 tabular-nums">{i.human_total} / {i.scorer_total}</td></tr>))}</tbody></table></div>
+          <p className="mt-3 text-xs text-slate-500">{s.note} Amber cells differ by more than {s.tolerance} points.</p>
+        </Card>))}
+      <Alert tone="info">{d.limits}</Alert>
+    </div>
+  );
+}
+
 export default function AiAndCost() {
-  const [tab, setTab] = useState<"ai" | "cost">("ai");
+  const [tab, setTab] = useState<"ai" | "cost" | "cal">("ai");
   return (
     <Shell roles={["ADMIN"]} title="AI & Cost">
-      <div className="mb-4"><Tabs label="AI and cost" value={tab} onChange={setTab} tabs={[{ id: "ai", label: "AI connection" }, { id: "cost", label: "Cost calculator" }]} /></div>
-      {tab === "ai" ? <Connection /> : <CostPanel />}
+      <div className="mb-4"><Tabs label="AI and cost" value={tab} onChange={setTab} tabs={[{ id: "ai", label: "AI connection" }, { id: "cost", label: "Cost calculator" }, { id: "cal", label: "Rubric calibration" }]} /></div>
+      {tab === "ai" ? <Connection /> : tab === "cost" ? <CostPanel /> : <Calibration />}
     </Shell>
   );
 }
