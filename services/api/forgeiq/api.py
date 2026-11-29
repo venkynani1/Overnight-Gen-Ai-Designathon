@@ -46,7 +46,9 @@ async def limit_body(request: Request, call_next):
 @app.exception_handler(Exception)
 async def unhandled(request: Request, e: Exception):
     # One searchable line per failure (the platform log viewer truncates long tracebacks).
-    logging.getLogger("forgeiq.api").error("UNHANDLED %s %s -> %s: %s", request.method, request.url.path, type(e).__name__, str(e)[:500])
+    import traceback
+    where = " < ".join(f"{f.filename.rsplit('/', 2)[-1]}:{f.lineno} {f.name}" for f in reversed(traceback.extract_tb(e.__traceback__)[-4:]))
+    logging.getLogger("forgeiq.api").error("UNHANDLED %s %s -> %s: %s | at %s", request.method, request.url.path, type(e).__name__, str(e)[:400], where)
     return JSONResponse({"error": {"code": "server_error", "message": "Something went wrong on our side. Please try again."}}, status_code=500)
 
 
