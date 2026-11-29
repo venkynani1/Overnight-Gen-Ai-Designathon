@@ -1138,3 +1138,6 @@ app.include_router(_accounts_router)
 from .calibration import router as _calibration_router  # noqa: E402
 
 app.include_router(_calibration_router)
+from .demo import router as _demo_router  # noqa: E402
+
+app.include_router(_demo_router)
