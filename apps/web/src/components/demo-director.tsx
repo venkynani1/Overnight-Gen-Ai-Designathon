@@ -118,7 +118,8 @@ const STEPS: ((c: Ctx) => Promise<void>)[] = [
     const dlg = await waitFor(() => find("[role=dialog]", /Submit BUILD\?/), "the confirmation");
     await click((await waitFor(() => find("button", /^\s*Submit BUILD\s*$/, dlg), "confirm")) as HTMLElement, 700);
     await say("Hidden tests, then a planted bug", "HexaIQ runs every official test, freezes the code and injects one validated bug into the candidate's own solution.", 3000);
-    spot(await el("body *", /DEBUG stage/, "the DEBUG stage", 150000));
+    await waitFor(() => find("span", /^\s*DEBUG stage\s*$/) && find("body *", /Debug round/), "the DEBUG stage", 180000);
+    spot(find("span", /^\s*DEBUG stage\s*$/));
   },
   async () => {
     await click(await el("button", /^\s*Run Tests\s*$/, "Run Tests"), 500);
