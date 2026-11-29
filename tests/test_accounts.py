@@ -71,3 +71,29 @@ def test_calibration_report(admin):
     s = r.json()["sets"][0]
     assert s["challenge"] == "payment-settlement" and s["count"] == 8 and 0 <= s["agreement"] <= 1
     assert all(len(i["dimensions"]) == 4 for i in s["items"])
+
+
+def test_runner_self_check_is_shared_across_instances():
+    from sqlalchemy import text
+    from forgeiq import runner as r
+
+    class Probe:
+        name = "probe-runner"
+        calls, ready = 0, True
+        def validate(self):
+            Probe.calls += 1
+            return {"ready": Probe.ready, "kind": self.name, "reason": None if Probe.ready else "busy"}
+    r.set_runner_override(Probe())
+    try:
+        assert r.shared_validate()["ready"] and Probe.calls == 1
+        assert r.shared_validate()["ready"] and Probe.calls == 1          # another instance reuses the passing check
+        Probe.ready = False
+        with session_scope() as db:
+            db.execute(text("UPDATE platform_state SET updated_at = now() - interval '20 minutes' WHERE key = 'runner_ready:probe-runner'"))
+        out = r.shared_validate()
+        assert out["ready"] and out["recheck_failed"] and Probe.calls == 2  # a failed re-check in a burst keeps the last pass
+        with session_scope() as db:
+            db.execute(text("UPDATE platform_state SET updated_at = now() - interval '2 hours' WHERE key = 'runner_ready:probe-runner'"))
+        assert not r.shared_validate()["ready"]                            # but not forever
+    finally:
+        r.set_runner_override(None)

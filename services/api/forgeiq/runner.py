@@ -310,3 +310,49 @@ def _judge(res: ExecResult, marker: str, expected) -> dict:
         outcome = {"COMPILE_ERROR": "RUNTIME_ERROR"}.get(res.status, res.status)
     return {"outcome": outcome, "actual": actual, "stdout": user_out[-4000:], "stderr": res.stderr[-4000:],
             "duration_ms": res.time_ms}
+
+
+# ---- Shared readiness: one security self-check serves every server instance ---------------------------------------
+# On serverless hosting each new instance starts with an empty in-process cache. Without this, a room of candidates
+# pressing Start together would trigger one sandbox self-check each and exhaust the sandbox concurrency allowance.
+READY_FRESH_S, READY_GRACE_S = 900, 3600
+_STATE_DDL = ("CREATE TABLE IF NOT EXISTS platform_state (key VARCHAR(64) PRIMARY KEY, data JSONB NOT NULL, "
+              "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+
+
+def _read_state(db, key: str):
+    from sqlalchemy import text
+    try:
+        return db.execute(text("SELECT data, EXTRACT(EPOCH FROM (now() - updated_at)) AS age FROM platform_state WHERE key = :k"), {"k": key}).first()
+    except Exception:
+        db.rollback()
+        db.execute(text(_STATE_DDL))
+        db.commit()
+        return None
+
+
+def shared_validate(_db=None) -> dict:
+    """Uses its own short transaction so it never commits (or releases locks held by) the caller's transaction."""
+    from .db import session_scope
+    with session_scope() as db:
+        return _shared_validate(db)
+
+
+def _shared_validate(db) -> dict:
+    from sqlalchemy import text
+    runner = get_runner()
+    key = f"runner_ready:{getattr(runner, 'name', type(runner).__name__)}"
+    row = _read_state(db, key)
+    if row and row.data.get("ready") and row.age < READY_FRESH_S:
+        return row.data
+    rv = runner.validate()
+    if rv.get("ready"):
+        db.execute(text("INSERT INTO platform_state (key, data, updated_at) VALUES (:k, CAST(:d AS JSONB), now()) "
+                        "ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()"), {"k": key, "d": json.dumps(rv)})
+        db.commit()
+        return rv
+    if row and row.data.get("ready") and row.age < READY_GRACE_S:
+        # A failed re-check during a burst is usually capacity, not a broken sandbox: keep the last passing check.
+        # Runs still have their own retries, and a genuinely broken runner surfaces as an infrastructure error on the run.
+        return {**row.data, "recheck_failed": rv.get("reason") or "self-check did not pass"}
+    return rv

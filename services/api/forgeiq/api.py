@@ -24,6 +24,7 @@ from .providers import ProviderConfigError, default_provider_for_new_assessment,
 from .runner import get_runner
 from .service import DomainError, utcnow
 from .tasks import enqueue
+from .runner import shared_validate as _shared_validate
 from . import tasks as _tasks
 
 app = FastAPI(title="ForgeIQ API", version="1.0.0",
@@ -276,7 +277,7 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
                 raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
             sess.consent_at = utcnow()
             integrity(db, sid, "proctoring_consent", {"monitors": ",".join(k for k in ("tab_switch", "fullscreen", "paste", "webcam", "microphone", "identity") if sess.proctoring.get(k))})
-        rv = get_runner().validate()
+        rv = _shared_validate(db)
         if not rv.get("ready"):
             raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
         service.start_session(db, sess, _cv(db, sess), rv.get("runtime_label"))
