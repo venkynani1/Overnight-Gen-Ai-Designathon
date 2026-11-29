@@ -31,7 +31,9 @@ FLUSH_CHARS, FLUSH_SECONDS = (900, 1.5) if get_settings().tasks_eager else (240,
 def enqueue(name: str, *args):
     fn = {"execute_run": execute_run, "generate": generate, "prepare_debug": prepare_debug, "finalize": finalize}[name]
     if get_settings().tasks_eager:
-        fn(*args)
+        # Call the plain function: Celery's Task.__call__ keeps a per-task request stack that is not safe when one
+        # serverless instance handles many candidates' requests at the same time.
+        fn.run(*args)
     else:
         celery_app.send_task(f"forgeiq.{name}", args=list(args))
 
@@ -153,7 +155,7 @@ def execute_run(run_id: str):
                     advance = sess.id
         emit(db, sess.id, "run.completed", {"run_id": run.id, "kind": run.kind, "status": run.status})
     if advance:
-        prepare_debug(advance)
+        prepare_debug.run(advance)
 
 
 @celery_app.task(name="forgeiq.generate")
