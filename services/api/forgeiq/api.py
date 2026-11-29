@@ -258,6 +258,8 @@ class StartIn(BaseModel):
 @app.post("/api/sessions/{sid}/start")
 def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     authorize_session(db, ctx, sid)
+    db.commit()   # hand the connection back before the readiness check opens its own: never hold one while waiting for another
+    rv = _shared_validate()
     sess = service.lock_session(db, sid)
     if sess.status == "READY":
         asm = db.get(m.Assessment, sess.assessment_id)
@@ -279,7 +281,6 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
                 raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
             sess.consent_at = utcnow()
             integrity(db, sid, "proctoring_consent", {"monitors": ",".join(k for k in ("tab_switch", "fullscreen", "paste", "webcam", "microphone", "identity") if sess.proctoring.get(k))})
-        rv = _shared_validate(db)
         if not rv.get("ready"):
             raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
         service.start_session(db, sess, _cv(db, sess), rv.get("runtime_label"))
@@ -452,6 +453,7 @@ def create_run(sid: str, body: RunIn, ctx: Ctx = Depends(role("CANDIDATE")), db=
 @app.get("/api/sessions/{sid}/runs")
 def list_runs(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
     authorize_session(db, ctx, sid)
+    db.commit()   # release this request's connection before recovery opens its own
     _tasks.recover_stale_runs(sid)
     runs = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid, m.ExecutionRun.kind.in_(["PUBLIC", "CHECK", "FINAL"]))
                       .order_by(m.ExecutionRun.created_at.desc()).limit(40)).scalars()
