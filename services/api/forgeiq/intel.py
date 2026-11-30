@@ -388,7 +388,7 @@ def language_check(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
             res = run_batch(get_runner(), code, pairs, lang)
             bad = next((r for r in res if r["outcome"] != "PASS"), None)
             out.append({"language": lang, "label": langs.LABELS.get(lang, lang), "passed": sum(r["outcome"] == "PASS" for r in res), "total": len(res),
-                        "seconds": round(_time.monotonic() - t0, 1), "first_problem": (bad["outcome"] + ": " + (bad["stderr"] or "")[:300]) if bad else None})
+                        "seconds": round(_time.monotonic() - t0, 1), "first_problem": (bad["outcome"] + ": " + ((bad["stderr"] or "")[-300:] or "stdout: " + (bad["stdout"] or "(empty)")[-300:])) if bad else None})
         except RunnerUnavailable as e:
             out.append({"language": lang, "label": langs.LABELS.get(lang, lang), "passed": 0, "total": len(pairs), "seconds": round(_time.monotonic() - t0, 1),
                         "first_problem": f"runner unavailable: {str(e)[:300]}"})
