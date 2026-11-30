@@ -132,3 +132,60 @@ def replay(source: str, stored_recipe: dict, seed: int, variant_code: str | None
     if res is None:
         raise ValueError("recipe no longer applies to this source")
     return res[0]
+
+
+# ---- Automatic fallback: one small defect in the candidate's OWN code -------------------------------------------
+# Used when the problem's registered rule does not apply (for example an uploaded problem whose rule names variables
+# from its reference solution, while the candidate's AI-written code uses different names). Every candidate mutant is
+# still validated against the problem's DEBUG tests before use; nothing here substitutes a different exercise.
+SWAP = {"LtE": "Lt", "Lt": "LtE", "GtE": "Gt", "Gt": "GtE", "Eq": "NotEq", "NotEq": "Eq"}
+AUTO_MAX = 16
+
+
+def _py_auto(source: str) -> list[tuple[str, dict, str]]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    raw, offs, out = source.encode(), _offsets(source), []
+    for node in ast.walk(tree):
+        # off-by-one in a range() bound: `x + 1` -> `x`, `x - 1` -> `x`
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "range":
+            for arg in node.args:
+                if (isinstance(arg, ast.BinOp) and isinstance(arg.op, (ast.Add, ast.Sub)) and isinstance(arg.right, ast.Constant)
+                        and arg.right.value == 1 and arg.end_lineno == arg.lineno):
+                    s, e = offs[arg.lineno - 1] + arg.col_offset, offs[arg.end_lineno - 1] + arg.end_col_offset
+                    ls, le = offs[arg.left.lineno - 1] + arg.left.col_offset, offs[arg.left.end_lineno - 1] + arg.left.end_col_offset
+                    mutated = (raw[:s] + raw[ls:le] + raw[e:]).decode()
+                    out.append(("off_by_one", {"operator": "off_by_one", "auto": True, "line": arg.lineno, "byte_span": [s, e]}, mutated))
+    for frm, to in SWAP.items():
+        recipe = {"from": frm, "to": to}
+        for idx, (s, e) in enumerate(cmp_sites(source, recipe)):
+            mutated = (raw[:s] + OPS[to].encode() + raw[e:]).decode()
+            try:
+                ast.parse(mutated)
+            except SyntaxError:
+                continue
+            out.append(("cmp_swap", {"operator": "cmp_swap", "auto": True, "from": frm, "to": to, "site_index": idx, "byte_span": [s, e]}, mutated))
+    return out
+
+
+def _js_auto(source: str) -> list[tuple[str, dict, str]]:
+    raw, out = source.encode(), []
+    for frm, to in SWAP.items():
+        for idx, (s, e) in enumerate(cmp_sites_js(source, {"from": frm})):
+            mutated = (raw[:s] + JS_OPS[to].encode() + raw[e:]).decode()
+            out.append(("cmp_swap", {"operator": "cmp_swap", "auto": True, "from": frm, "to": to, "site_index": idx, "byte_span": [s, e],
+                                     "language": "javascript"}, mutated))
+    return out
+
+
+def auto_candidates(source: str, seed: int, language: str = "python") -> list[tuple[str, dict, str]]:
+    """Deterministic: the same code and seed always give the same ordered list. Off-by-one defects first (they read
+    like real bugs), then comparison flips; each group rotated by the seed so different candidates get different bugs."""
+    cands = _js_auto(source) if language == "javascript" else _py_auto(source)
+    cands = sorted({c[2]: c for c in cands if c[2] != source}.values(), key=lambda c: (c[0] != "off_by_one", c[1]["byte_span"][0]))
+    obo = [c for c in cands if c[0] == "off_by_one"]
+    cmp_ = [c for c in cands if c[0] != "off_by_one"]
+    rot = lambda xs: xs[seed % len(xs):] + xs[:seed % len(xs)] if xs else xs
+    return (rot(obo) + rot(cmp_))[:AUTO_MAX]

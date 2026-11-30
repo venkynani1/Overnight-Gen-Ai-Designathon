@@ -344,7 +344,7 @@ export default function Workspace() {
             <div className="space-y-4 p-4" style={{ width: "100%" }}>
               {s.stage === "DEBUG" && s.debug && (
                 <Alert tone="warn" title={`Debug round — ${s.debug.variant_label}`}>
-                  {s.debug.note} Public test <b>{s.debug.public_failing_test}</b> currently fails.
+                  {s.debug.note} {s.debug.public_failing_test ? <>Public test <b>{s.debug.public_failing_test}</b> currently fails.</> : <>A hidden test currently fails: use the problem's rules to work out which case is wrong.</>}
                 </Alert>
               )}
               <Markdown text={s.challenge.statement_md} />

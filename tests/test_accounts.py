@@ -124,3 +124,31 @@ def test_assessment_list_never_scores_expired_attempts_inline(admin):
     assert cand.get(f"/api/sessions/{sid}/result").status_code == 200          # opening the attempt scores it
     with session_scope() as db:
         assert db.get(m.Session, sid).status not in ("EXPIRED", "ACTIVE")
+
+
+def test_debug_round_falls_back_to_a_validated_defect_when_the_problem_rule_does_not_fit(admin, evaluator):
+    """An uploaded problem's rule names variables from its reference solution; the candidate's AI code uses others.
+    The platform must still plant one validated defect in the candidate's own code instead of pausing the session."""
+    from conftest import apply_last, ask, run
+    from test_enterprise import BASE
+    r = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "fallback1@test.invalid"}])).json()
+    cand = Api()
+    sid = cand.join(r["sessions"][0]["join_token"])
+    with session_scope() as db:
+        cv = db.get(m.ChallengeVersion, db.get(m.Session, sid).challenge_version_id)
+        saved = [(b.id, dict(b.params)) for b in cv.bug_recipes]
+        for b in cv.bug_recipes:
+            b.params = {**b.params, "involves": ["no_such_variable"]}
+    try:
+        cand.post(f"/api/sessions/{sid}/start")
+        ask(cand, sid, "Write solve(payload) that sums settled events up to the cutoff, counts each transaction_id once and returns net_paise, count and sorted transaction_ids.")
+        apply_last(cand, sid)
+        assert run(cand, sid, "CHECK")["all_passed"]
+        st = cand.get(f"/api/sessions/{sid}").json()
+        assert st["status"] == "ACTIVE" and st["stage"] == "DEBUG" and st["code_origin"] == "MUTATED"
+        ev = evaluator.get(f"/api/review/sessions/{sid}").json()
+        assert ev["mutation"]["recipe"].get("auto") is True and ev["mutation"]["fallback_type"] == "NONE"
+    finally:
+        with session_scope() as db:
+            for bid, params in saved:
+                db.get(m.BugRecipe, bid).params = params

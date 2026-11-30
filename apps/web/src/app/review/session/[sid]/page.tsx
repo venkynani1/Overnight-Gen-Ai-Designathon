@@ -18,6 +18,8 @@ export default function ReviewSession() {
   const q = useQuery({ queryKey: ["review", sid], queryFn: () => api(`/review/sessions/${sid}`) });
   const d = q.data;
   const [sel, setSel] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [resumeMsg, setResumeMsg] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [tab, setTab] = useState<"replay" | "timeline" | "tokens" | "events">("replay");
   const [ov, setOv] = useState<Record<string, { points: string; reason: string }>>({});
@@ -87,7 +89,11 @@ export default function ReviewSession() {
   return (
     <Shell roles={["ADMIN", "EVALUATOR"]} title={`${s.candidate} — evidence scorecard`}>
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-slate-600"><ModeBadge mode={s.mode} /><StatusBadge s={s.status} />{s.title} · {s.challenge} v{s.challenge_version} · stage {s.stage} · model {s.model} · runtime {s.runtime?.runtime_label || "—"}</div>
-      {s.interruption_note && <Alert tone="warn" className="mb-4" title="Platform interruption">{s.interruption_note} An administrator can resume this session from the API (POST /api/admin/sessions/{"{id}"}/resume) with a recorded reason.</Alert>}
+      {s.interruption_note && <Alert tone="warn" className="mb-4" title="Platform interruption">{s.interruption_note}
+        {s.status === "INTERRUPTED" && <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" busy={resuming} onClick={async () => { setResuming(true); try { const r = await api(`/admin/sessions/${sid}/resume`, { body: { reason: "Resumed from the scorecard page after a platform interruption" } }); setResumeMsg(`Resumed. ${Math.round(r.seconds_returned / 60)} minute(s) returned to the candidate.`); qc.invalidateQueries(); } catch (e) { setResumeMsg((e as Error).message); } finally { setResuming(false); } }}>Resume session</Button>
+          <span className="text-xs text-slate-600">Retries the step that failed and gives the candidate back the paused time. The action is recorded.</span></div>}
+        {resumeMsg && <div className="mt-2 text-sm font-medium">{resumeMsg}</div>}</Alert>}
       <div className="grid gap-4 xl:grid-cols-5">
         {/* -------- scorecard -------- */}
         <div className="space-y-3 xl:col-span-2">

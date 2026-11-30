@@ -302,6 +302,28 @@ def prepare_debug(session_id: str):
             if v["valid"]:
                 chosen = (op, recipe, mutated, fallback, {r["test"].key: r["outcome"] for r in res}, v)
                 break
+        if chosen is None and clean_ok:
+            # The problem's own rule did not fit this candidate's code: look for one small defect in THEIR code that the
+            # problem's DEBUG tests confirm. Prefer a defect a public test reveals; otherwise accept one a hidden test reveals.
+            # A narrow defect a public test shows is used at once. Otherwise every option that fails at least one designated
+            # defect test is ranked: fewest failing tests first, with a penalty when no public test reveals it (the
+            # candidate then sees only a hidden-test failure) and a smaller one when it also breaks a regression test.
+            best, best_rank = None, None
+            for op, recipe, mutated in mutation.auto_candidates(source, seed, lang):
+                attempts += 1
+                res = run_suite(mutated, tests, lang)
+                v = validate_mutant(res)
+                summary = {r["test"].key: r["outcome"] for r in res}
+                if v["valid"]:
+                    chosen = (op, recipe, mutated, "NONE", summary, v)
+                    break
+                if not v["defect_fail"] or v["crashed"]:
+                    continue
+                failing = sum(1 for r in res if r["outcome"] != "PASS")
+                rank = failing + (2 if not v["public_failing"] else 0) + (1 if v["stable_broken"] else 0)
+                if best_rank is None or rank < best_rank:
+                    best, best_rank = (op, {**recipe, "rank": rank}, mutated, "NONE", summary, v), rank
+            chosen = chosen or best
     except RunnerUnavailable as e:
         infra = str(e)
     with session_scope() as db:
