@@ -92,7 +92,7 @@ NO_CMP = '''def solve(payload):
     cutoff = payload["cutoff_s"]
     seen = {}
     for e in payload["events"]:
-        if e["status"] == "SETTLED" and max(e["settled_at_s"], cutoff) == cutoff:
+        if e["status"] in ("SETTLED",) and max(e["settled_at_s"], cutoff) in (cutoff,):   # no comparison the platform can flip
             seen[e["transaction_id"]] = e["amount_paise"]
     ids = sorted(seen)
     return {"net_paise": sum(seen.values()), "count": len(ids), "transaction_ids": ids}
