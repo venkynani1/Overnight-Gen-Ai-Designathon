@@ -64,16 +64,30 @@ JS_RE = {">": r"(?<![<>=!-])>(?![=>])", ">=": r"(?<![<>=!])>=", "<": r"(?<![<>=!
          "===": r"===", "!==": r"!=="}
 
 
-def cmp_sites_js(source: str, recipe: dict) -> list[tuple[int, int]]:
-    """JavaScript: comparison operators on code lines that mention the recipe's words (comments skipped).
-    Deterministic and byte-exact, like the Python AST version."""
+# C, C++, Java, C# and Go use == and != (JavaScript's === / !== are handled separately).
+CLIKE_OPS = {"Gt": ">", "GtE": ">=", "Lt": "<", "LtE": "<=", "Eq": "==", "NotEq": "!="}
+CLIKE_RE = {">": r"(?<![<>=!-])>(?![=>])", ">=": r"(?<![<>=!])>=", "<": r"(?<![<>=!])<(?![=<])", "<=": r"(?<![<>=!])<=",
+            "==": r"(?<![=!<>])==(?!=)", "!=": r"!=(?!=)"}
+
+
+def ops_for(language: str):
+    return (JS_OPS, JS_RE) if language == "javascript" else (CLIKE_OPS, CLIKE_RE)
+
+
+def cmp_sites_js(source: str, recipe: dict, language: str = "javascript") -> list[tuple[int, int]]:
+    """JavaScript and C-family languages: comparison operators on code lines that mention the recipe's words
+    (// comments and #include lines skipped). Deterministic and byte-exact, like the Python AST version."""
     raw, out, pos = source.encode(), [], 0
-    op = JS_OPS[recipe["from"]]
+    OPSX, REX = ops_for(language)
+    op = OPSX[recipe["from"]]
     for line in source.splitlines(True):
         code = line.split("//", 1)[0]
+        if code.lstrip().startswith("#"):      # C/C++ preprocessor lines (#include <...>)
+            code = ""
         b0 = len(source[:pos].encode())
+        scan = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`', lambda q: " " * len(q.group(0)), code)   # never inside string literals
         if not recipe.get("involves") or any(tok in code for tok in recipe["involves"]):
-            for mm in re.finditer(JS_RE[op], code):
+            for mm in re.finditer(REX[op], scan):
                 s = b0 + len(code[:mm.start()].encode())
                 out.append((s, s + len(op)))
         pos += len(line)
@@ -81,16 +95,16 @@ def cmp_sites_js(source: str, recipe: dict) -> list[tuple[int, int]]:
 
 
 def apply_cmp_swap(source: str, recipe: dict, seed: int, language: str = "python") -> tuple[str, dict] | None:
-    if language == "javascript":
-        sites = cmp_sites_js(source, recipe)
+    if language != "python":
+        sites = cmp_sites_js(source, recipe, language)
         if not sites:
             return None
         idx = seed % len(sites)
         s, e = sites[idx]
         raw = source.encode()
-        mutated = (raw[:s] + JS_OPS[recipe["to"]].encode() + raw[e:]).decode()
+        mutated = (raw[:s] + ops_for(language)[0][recipe["to"]].encode() + raw[e:]).decode()
         return mutated, {"operator": "cmp_swap", "from": recipe["from"], "to": recipe["to"], "involves": recipe.get("involves"),
-                         "site_index": idx, "site_count": len(sites), "byte_span": [s, e], "language": "javascript"}
+                         "site_index": idx, "site_count": len(sites), "byte_span": [s, e], "language": language}
     sites = cmp_sites(source, recipe)
     if not sites:
         return None
@@ -170,20 +184,20 @@ def _py_auto(source: str) -> list[tuple[str, dict, str]]:
     return out
 
 
-def _js_auto(source: str) -> list[tuple[str, dict, str]]:
+def _js_auto(source: str, language: str = "javascript") -> list[tuple[str, dict, str]]:
     raw, out = source.encode(), []
     for frm, to in SWAP.items():
-        for idx, (s, e) in enumerate(cmp_sites_js(source, {"from": frm})):
-            mutated = (raw[:s] + JS_OPS[to].encode() + raw[e:]).decode()
+        for idx, (s, e) in enumerate(cmp_sites_js(source, {"from": frm}, language)):
+            mutated = (raw[:s] + ops_for(language)[0][to].encode() + raw[e:]).decode()
             out.append(("cmp_swap", {"operator": "cmp_swap", "auto": True, "from": frm, "to": to, "site_index": idx, "byte_span": [s, e],
-                                     "language": "javascript"}, mutated))
+                                     "language": language}, mutated))
     return out
 
 
 def auto_candidates(source: str, seed: int, language: str = "python") -> list[tuple[str, dict, str]]:
     """Deterministic: the same code and seed always give the same ordered list. Off-by-one defects first (they read
     like real bugs), then comparison flips; each group rotated by the seed so different candidates get different bugs."""
-    cands = _js_auto(source) if language == "javascript" else _py_auto(source)
+    cands = _py_auto(source) if language == "python" else _js_auto(source, language)
     cands = sorted({c[2]: c for c in cands if c[2] != source}.values(), key=lambda c: (c[0] != "off_by_one", c[1]["byte_span"][0]))
     obo = [c for c in cands if c[0] == "off_by_one"]
     cmp_ = [c for c in cands if c[0] != "off_by_one"]

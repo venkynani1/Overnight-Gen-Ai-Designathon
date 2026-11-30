@@ -11,7 +11,7 @@ import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner
 const PROMPT_PRESETS = [40, 45, 50];
 const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" };
 const BLANK = { id: "", title: "", vid: "", difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], model: "", live: true, proctor: PROCTOR0 };
-const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript" };
+const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript", java: "Java", cpp: "C++", c: "C", csharp: "C#", go: "Go" };
 const RUBRIC = [["Prompt Quality", 40, "Task and output clarity · constraints and edge cases · appropriate guidance · verification awareness (10 each)"], ["Prompt Improvement", 10, "Identifies the failure (3) · addresses the cause (3) · focused change (2) · verification check (2)"], ["Test Cases", 30, "Share of official BUILD tests passed, public and hidden"], ["Debug Test Cases", 20, "Share of official DEBUG tests passed after the manual repair"]] as const;
 type Form = typeof BLANK;
 

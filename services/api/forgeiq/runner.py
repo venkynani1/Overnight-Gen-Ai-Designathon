@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
+import shlex
 import time
 from dataclasses import dataclass
 
@@ -37,6 +39,105 @@ LANGUAGES = {"python": {"runtime": "python3", "wrapper": None, "file": "src/solu
              "javascript": {"runtime": "node", "wrapper": JS_WRAPPER, "file": "src/solution.js", "label": "JavaScript (Node.js)"}}
 
 LIMITS = {"cpu_s": 2, "wall_s": 4, "memory_mb": 256, "output_kb": 192}
+
+# ---- Compiled languages (Vercel Sandbox toolchain image) ----------------------------------------------------------
+# The candidate writes solve(payload); the platform appends an entry point that reads the JSON input, calls solve and
+# prints the marker line. The program is compiled once per run, as the unprivileged user with no network, then every
+# test runs as its own process exactly like Python and JavaScript.
+JAVA_WRAPPER = """
+
+// ---- HexaIQ entry point (added by the platform) ----
+class Main {
+    public static void main(String[] args) throws Exception {
+        String in = new String(System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        Object r = Solution.solve(new org.json.JSONObject(in));
+        System.out.print("\\n__MARK__" + (r == null ? "null" : r.toString()) + "\\n");
+    }
+}
+"""
+CPP_WRAPPER = """
+
+// ---- HexaIQ entry point (added by the platform) ----
+#include <iostream>
+#include <iterator>
+#include <string>
+int main() {
+    std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+    nlohmann::json r = solve(nlohmann::json::parse(in));
+    std::cout << "\\n__MARK__" << r.dump() << "\\n";
+    return 0;
+}
+"""
+C_WRAPPER = """
+
+/* ---- HexaIQ entry point (added by the platform) ---- */
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    size_t cap = 65536, n = 0; char *buf = malloc(cap); int ch;
+    while ((ch = getchar()) != EOF) { if (n + 1 >= cap) { cap *= 2; buf = realloc(buf, cap); } buf[n++] = (char)ch; }
+    buf[n] = 0;
+    cJSON *r = solve(cJSON_Parse(buf));
+    char *out = r ? cJSON_PrintUnformatted(r) : NULL;
+    printf("\\n__MARK__%s\\n", out ? out : "null");
+    return 0;
+}
+"""
+CSHARP_WRAPPER = """
+
+// ---- HexaIQ entry point (added by the platform) ----
+public static class HexaIqEntry
+{
+    public static void Main()
+    {
+        var input = System.Console.In.ReadToEnd();
+        var r = Solution.Solve(System.Text.Json.Nodes.JsonNode.Parse(input)!);
+        System.Console.Write("\\n__MARK__" + (r == null ? "null" : r.ToJsonString()) + "\\n");
+    }
+}
+"""
+GO_WRAPPER = """package main
+
+// ---- HexaIQ entry point (added by the platform) ----
+import (
+	_fqjson "encoding/json"
+	_fqio "io"
+	_fqos "os"
+)
+
+func main() {
+	b, _ := _fqio.ReadAll(_fqos.Stdin)
+	var p map[string]any
+	if err := _fqjson.Unmarshal(b, &p); err != nil {
+		panic(err)
+	}
+	out, err := _fqjson.Marshal(solve(p))
+	if err != nil {
+		panic(err)
+	}
+	_fqos.Stdout.WriteString("\\n__MARK__" + string(out) + "\\n")
+}
+"""
+# file name, compile command (run in /tmp/fq), run command, extra limits
+COMPILED = {
+    "java": {"file": "Main.java", "wrapper": JAVA_WRAPPER,
+             "compile": "javac -encoding UTF-8 -cp /opt/fq/java/json.jar -d out Main.java",
+             "run": "java -Xshare:auto -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=1 -Xss8m -Xmx192m -cp /tmp/fq/out:/opt/fq/java/json.jar Main"},
+    "cpp": {"file": "main.cpp", "wrapper": CPP_WRAPPER, "compile": "g++ -O2 -std=c++17 -I/opt/fq/include main.cpp -o main", "run": "/tmp/fq/main"},
+    "c": {"file": "main.c", "wrapper": C_WRAPPER, "compile": "gcc -O2 -std=c17 -I/opt/fq/cjson main.c /opt/fq/cjson/cJSON.o -lm -o main", "run": "/tmp/fq/main"},
+    "csharp": {"file": "app/Program.cs", "wrapper": CSHARP_WRAPPER, "prepare": "cp -r /opt/fq/cs/app /tmp/fq/ && rm -f /tmp/fq/app/Program.cs",
+               "compile": "cd app && dotnet build -c Release -o out --no-restore -nologo -v q -p:TreatWarningsAsErrors=false 2>&1 | grep -E 'error|Error' >&2; test -f out/app.dll",
+               "run": "dotnet /tmp/fq/app/out/app.dll"},
+    "go": {"file": "solution.go", "wrapper": None, "extra": {"wrapper.go": GO_WRAPPER},
+           "prepare": "cd /tmp/fq && printf 'module sol\\n\\ngo 1.21\\n' > go.mod",
+           "compile": "go build -o main .", "run": "/tmp/fq/main"},
+}
+COMPILED_ENV = ("export HOME=/tmp/fq DOTNET_CLI_HOME=/opt/fq/dotnethome DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 "
+                "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 GOCACHE=/opt/fq/gocache GOPATH=/opt/fq/gopath GOFLAGS=-mod=mod GOTOOLCHAIN=local "
+                "ZIG_GLOBAL_CACHE_DIR=/opt/fq/zigcache ZIG_LOCAL_CACHE_DIR=/tmp/fq/.zig PATH=/opt/dotnet:/opt/jdk/bin:/opt/go/bin:/usr/local/bin:/usr/bin:/bin;")
+for _k, _v in COMPILED.items():
+    LANGUAGES[_k] = {"runtime": _k, "wrapper": None, "file": "src/" + _v["file"].split("/")[-1], "label": {
+        "java": "Java 21", "cpp": "C++17 (g++)", "c": "C17 (gcc)", "csharp": "C# (.NET 8)", "go": "Go"}[_k]}
 
 
 class RunnerUnavailable(Exception):
@@ -172,13 +273,65 @@ class VercelSandboxRunner:
     name = "vercel-sandbox"
     _cache: dict = {"at": 0.0, "report": None}
 
-    def _box(self):
+    def _box(self, toolchain: bool = False):
         from datetime import timedelta
 
         from vercel.sandbox import sync as sandbox
+        if toolchain:
+            snap = get_settings().toolchain_snapshot_id
+            if not snap:
+                raise RunnerUnavailable("The runner image for compiled languages is not configured (TOOLCHAIN_SNAPSHOT_ID).")
+            return sandbox.create_sandbox(persistent=False, execution_time_limit=timedelta(minutes=5),
+                                          source=sandbox.SnapshotSource(snapshot_id=snap), region=get_settings().toolchain_region or None)
         return sandbox.create_sandbox(persistent=False, execution_time_limit=timedelta(minutes=5))
 
+    def _run_compiled(self, source: str, stdins: list[str], language: str) -> list[ExecResult]:
+        spec = COMPILED[language]
+        cap = LIMITS["output_kb"] * 1024
+        files = {spec["file"]: source}
+        if language == "go":
+            mm = re.search(r"//__FQMARK__(\S+)", source)
+            files = {spec["file"]: source.split("\n//__FQMARK__")[0] + "\n", "wrapper.go": GO_WRAPPER.replace("__MARK__", mm.group(1) if mm else "")}
+        jail = "unshare --net -- setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs"
+        out: list[ExecResult] = []
+        with self._box(toolchain=True) as box:
+            box.run_command("bash", ["-c", "mkdir -p /tmp/fq && " + spec.get("prepare", "true") + " && chmod -R a+rwX /tmp/fq"], sudo=True, check=True, capture_output=True)
+            for name, content in files.items():
+                box.fs.write_text("/tmp/fq/" + name, content)
+            box.run_command("chmod", ["-R", "a+rwX", "/tmp/fq"], sudo=True, check=True, capture_output=True)
+            t0 = time.monotonic()
+            comp = box.run_command("bash", ["-c", f"{COMPILED_ENV} cd /tmp/fq && {jail} timeout -s KILL 90 bash -c {shlex.quote(spec['compile'])}"],
+                                   sudo=True, kill_after=100, capture_output=True)
+            if comp.returncode != 0:
+                err = ((comp.stderr or b"") + (comp.stdout or b"")).decode("utf-8", "replace")
+                err = err.replace("/tmp/fq/", "")[:cap] or "Compilation failed."
+                return [ExecResult("RUNTIME_ERROR", "", "Compilation failed:\n" + err, int((time.monotonic() - t0) * 1000)) for _ in stdins]
+            heavy = language in ("java", "csharp", "go")
+            cmd = (f"{COMPILED_ENV} ulimit -t {LIMITS['cpu_s'] * (4 if heavy else 1)}; ulimit -u {512 if heavy else 96}; ulimit -f 512; ulimit -c 0; "
+                   f"exec {jail} timeout -s KILL {LIMITS['wall_s'] * (3 if heavy else 1)} {spec['run']}")
+            for stdin in stdins:
+                t1 = time.monotonic()
+                r = box.run_command("bash", ["-c", cmd], sudo=True, input=stdin.encode(), kill_after=LIMITS["wall_s"] * 3 + 10, capture_output=True)
+                so, se, rc = (r.stdout or b"").decode("utf-8", "replace"), (r.stderr or b"").decode("utf-8", "replace"), r.returncode
+                if rc != 0 and se.lstrip().startswith(("unshare:", "setpriv:", "bash:", "timeout:")):
+                    raise RunnerUnavailable(f"sandbox setup failed: {se[:200]}")
+                status = ("OK" if rc == 0 else "TIMEOUT" if rc in (124, 137, 152, -9, -24) else "OUTPUT_LIMIT" if rc in (153, -25) else "RUNTIME_ERROR")
+                if len(so) > cap or len(se) > cap:
+                    status, so, se = "OUTPUT_LIMIT", so[:cap], se[:cap]
+                out.append(ExecResult(status, so, se, int((time.monotonic() - t1) * 1000)))
+        return out
+
     def run_many(self, source: str, stdins: list[str], runtime: str = "python3") -> list[ExecResult]:
+        if runtime in COMPILED:
+            try:
+                return self._run_compiled(source, stdins, runtime)
+            except RunnerUnavailable:
+                raise
+            except Exception as e:
+                msg = f"{type(e).__name__}: {str(e)[:300]}"
+                if "429" in msg or "rate limit" in msg.lower() or "too many" in msg.lower() or "concurrency" in msg.lower():
+                    raise RunnerBusy(msg) from e
+                raise RunnerUnavailable(msg) from e
         cap = LIMITS["output_kb"] * 1024
         node = runtime == "node"
         main = "/tmp/fq/main.js" if node else "/tmp/fq/main.py"
@@ -269,6 +422,8 @@ def strict_equal(a, b) -> bool:
 
 
 def _program(code: str, marker: str, language: str) -> tuple[str, str]:
+    if language in COMPILED:   # the runner adds the entry point (and Go's separate wrapper file) with this marker
+        return code + (COMPILED[language]["wrapper"] or "").replace("__MARK__", marker) + f"\n//__FQMARK__{marker}\n" * (language == "go"), language
     lang = LANGUAGES[language]
     return code + (lang["wrapper"] or WRAPPER).replace("__MARK__", marker), lang["runtime"]
 

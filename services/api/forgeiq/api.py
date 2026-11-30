@@ -209,7 +209,7 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
                    "note": "A defect was introduced after your build passed. Find it and repair it by hand, then resubmit. The assistant and earlier versions are not available in this stage."}
                   if mut and sess.stage == "DEBUG" else None),
         "challenge": {"slug": cv.challenge.slug, "title": cv.challenge.title, "version": cv.version, "difficulty": cv.challenge.difficulty,
-                      "statement_md": cv.statement_md, "language": cv.language, "public_tests": public,
+                      "statement_md": __import__("forgeiq.languages", fromlist=["x"]).statement_for(cv.statement_md, sess.language), "language": sess.language, "public_tests": public,
                       "ai_policy": cv.ai_policy, "scoring": {"Prompt Quality": 40, "Prompt Improvement": 10, "Test Cases": 30, "Debug Test Cases": 20}},
         "budget": service.budget_view(db, sess) if sess.status != "READY" else
         {"budget": sess.token_budget, "consumed": 0, "reserved": 0, "available": sess.token_budget, "history": [],

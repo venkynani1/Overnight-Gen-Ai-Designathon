@@ -363,3 +363,33 @@ def analytics(profile: str | None = None, ctx: Ctx = Depends(role("ADMIN")), db=
             "benchmarks": costmod.BENCHMARKS, "has_live_usage": "LIVE" in out,
             "label": "Costs are CALCULATED from recorded token counts with the selected pricing profile. They are not provider invoices. "
                      + ("" if "LIVE" in out else "No live provider usage exists yet: only replay estimates and synthetic fixtures are shown, each labelled.")}
+
+
+@router.post("/api/admin/runner/language-check")
+def language_check(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Runs a known-correct Payment Settlement solution in every supported language through the real runner
+    (compile, then every BUILD test as its own process) and reports what passed. Proves each toolchain end to end."""
+    import time as _time
+
+    from . import languages as langs
+    from .runner import RunnerUnavailable, get_runner, run_batch
+    ch = db.execute(select(m.Challenge).where(m.Challenge.slug == "payment-settlement")).scalar_one()
+    cv = next(v for v in sorted(ch.versions, key=lambda v: -v.version) if v.status == "PUBLISHED")
+    tests = db.execute(select(m.TestCase).where(m.TestCase.challenge_version_id == cv.id, m.TestCase.suite == "BUILD")
+                       .order_by(m.TestCase.ordinal)).scalars().all()
+    pairs = [(t.input, t.expected) for t in tests]
+    out = []
+    for lang in langs.supported("payment-settlement"):
+        code = cv.reference_code if lang == "python" else langs.REFERENCE.get((lang, "payment-settlement"))
+        if not code:
+            continue
+        t0 = _time.monotonic()
+        try:
+            res = run_batch(get_runner(), code, pairs, lang)
+            bad = next((r for r in res if r["outcome"] != "PASS"), None)
+            out.append({"language": lang, "label": langs.LABELS.get(lang, lang), "passed": sum(r["outcome"] == "PASS" for r in res), "total": len(res),
+                        "seconds": round(_time.monotonic() - t0, 1), "first_problem": (bad["outcome"] + ": " + (bad["stderr"] or "")[:300]) if bad else None})
+        except RunnerUnavailable as e:
+            out.append({"language": lang, "label": langs.LABELS.get(lang, lang), "passed": 0, "total": len(pairs), "seconds": round(_time.monotonic() - t0, 1),
+                        "first_problem": f"runner unavailable: {str(e)[:300]}"})
+    return {"problem": ch.title, "tests": len(pairs), "languages": out}

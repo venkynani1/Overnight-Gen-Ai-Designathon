@@ -569,6 +569,6 @@ CODE_BLOCK = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.S)
 def extract_code(text: str) -> str | None:
     blocks = CODE_BLOCK.findall(text)
     for b in reversed(blocks):
-        if "def solve" in b or "function solve" in b or "solve =" in b:
+        if "def solve" in b or "function solve" in b or "solve =" in b or re.search(r"\b[Ss]olve\s*\(", b):
             return b.rstrip() + "\n"
     return None

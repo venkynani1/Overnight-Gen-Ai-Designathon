@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, F
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
+import { LANGS } from "@/lib/langs";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { DiffView } from "@/components/diff-view";
@@ -280,8 +281,8 @@ export default function Workspace() {
     window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
   };
 
-  const js = s?.language === "javascript";
-  const mainName = js ? "solution.js" : "solution.py";
+  const lang = LANGS[s?.language || "python"] || LANGS.python;
+  const mainName = lang.file;
   const openFile = (f: string) => { setOpenFiles((o) => (o.includes(f) ? o : [...o, f])); setFile(f); };
   const virtual: Record<string, string> = s ? {
     "README.md": s.challenge.statement_md,
@@ -404,7 +405,7 @@ export default function Workspace() {
                 {file !== "src/solution.py" && <span className="ml-auto self-center px-3 text-[11px] text-slate-500">read-only</span>}
               </div>
               <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active || build} fontSize={fontSize}
-            onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={js ? "javascript" : "python"} path={`src/${mainName}`} theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
+            onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={lang.monaco} path={`src/${mainName}`} theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
           <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
             <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "BUILD submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
             <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3 text-sm">

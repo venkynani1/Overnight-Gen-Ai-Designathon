@@ -137,7 +137,9 @@ def build_context(db, sess: m.Session, cv: m.ChallengeVersion, request_text: str
                                       for c, a in exchanges if a.id in applied],
         "unresolved_public_failures": [f["test"] for f in ev["failures"]],
     }
-    system = SYSTEM_TEMPLATE.format(statement=cv.statement_md.strip(), lang={"javascript": "JavaScript (Node.js)"}.get(sess.language, "Python"), fence=sess.language)
+    from . import languages as _langs
+    system = SYSTEM_TEMPLATE.format(statement=_langs.statement_for(cv.statement_md.strip(), sess.language), lang=_langs.LABELS.get(sess.language, "Python"),
+                                    fence={"csharp": "csharp", "cpp": "cpp"}.get(sess.language, sess.language))
     code_block = f"<current_code sha=\"{snap.sha256[:12]}\" revision=\"{snap.revision}\">\n{code}\n</current_code>"
     from . import patching
     mode = patching.response_mode_for(code)

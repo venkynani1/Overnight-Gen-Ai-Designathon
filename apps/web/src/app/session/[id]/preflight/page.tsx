@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { useMe } from "@/components/shell";
 import { Alert, Button, Card, inputCls, ModeBadge, Spinner } from "@/components/ui";
 import { ProctorSetup } from "@/components/proctor-setup";
+import { langLabel } from "@/lib/langs";
 
 export default function Preflight() {
   const { id } = useParams<{ id: string }>();
@@ -51,7 +52,7 @@ export default function Preflight() {
   return (
     <div className="mx-auto max-w-3xl px-4 py-8">
       <div className="mb-1 flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold">{s.title}</h1><ModeBadge mode={s.mode} /></div>
-      <p className="mb-4 text-sm text-slate-600">{s.challenge.title} · Python · {Math.round(s.time_limit_s / 60)} minutes. Read this before you start; the timer begins when you press Start.</p>
+      <p className="mb-4 text-sm text-slate-600">{s.challenge.title} · {s.languages.length > 1 ? `${s.languages.length} languages` : langLabel(s.languages[0])} · {Math.round(s.time_limit_s / 60)} minutes. Read this before you start; the timer begins when you press Start.</p>
       <Card className="px-5 py-2">
         <dl>
           <Row k="How it works"><b>Build:</b> direct the AI assistant to write <code>solve(payload)</code>, review each proposal as a diff, apply it, run the tests and refine your requests until a submission check passes every build test. <b>Debug:</b> a defect is then introduced; find it, repair it and resubmit.</Row>
@@ -97,7 +98,7 @@ export default function Preflight() {
       )}
       {s.languages.length > 1 && (
         <Card className="mt-4 px-5 py-4"><label className="block text-sm"><span className="mb-1 block font-semibold">Choose your programming language</span>
-          <select className={inputCls + " max-w-xs"} value={lang || s.languages[0]} onChange={(e) => setLang(e.target.value)}>{s.languages.map((l: string) => <option key={l} value={l}>{l === "javascript" ? "JavaScript (Node.js)" : "Python"}</option>)}</select>
+          <select className={inputCls + " max-w-xs"} value={lang || s.languages[0]} onChange={(e) => setLang(e.target.value)}>{s.languages.map((l: string) => <option key={l} value={l}>{langLabel(l)}</option>)}</select>
           <span className="mt-1 block text-xs text-slate-500">The starter code, runtime and assistant follow this choice. It cannot be changed after you start.</span></label></Card>
       )}
       {s.deadline_to_start && <p className="mt-3 text-sm text-slate-600">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}

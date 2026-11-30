@@ -1,0 +1,24 @@
+import { chromium } from "@playwright/test";
+import fs from "fs";
+const env = Object.fromEntries(fs.readFileSync("../../services/api/.env", "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+const base = "http://localhost:3000";
+const b = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
+const adm = await b.newContext(); const a = await adm.newPage();
+await a.goto(base + "/login"); await a.fill("input[type=email]", env.SEED_ADMIN_EMAIL); await a.fill("input[type=password]", env.SEED_ADMIN_PASSWORD); await a.click("button[type=submit]"); await a.waitForURL(/admin/);
+const r = await a.evaluate(async () => {
+  const me = await (await fetch("/api/auth/me")).json(); const h = { "content-type": "application/json", "x-csrf-token": me.csrf_token };
+  const ch = await (await fetch("/api/challenges")).json(); const vid = ch.find((c) => c.slug === "payment-settlement").versions.at(-1).id;
+  const res = await fetch("/api/assessments", { method: "POST", headers: h, body: JSON.stringify({ title: "Vision check " + Date.now(), challenge_version_id: vid, token_budget: 15000, time_limit_s: 2700, warn_thresholds: [0.7, 0.9], candidate_emails: ["vision" + Date.now() + "@test.invalid"], proctoring: { enabled: true, webcam: true, microphone: true, identity: true } }) });
+  return res.json();
+});
+const ctx = await b.newContext({ permissions: ["camera", "microphone"] }); const p = await ctx.newPage();
+p.on("response", (res) => { if (res.status() >= 400) console.log("HTTP", res.status(), res.url()); });
+await p.goto(base + "/login?join=" + r.sessions[0].join_token); await p.getByRole("button", { name: "Join assessment" }).click();
+await p.getByLabel(/I consent to this monitoring/).check(); await p.getByRole("button", { name: /Allow camera/ }).click();
+const t0 = Date.now();
+await p.waitForFunction(() => /Looking for your face|Fill the oval|could not load/.test(document.body.innerText), null, { timeout: 90000 });
+await p.waitForTimeout(4000);
+const txt = await p.evaluate(() => document.body.innerText);
+console.log("vision state after", ((Date.now() - t0) / 1000).toFixed(1), "s:", /could not load/.test(txt) ? "FAILED TO LOAD" : "LOADED", "|", (txt.match(/Selfie check[\s\S]{0,400}/) || [""])[0].replace(/\s+/g, " ").slice(0, 300));
+await p.screenshot({ path: "/tmp/vision-check.png" });
+await b.close();

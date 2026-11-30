@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, fmt, score, when } from "@/lib/api";
 import { DiffView } from "@/components/diff-view";
 import { ProctorEvidence } from "@/components/proctor-evidence";
+import { langLabel } from "@/lib/langs";
 import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Field, inputCls, ModeBadge, Spinner, Tabs } from "@/components/ui";
 
@@ -150,7 +151,7 @@ export default function ReviewSession() {
             <h2 className="mb-1 text-sm font-semibold">Separate analytics (not scored)</h2>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1"><dt className="text-slate-500">Prompts used</dt><dd className="tabular-nums">{s.prompts?.used ?? s.ai_calls} of {s.prompts?.limit ?? "—"}</dd><dt className="text-slate-500">Workspace tokens</dt><dd className="tabular-nums">{fmt(s.tokens_used)}</dd>
               <dt className="text-slate-500">Platform tokens (grading)</dt><dd className="tabular-nums">{fmt(s.platform_tokens)}</dd><dt className="text-slate-500">Estimated cost</dt><dd>{s.estimated_cost === null ? "Cost unavailable" : `${s.estimated_cost.toFixed(4)} (${s.pricing_version})`}</dd></dl>
-            <div className="mt-2 border-t border-slate-200 pt-2 text-xs">Language: <b>{s.language === "javascript" ? "JavaScript (Node.js)" : "Python"}</b></div>
+            <div className="mt-2 border-t border-slate-200 pt-2 text-xs">Language: <b>{langLabel(s.language)}</b></div>
             {s.identity && <div className="mt-2 flex items-center gap-3 border-t border-slate-200 pt-2 text-xs"><img src={s.identity.photo} alt="Identity photo captured at start" className="h-20 rounded border border-slate-200" />
               <div><div className="font-semibold uppercase text-slate-500">Identity confirmation (captured with consent)</div><div>Name given: {s.identity.name}</div><div className="text-slate-500">Compare with your records. Not used in scoring.</div></div></div>}
             {s.reflection && <div className="mt-2 border-t border-slate-200 pt-2 text-xs"><div className="font-semibold uppercase text-slate-500">Candidate reflection (unscored)</div>
