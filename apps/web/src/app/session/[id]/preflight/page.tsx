@@ -73,7 +73,7 @@ export default function Preflight() {
             {s.proctoring.tab_switch && <li>Leaving this browser tab or window is detected and counted.</li>}
             {s.proctoring.fullscreen && <li>You must stay in full-screen mode; leaving it is counted.</li>}
             {s.proctoring.paste && <li>Large pastes are counted. Only their size is recorded, never the content.</li>}
-            <li>You have {s.proctoring.max_warnings} warning(s). After that {s.proctoring.policy === "auto_submit" ? "your work is submitted automatically" : "your session is flagged for the evaluator"}.</li>
+            <li>You have {s.proctoring.max_warnings ?? 3} warning{(s.proctoring.max_warnings ?? 3) === 1 ? "" : "s"}. After that {s.proctoring.policy === "auto_submit" ? "your work is submitted automatically" : "your session is flagged for the evaluator"}.</li>
             {s.proctoring.webcam && <li>Your camera must stay on. A still photo is taken about once a minute and whenever a possible issue is detected: no face, another person, a mobile phone, or looking away for a long time. Turning the camera off is counted.</li>}
             {s.proctoring.webcam && <li>Phone use, another person in view and leaving the camera count as warnings. Looking away is noted for the evaluator only.</li>}
             {s.proctoring.microphone && <li>Your microphone must stay on. It is checked for sustained talking, which is noted for the evaluator; no audio is recorded or uploaded.</li>}

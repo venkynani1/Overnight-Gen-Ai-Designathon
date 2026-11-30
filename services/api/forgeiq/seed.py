@@ -361,7 +361,8 @@ CURATED_ASSESSMENTS = [   # (slug, title, difficulty, minutes, skills)
     ("inventory-reservation", "Inventory Reservation", "medium", 45, ["validation", "all-or-nothing updates"]),
     ("ticket-routing", "Support Ticket Routing", "medium", 45, ["routing rules", "load balancing"]),
 ]
-FULL_PROCTORING = {"enabled": True, "tab_switch": True, "fullscreen": True, "paste": True, "webcam": True, "microphone": True, "identity": True}
+FULL_PROCTORING = {"enabled": True, "tab_switch": True, "fullscreen": True, "paste": True, "webcam": True, "microphone": True, "identity": True,
+                   "max_warnings": 3, "policy": "flag"}
 
 
 def curate_platform(db, keep_prefixes=("Prime Number",)) -> list[str]:
