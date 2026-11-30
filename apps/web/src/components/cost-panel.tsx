@@ -29,6 +29,8 @@ export function CostPanel() {
   const [saved, setSaved] = useState(false);
   const [bench, setBench] = useState<any>(null);
   const [benchBusy, setBenchBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => { setRefreshing(true); setErr(null); try { await api("/admin/cost/refresh-prices", { method: "POST" }); await qc.invalidateQueries({ queryKey: ["cost-assumptions"] }); setSim(await api("/admin/cost/simulate", { body: { assumptions: f } })); } catch (e) { setErr((e as ApiError).message); } finally { setRefreshing(false); } };
   const runBench = async () => { setBenchBusy(true); try { setBench(await api("/admin/benchmark/fixture-run", { method: "POST" })); } catch (e) { setErr((e as ApiError).message); } finally { setBenchBusy(false); } };
   useEffect(() => { if (aq.data && !Object.keys(f).length) setF(aq.data.assumptions); }, [aq.data]); // eslint-disable-line
   useEffect(() => {
@@ -38,6 +40,7 @@ export function CostPanel() {
   }, [f]);
   if (!aq.data || !nq.data) return <Spinner />;
   const a = nq.data;
+  const pc = aq.data.price_check;
   const save = async () => { try { await api("/admin/cost/assumptions", { method: "PUT", body: { assumptions: f } }); setSaved(true); qc.invalidateQueries({ queryKey: ["cost-analytics"] }); setTimeout(() => setSaved(false), 2500); } catch (e) { setErr((e as ApiError).message); } };
   const groups = [...new Set(FIELDS.map((x) => x[2]))];
   return (
@@ -73,9 +76,16 @@ export function CostPanel() {
               <p className="mt-2 text-xs text-slate-500">Potential difference against a benchmark price at each volume, from the assumptions on the left. A planning estimate, not a measured saving.</p>
             </Card>
             <Card className="p-4">
-              <h2 className="mb-2 text-sm font-semibold">Model pricing comparison (same token assumptions)</h2>
-              <table className="w-full text-sm"><tbody>{sim.model_comparison.map((p: any) => <tr key={p.id} className="border-b border-slate-100"><td className="py-1.5">{p.label} {!p.verified && <Badge tone="amber">rate not verified</Badge>}</td><td className="text-right tabular-nums">{inr(p.cost_per_attempt)} AI cost / attempt</td></tr>)}</tbody></table>
-              <p className="mt-2 text-xs text-slate-500">{sim.model_comparison[0]?.note} Additional profiles can be saved through the cost-assumptions API.</p>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">Model pricing comparison (same token assumptions)</h2>
+                <Button size="sm" busy={refreshing} onClick={refresh}>Refresh prices from AICredits</Button></div>
+              {pc && <p className="mb-2 text-xs text-slate-600">Prices checked against the AICredits published catalogue on <b>{pc.checked_on}</b>{pc.live ? " (live check)" : ""}. {pc.changes?.length ? `Changed since the last check: ${pc.changes.join("; ")}.` : ""}</p>}
+              <table className="w-full text-sm"><thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-1.5">Model</th><th className="text-right">Input / 1M</th><th className="text-right">Output / 1M</th><th className="text-right">AI cost / attempt</th></tr></thead>
+                <tbody>{[...sim.model_comparison].sort((x: any, y: any) => Number(x.cost_per_attempt) - Number(y.cost_per_attempt)).map((p: any) => <tr key={p.id} className="border-b border-slate-100">
+                  <td className="py-1.5">{p.label} {p.verified ? <Badge tone="teal">verified {p.verified_on}</Badge> : p.id.startsWith("planning") ? <Badge tone="slate">planning assumption</Badge> : <Badge tone="amber">custom rate</Badge>}</td>
+                  <td className="text-right tabular-nums">{inr(p.input_per_mtok)}</td><td className="text-right tabular-nums">{inr(p.output_per_mtok)}</td>
+                  <td className="text-right font-medium tabular-nums">{inr(p.cost_per_attempt)}</td></tr>)}</tbody></table>
+              <p className="mt-2 text-xs text-slate-500">{sim.model_comparison[0]?.note} Any listed model can be chosen as the candidate's assistant when you create or edit a live assessment. Verified means it matches AICredits' published list price on that date; it is not an invoice.</p>
             </Card>
             <Card className="p-4">
               <h2 className="mb-2 text-sm font-semibold">Arithmetic check (planning profile ₹10 / ₹50 per million)</h2>

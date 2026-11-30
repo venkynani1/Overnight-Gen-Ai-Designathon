@@ -58,7 +58,8 @@ class AssessmentPatch(BaseModel):
     proctoring: ProctorPatch | None = None
     deadline_at: str | None = None          # ISO time, or "" to clear
     invite_valid_hours: int | None = Field(default=None, ge=1, le=24 * 60)
-    languages: list[str] | None = Field(default=None, min_length=1, max_length=4)
+    languages: list[str] | None = Field(default=None, min_length=1, max_length=8)
+    model_id: str | None = Field(default=None, max_length=100)
 
 
 @router.patch("/api/assessments/{aid}")
@@ -94,9 +95,15 @@ def edit_assessment(aid: str, body: AssessmentPatch, ctx: Ctx = Depends(role("AD
         if any(x not in allowed for x in d["languages"]):
             raise DomainError(422, "bad_language", f"This problem supports: {', '.join(allowed)}.")
         a.languages = list(dict.fromkeys(d["languages"]))
+    if d.get("model_id"):
+        from .cost import SELECTABLE_MODELS
+        if a.provider != "aicredits" or d["model_id"] not in SELECTABLE_MODELS:
+            raise DomainError(422, "bad_model", "Choose one of the listed models (live AI assessments only).")
+        a.model_id = d["model_id"]
     pending = db.execute(select(m.Session).where(m.Session.assessment_id == a.id, m.Session.status == "READY")).scalars().all()
     for s in pending:
         s.time_limit_s, s.prompt_limit, s.token_target, s.proctoring = a.time_limit_s, a.prompt_limit, a.token_target, a.proctoring or {}
+        s.model_id = a.model_id
     db.commit()
     return {"id": a.id, "updated_waiting_candidates": len(pending)}
 
@@ -426,7 +433,7 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
                 f"DELETE FROM review_actions WHERE session_id IN {S}"] + [
                 f"DELETE FROM {t} WHERE session_id IN {S}" for t in ("scorecards", "token_ledger", "model_requests", "execution_runs", "mutation_events",
                                                                        "integrity_events", "session_events", "prompt_messages", "code_snapshots",
-                                                                       "context_snapshots", "join_tokens", "invitations")] + [
+                                                                       "context_snapshots", "join_tokens", "invitations", "proctor_snapshots")] + [
                 "DELETE FROM sessions WHERE assessment_id = ANY(:a)", "DELETE FROM invitations WHERE assessment_id = ANY(:a)",
                 "DELETE FROM assessments WHERE id = ANY(:a)"]:
         db.execute(text(sql), p)

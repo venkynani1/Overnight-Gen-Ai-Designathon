@@ -14,7 +14,10 @@ from .events import emit, integrity
 from .service import DomainError, utcnow
 
 router = APIRouter()
-VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste", "camera_off": "webcam", "mic_off": "microphone"}
+VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste", "camera_off": "webcam", "mic_off": "microphone",
+                   "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam"}
+# Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
+REVIEW_ONLY_TYPES = {"looking_away", "voice_detected", "device_detected"}
 
 
 # ------------------------------------------------------------------ proctoring
@@ -290,3 +293,54 @@ def dashboard_stats(db, org_id: str) -> dict:
             "completion_rate": round(100 * len(done) / len(started), 1) if started else None,
             "passed": passed, "failed": len(done) - passed, "average_score": round(sum(cards.values()) / len(cards), 1) if cards else None,
             "note": "Excludes the synthetic demo cohort. Pass/fail uses each assessment's pass mark."}
+
+
+# ------------------------------------------------------------------ camera evidence
+
+MAX_SNAPSHOT_CHARS = 160_000          # a 320 px JPEG is ~15-30 KB; this leaves room but rejects video-sized uploads
+MAX_SNAPSHOTS_PER_SESSION = 400
+
+
+class SnapshotIn(BaseModel):
+    kind: str = Field(pattern="^(periodic|event)$")
+    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|voice_detected|device_detected|camera_off)$")
+    image: str = Field(min_length=100, max_length=MAX_SNAPSHOT_CHARS)
+    meta: dict = Field(default_factory=dict)
+
+
+@router.post("/api/sessions/{sid}/proctor/snapshot")
+def proctor_snapshot(sid: str, body: SnapshotIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """A single still frame, only for monitored assessments with the camera enabled and only while the attempt is open."""
+    sess = auth.authorize_session(db, ctx, sid)
+    p = sess.proctoring or {}
+    if not (p.get("enabled") and p.get("webcam")):
+        raise DomainError(409, "not_monitored", "This assessment does not use the camera.")
+    if sess.status not in ("ACTIVE", "TRANSITIONING"):
+        raise DomainError(409, "not_active", "The attempt is not open.")
+    if not body.image.startswith("data:image/jpeg;base64,"):
+        raise DomainError(422, "bad_image", "Only JPEG frames are accepted.")
+    auth.rate_limit(db, f"snap:{sid}", 30, 60)
+    n = db.execute(select(func.count()).select_from(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == sid)).scalar()
+    if n >= MAX_SNAPSHOTS_PER_SESSION:
+        return {"ok": False, "stored": False, "reason": "snapshot limit reached"}
+    meta = {k: v for k, v in body.meta.items() if k in ("faces", "phone", "yaw", "brightness", "seconds", "device", "level")
+            and isinstance(v, (int, float, str)) and len(str(v)) < 40}
+    snap = m.ProctorSnapshot(session_id=sid, kind=body.kind, event_type=body.event_type, image=body.image, meta=meta)
+    db.add(snap)
+    db.commit()
+    return {"ok": True, "stored": True, "id": snap.id}
+
+
+@router.get("/api/review/sessions/{sid}/proctor")
+def proctor_evidence(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    sess = auth.authorize_session(db, ctx, sid)
+    snaps = db.execute(select(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == sid).order_by(m.ProctorSnapshot.created_at)).scalars().all()
+    events = db.execute(select(m.IntegrityEvent).where(m.IntegrityEvent.session_id == sid).order_by(m.IntegrityEvent.created_at)).scalars().all()
+    counts: dict = {}
+    for e in events:
+        counts[e.type] = counts.get(e.type, 0) + 1
+    return {"proctoring": sess.proctoring or {}, "identity": {"name": sess.identity_name, "photo": sess.identity_photo},
+            "counts": counts, "counted_types": sorted(VIOLATION_TYPES), "review_only_types": sorted(REVIEW_ONLY_TYPES),
+            "violations": violation_count(db, sess),
+            "events": [{"type": e.type, "meta": e.meta, "at": e.created_at.isoformat()} for e in events],
+            "snapshots": [{"id": s.id, "kind": s.kind, "event_type": s.event_type, "image": s.image, "meta": s.meta, "at": s.created_at.isoformat()} for s in snaps]}

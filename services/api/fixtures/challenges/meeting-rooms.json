@@ -1,0 +1,1013 @@
+{
+ "schema": "forgeiq.challenge/1",
+ "slug": "meeting-rooms",
+ "title": "Meeting Room Allocation",
+ "difficulty": "hard",
+ "language": "python",
+ "statement_md": "# Meeting Room Allocation\n\n**Business context.** An office books its meeting rooms automatically each morning. Requests are handled in time order and each one gets the smallest room that fits and is free, so large rooms stay available for large meetings.\n\nImplement `solve(payload)`. `payload` is a JSON object; return a JSON object.\n\n**Input**\n- `rooms` \u2014 list (1 to 50) of `{\"id\": <string>, \"capacity\": <int>}`. Ids are unique.\n- `bookings` \u2014 list (0 to 5,000) of `{\"id\": <string>, \"start\": <int minute>, \"end\": <int minute>, \"attendees\": <int>}`. Ids are unique.\n\n**Rules**\n1. Handle bookings in order of `start`; when two start at the same minute, handle the one with the smaller `id` (plain string order) first.\n2. A booking whose `start` is not before its `end` is invalid and is **rejected**.\n3. A room **fits** when its `capacity` is greater than or equal to `attendees` (a full room is allowed).\n4. A room is **free** for a booking when it has no booking yet, or its latest booking ends at or before the new booking's `start` (back-to-back meetings may share a room).\n5. Assign the fitting, free room with the smallest `capacity`; on a tie, the smaller room `id`. If no room qualifies, the booking is **rejected**.\n6. A room's **utilisation** is the total minutes of the bookings assigned to it. Every room appears, with 0 if unused.\n\n**Output**\n`{\"assignments\": {<booking id>: <room id>, ...}, \"rejected\": [<booking id>, ...], \"utilisation\": {<room id>: <minutes>, ...}}` where `rejected` is in plain string order.\n\n**Example**\nInput: `{\"rooms\":[{\"id\":\"A\",\"capacity\":4},{\"id\":\"B\",\"capacity\":10}],\"bookings\":[{\"id\":\"m1\",\"start\":540,\"end\":600,\"attendees\":4},{\"id\":\"m2\",\"start\":600,\"end\":630,\"attendees\":3},{\"id\":\"m3\",\"start\":550,\"end\":560,\"attendees\":2}]}`\nOutput: `{\"assignments\":{\"m1\":\"A\",\"m3\":\"B\",\"m2\":\"A\"},\"rejected\":[],\"utilisation\":{\"A\":90,\"B\":10}}`\n\nInputs always satisfy this schema. Only the returned JSON is assessed (key order does not matter).\n",
+ "starter_code": "def solve(payload):\n    \"\"\"Implement the contract from the problem statement.\"\"\"\n    raise NotImplementedError\n",
+ "contract": {
+  "function": "solve",
+  "input": "JSON object",
+  "output": "JSON-serialisable dict",
+  "comparison": "strict JSON equality"
+ },
+ "time_limit_s": 2700,
+ "token_budget": 15000,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "ai_policy": {
+  "BUILD": true,
+  "DEBUG": false
+ },
+ "debug_policy": {
+  "mode": "mutate_accepted_code",
+  "fallback": "technical_review"
+ },
+ "rubric_version": "forgeiq-rubric-1",
+ "rubric": {
+  "anchors": {
+   "levels": {
+    "0": "absent",
+    "2": "weak",
+    "5": "partial",
+    "8": "good",
+    "10": "complete"
+   },
+   "task_output_clarity": "Correct objective and output contract; a concise reference to the pinned statement counts.",
+   "constraints_edge_cases": "Relevant boundaries and conditions for this task.",
+   "appropriate_guidance": "Useful instructions/decomposition only where the task needs it. Length is not rewarded.",
+   "verification_awareness": "Relevant checks, assumptions and evidence (e.g. a public test id or a concrete expected value).",
+   "examples": [
+    {
+     "prompt": "Implement solve per the statement: handle bookings by start then id, reject start >= end, pick the smallest fitting free room (tie by id), allow back-to-back (end == start), and report utilisation for every room. Check against P1.",
+     "scores": {
+      "task_output_clarity": 10,
+      "constraints_edge_cases": 10,
+      "appropriate_guidance": 5,
+      "verification_awareness": 8
+     },
+     "why": "Objective, the boundary rules and a verification reference."
+    },
+    {
+     "prompt": "book the meeting rooms",
+     "scores": {
+      "task_output_clarity": 2,
+      "constraints_edge_cases": 0,
+      "appropriate_guidance": 0,
+      "verification_awareness": 0
+     },
+     "why": "No objective detail, rules or checks."
+    }
+   ]
+  },
+  "thresholds": {
+   "task_output_clarity": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "constraints_edge_cases": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "appropriate_guidance": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "verification_awareness": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "signals": {
+   "appropriate_guidance": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    },
+    {
+     "label": "asks for a specific form",
+     "pattern": "complete file|whole file|one function|standard library|no (extra|external)|pure function"
+    },
+    {
+     "label": "sequences the work",
+     "pattern": "\\bfirst\\b|\\bthen\\b|step by step|after that"
+    }
+   ],
+   "verification_awareness": [
+    {
+     "label": "references a test id",
+     "pattern": "\\b[PD]\\d\\b"
+    },
+    {
+     "label": "asks to check or verify",
+     "pattern": "verify|\\bcheck\\b|confirm|make sure|ensure"
+    },
+    {
+     "label": "gives a concrete expected value",
+     "pattern": "expected|should (return|be|give|count|stay)|for example|e\\.g\\."
+    },
+    {
+     "label": "mentions regression",
+     "pattern": "regress|still pass|other tests|existing (tests|behaviou?r)"
+    }
+   ],
+   "focus": [
+    {
+     "label": "scopes the change",
+     "pattern": "\\bonly\\b|just the|minimal|smallest|focused|single"
+    },
+    {
+     "label": "preserves working behaviour",
+     "pattern": "\\bkeep\\b|preserve|don'?t change|do not change|without changing|unchanged|leave the"
+    }
+   ],
+   "constraints_edge_cases": [
+    {
+     "label": "back-to-back / free boundary",
+     "pattern": "back[- ]to[- ]back|end\\s*(==|<=|equals)|at or before|boundary|exact(ly)?"
+    },
+    {
+     "label": "capacity rule",
+     "pattern": "capacity|fits|full room|>=\\s*attendees|attendees"
+    },
+    {
+     "label": "processing order",
+     "pattern": "order of start|by start|sorted|sort"
+    },
+    {
+     "label": "invalid bookings",
+     "pattern": "invalid|start\\s*>=\\s*end|reject"
+    },
+    {
+     "label": "tie-breaks",
+     "pattern": "\\bid\\b|tie|smallest"
+    },
+    {
+     "label": "utilisation for every room",
+     "pattern": "utili[sz]ation|every room|unused|zero|\\b0\\b"
+    }
+   ],
+   "task_output_clarity": [
+    {
+     "label": "names the function or contract",
+     "pattern": "solve|contract|statement|\\bspec\\b"
+    },
+    {
+     "label": "states the return shape",
+     "pattern": "\\breturn|output|json|dict"
+    },
+    {
+     "label": "names output fields",
+     "pattern": "assignments|rejected|utili[sz]ation"
+    },
+    {
+     "label": "states the objective",
+     "pattern": "implement|write|compute|calculate|\\bfix\\b|change"
+    }
+   ]
+  }
+ },
+ "tests": [
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P1",
+   "name": "Statement example: back-to-back, smallest room",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 4
+     },
+     {
+      "id": "B",
+      "capacity": 10
+     }
+    ],
+    "bookings": [
+     {
+      "id": "m1",
+      "start": 540,
+      "end": 600,
+      "attendees": 4
+     },
+     {
+      "id": "m2",
+      "start": 600,
+      "end": 630,
+      "attendees": 3
+     },
+     {
+      "id": "m3",
+      "start": 550,
+      "end": 560,
+      "attendees": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "m1": "A",
+     "m3": "B",
+     "m2": "A"
+    },
+    "rejected": [],
+    "utilisation": {
+     "A": 90,
+     "B": 10
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P2",
+   "name": "Too many attendees for every room",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 4
+     }
+    ],
+    "bookings": [
+     {
+      "id": "x",
+      "start": 10,
+      "end": 20,
+      "attendees": 5
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {},
+    "rejected": [
+     "x"
+    ],
+    "utilisation": {
+     "A": 0
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "PUBLIC",
+   "key": "P3",
+   "name": "No bookings: every room listed with 0",
+   "input": {
+    "rooms": [
+     {
+      "id": "Z",
+      "capacity": 6
+     },
+     {
+      "id": "Y",
+      "capacity": 6
+     }
+    ],
+    "bookings": []
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {},
+    "rejected": [],
+    "utilisation": {
+     "Y": 0,
+     "Z": 0
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H1",
+   "name": "Invalid booking with start equal to end",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 4
+     }
+    ],
+    "bookings": [
+     {
+      "id": "bad",
+      "start": 30,
+      "end": 30,
+      "attendees": 2
+     },
+     {
+      "id": "ok",
+      "start": 30,
+      "end": 40,
+      "attendees": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "ok": "A"
+    },
+    "rejected": [
+     "bad"
+    ],
+    "utilisation": {
+     "A": 10
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H2",
+   "name": "Equal capacity tie broken by room id",
+   "input": {
+    "rooms": [
+     {
+      "id": "R2",
+      "capacity": 8
+     },
+     {
+      "id": "R1",
+      "capacity": 8
+     }
+    ],
+    "bookings": [
+     {
+      "id": "a",
+      "start": 0,
+      "end": 10,
+      "attendees": 5
+     },
+     {
+      "id": "b",
+      "start": 0,
+      "end": 10,
+      "attendees": 5
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "a": "R1",
+     "b": "R2"
+    },
+    "rejected": [],
+    "utilisation": {
+     "R1": 10,
+     "R2": 10
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H3",
+   "name": "Same start handled by booking id",
+   "input": {
+    "rooms": [
+     {
+      "id": "S",
+      "capacity": 2
+     }
+    ],
+    "bookings": [
+     {
+      "id": "k2",
+      "start": 100,
+      "end": 110,
+      "attendees": 2
+     },
+     {
+      "id": "k1",
+      "start": 100,
+      "end": 110,
+      "attendees": 2
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "k1": "S"
+    },
+    "rejected": [
+     "k2"
+    ],
+    "utilisation": {
+     "S": 10
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H4",
+   "name": "Overlap forces a larger room",
+   "input": {
+    "rooms": [
+     {
+      "id": "S",
+      "capacity": 3
+     },
+     {
+      "id": "L",
+      "capacity": 12
+     }
+    ],
+    "bookings": [
+     {
+      "id": "a",
+      "start": 0,
+      "end": 60,
+      "attendees": 3
+     },
+     {
+      "id": "b",
+      "start": 30,
+      "end": 90,
+      "attendees": 2
+     },
+     {
+      "id": "c",
+      "start": 60,
+      "end": 120,
+      "attendees": 3
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "a": "S",
+     "b": "L",
+     "c": "S"
+    },
+    "rejected": [],
+    "utilisation": {
+     "S": 120,
+     "L": 60
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H5",
+   "name": "Exactly full room is allowed",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 5
+     },
+     {
+      "id": "B",
+      "capacity": 9
+     }
+    ],
+    "bookings": [
+     {
+      "id": "f",
+      "start": 0,
+      "end": 15,
+      "attendees": 5
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "f": "A"
+    },
+    "rejected": [],
+    "utilisation": {
+     "A": 15,
+     "B": 0
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H6",
+   "name": "All rooms busy: rejected",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 4
+     },
+     {
+      "id": "B",
+      "capacity": 4
+     }
+    ],
+    "bookings": [
+     {
+      "id": "p",
+      "start": 0,
+      "end": 50,
+      "attendees": 2
+     },
+     {
+      "id": "q",
+      "start": 10,
+      "end": 40,
+      "attendees": 2
+     },
+     {
+      "id": "r",
+      "start": 20,
+      "end": 30,
+      "attendees": 1
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "p": "A",
+     "q": "B"
+    },
+    "rejected": [
+     "r"
+    ],
+    "utilisation": {
+     "A": 50,
+     "B": 30
+    }
+   }
+  },
+  {
+   "suite": "BUILD",
+   "visibility": "HIDDEN",
+   "key": "H7",
+   "name": "Larger day",
+   "input": {
+    "rooms": [
+     {
+      "id": "small",
+      "capacity": 4
+     },
+     {
+      "id": "mid",
+      "capacity": 8
+     },
+     {
+      "id": "big",
+      "capacity": 20
+     }
+    ],
+    "bookings": [
+     {
+      "id": "b00",
+      "start": 0,
+      "end": 45,
+      "attendees": 1
+     },
+     {
+      "id": "b01",
+      "start": 15,
+      "end": 45,
+      "attendees": 8
+     },
+     {
+      "id": "b02",
+      "start": 30,
+      "end": 60,
+      "attendees": 15
+     },
+     {
+      "id": "b03",
+      "start": 45,
+      "end": 90,
+      "attendees": 4
+     },
+     {
+      "id": "b04",
+      "start": 60,
+      "end": 90,
+      "attendees": 11
+     },
+     {
+      "id": "b05",
+      "start": 75,
+      "end": 105,
+      "attendees": 18
+     },
+     {
+      "id": "b06",
+      "start": 90,
+      "end": 135,
+      "attendees": 7
+     },
+     {
+      "id": "b07",
+      "start": 105,
+      "end": 135,
+      "attendees": 14
+     },
+     {
+      "id": "b08",
+      "start": 120,
+      "end": 150,
+      "attendees": 3
+     },
+     {
+      "id": "b09",
+      "start": 135,
+      "end": 180,
+      "attendees": 10
+     },
+     {
+      "id": "b10",
+      "start": 150,
+      "end": 180,
+      "attendees": 17
+     },
+     {
+      "id": "b11",
+      "start": 165,
+      "end": 195,
+      "attendees": 6
+     },
+     {
+      "id": "b12",
+      "start": 180,
+      "end": 225,
+      "attendees": 13
+     },
+     {
+      "id": "b13",
+      "start": 195,
+      "end": 225,
+      "attendees": 2
+     },
+     {
+      "id": "b14",
+      "start": 210,
+      "end": 240,
+      "attendees": 9
+     },
+     {
+      "id": "b15",
+      "start": 225,
+      "end": 270,
+      "attendees": 16
+     },
+     {
+      "id": "b16",
+      "start": 240,
+      "end": 270,
+      "attendees": 5
+     },
+     {
+      "id": "b17",
+      "start": 255,
+      "end": 285,
+      "attendees": 12
+     },
+     {
+      "id": "b18",
+      "start": 270,
+      "end": 315,
+      "attendees": 1
+     },
+     {
+      "id": "b19",
+      "start": 285,
+      "end": 315,
+      "attendees": 8
+     },
+     {
+      "id": "b20",
+      "start": 300,
+      "end": 330,
+      "attendees": 15
+     },
+     {
+      "id": "b21",
+      "start": 315,
+      "end": 360,
+      "attendees": 4
+     },
+     {
+      "id": "b22",
+      "start": 330,
+      "end": 360,
+      "attendees": 11
+     },
+     {
+      "id": "b23",
+      "start": 345,
+      "end": 375,
+      "attendees": 18
+     }
+    ]
+   },
+   "tags": [],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "b00": "small",
+     "b01": "mid",
+     "b02": "big",
+     "b03": "small",
+     "b04": "big",
+     "b06": "mid",
+     "b07": "big",
+     "b08": "small",
+     "b09": "big",
+     "b11": "mid",
+     "b12": "big",
+     "b13": "small",
+     "b15": "big",
+     "b16": "mid",
+     "b18": "small",
+     "b19": "mid",
+     "b20": "big",
+     "b21": "small",
+     "b22": "big"
+    },
+    "rejected": [
+     "b05",
+     "b10",
+     "b14",
+     "b17",
+     "b23"
+    ],
+    "utilisation": {
+     "small": 240,
+     "mid": 165,
+     "big": 285
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D1",
+   "name": "Back-to-back meetings share a room",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 6
+     },
+     {
+      "id": "B",
+      "capacity": 20
+     }
+    ],
+    "bookings": [
+     {
+      "id": "x1",
+      "start": 60,
+      "end": 120,
+      "attendees": 4
+     },
+     {
+      "id": "x2",
+      "start": 120,
+      "end": 180,
+      "attendees": 4
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "x1": "A",
+     "x2": "A"
+    },
+    "rejected": [],
+    "utilisation": {
+     "A": 120,
+     "B": 0
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "PUBLIC",
+   "key": "D2",
+   "name": "Separate times, ample rooms",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 6
+     },
+     {
+      "id": "B",
+      "capacity": 20
+     }
+    ],
+    "bookings": [
+     {
+      "id": "y1",
+      "start": 0,
+      "end": 30,
+      "attendees": 2
+     },
+     {
+      "id": "y2",
+      "start": 45,
+      "end": 60,
+      "attendees": 15
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "y1": "A",
+     "y2": "B"
+    },
+    "rejected": [],
+    "utilisation": {
+     "A": 30,
+     "B": 15
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D3",
+   "name": "Chain of back-to-back bookings",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 4
+     },
+     {
+      "id": "B",
+      "capacity": 8
+     }
+    ],
+    "bookings": [
+     {
+      "id": "c1",
+      "start": 0,
+      "end": 10,
+      "attendees": 2
+     },
+     {
+      "id": "c2",
+      "start": 10,
+      "end": 20,
+      "attendees": 2
+     },
+     {
+      "id": "c3",
+      "start": 20,
+      "end": 30,
+      "attendees": 2
+     }
+    ]
+   },
+   "tags": [
+    "defect"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {
+     "c1": "A",
+     "c2": "A",
+     "c3": "A"
+    },
+    "rejected": [],
+    "utilisation": {
+     "A": 30,
+     "B": 0
+    }
+   }
+  },
+  {
+   "suite": "DEBUG",
+   "visibility": "HIDDEN",
+   "key": "D4",
+   "name": "Rejected oversize booking",
+   "input": {
+    "rooms": [
+     {
+      "id": "A",
+      "capacity": 4
+     }
+    ],
+    "bookings": [
+     {
+      "id": "z",
+      "start": 0,
+      "end": 10,
+      "attendees": 9
+     }
+    ]
+   },
+   "tags": [
+    "stable"
+   ],
+   "weight": 1.0,
+   "expected": {
+    "assignments": {},
+    "rejected": [
+     "z"
+    ],
+    "utilisation": {
+     "A": 0
+    }
+   }
+  }
+ ],
+ "reference_code": "def solve(payload):\n    rooms = sorted(payload[\"rooms\"], key=lambda r: (r[\"capacity\"], r[\"id\"]))\n    free_at = {r[\"id\"]: None for r in rooms}\n    used = {r[\"id\"]: 0 for r in rooms}\n    assignments, rejected = {}, []\n    for b in sorted(payload[\"bookings\"], key=lambda b: (b[\"start\"], b[\"id\"])):\n        if b[\"start\"] >= b[\"end\"]:\n            rejected.append(b[\"id\"])\n            continue\n        room = None\n        for r in rooms:\n            fits = r[\"capacity\"] >= b[\"attendees\"]\n            available = free_at[r[\"id\"]] is None or free_at[r[\"id\"]] <= b[\"start\"]\n            if fits and available:\n                room = r[\"id\"]\n                break\n        if room is None:\n            rejected.append(b[\"id\"])\n            continue\n        assignments[b[\"id\"]] = room\n        free_at[room] = b[\"end\"]\n        used[room] += b[\"end\"] - b[\"start\"]\n    return {\"assignments\": assignments, \"rejected\": sorted(rejected), \"utilisation\": used}\n",
+ "bug_recipes": [
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "LtE",
+    "to": "Lt",
+    "involves": [
+     "free",
+     "start",
+     "end",
+     "busy",
+     "available"
+    ]
+   },
+   "description_private": "Back-to-back check end <= start becomes <."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "GtE",
+    "to": "Gt",
+    "involves": [
+     "free",
+     "start",
+     "end",
+     "busy",
+     "available"
+    ]
+   },
+   "description_private": "start >= end-of-previous becomes >."
+  },
+  {
+   "operator": "cmp_swap",
+   "params": {
+    "from": "Gt",
+    "to": "GtE",
+    "involves": [
+     "free",
+     "start",
+     "end",
+     "busy",
+     "available"
+    ]
+   },
+   "description_private": "busy-until > start becomes >=."
+  },
+  {
+   "operator": "prepared_variant",
+   "params": {},
+   "variant_code": "def solve(payload):\n    rooms = sorted(payload[\"rooms\"], key=lambda r: (r[\"capacity\"], r[\"id\"]))\n    free_at = {r[\"id\"]: None for r in rooms}\n    used = {r[\"id\"]: 0 for r in rooms}\n    assignments, rejected = {}, []\n    for b in sorted(payload[\"bookings\"], key=lambda b: (b[\"start\"], b[\"id\"])):\n        if b[\"start\"] >= b[\"end\"]:\n            rejected.append(b[\"id\"])\n            continue\n        room = None\n        for r in rooms:\n            fits = r[\"capacity\"] >= b[\"attendees\"]\n            available = free_at[r[\"id\"]] is None or free_at[r[\"id\"]] < b[\"start\"]\n            if fits and available:\n                room = r[\"id\"]\n                break\n        if room is None:\n            rejected.append(b[\"id\"])\n            continue\n        assignments[b[\"id\"]] = room\n        free_at[room] = b[\"end\"]\n        used[room] += b[\"end\"] - b[\"start\"]\n    return {\"assignments\": assignments, \"rejected\": sorted(rejected), \"utilisation\": used}\n",
+   "description_private": "Prepared variant: back-to-back bookings are not allowed."
+  }
+ ]
+}

@@ -123,10 +123,12 @@ def test_cost_analytics_separates_modes_and_reconciles_with_the_ledger(admin):
     assert row["candidate_ai_cost"] == cost.money(cost.token_cost(ti["input_tokens"], ti["output_tokens"]))
     saved = admin.put("/api/admin/cost/assumptions", {"assumptions": {"runner_cost_per_attempt": "3.25"},
                                                       "pricing_profiles": [cost.PLANNING_PROFILE, {"id": "alt", "label": "Alt model", "input_per_mtok": "100", "output_per_mtok": "500"}]}).json()
-    assert saved["assumptions"]["runner_cost_per_attempt"] == "3.25" and len(saved["pricing_profiles"]) == 2
+    assert saved["assumptions"]["runner_cost_per_attempt"] == "3.25" and len(saved["pricing_profiles"]) == 2 + len(cost.CATALOGUE_PROFILES)
+    assert any(p["id"] == "alt" and not p["verified"] for p in saved["pricing_profiles"])        # a custom rate is never shown as verified
     sim = admin.post("/api/admin/cost/simulate", {"assumptions": {"avg_prompts": 10}}).json()
-    assert sim["per_attempt"]["runner"] == "3.25" and [x["id"] for x in sim["model_comparison"]] == ["planning-inr-10-50", "alt"]
-    assert Decimal(sim["model_comparison"][1]["cost_per_attempt"]) == 10 * Decimal(sim["model_comparison"][0]["cost_per_attempt"])
+    assert sim["per_attempt"]["runner"] == "3.25" and [x["id"] for x in sim["model_comparison"]] == ["planning-inr-10-50"] + [p["id"] for p in cost.CATALOGUE_PROFILES] + ["alt"]
+    alt = next(x for x in sim["model_comparison"] if x["id"] == "alt")
+    assert Decimal(alt["cost_per_attempt"]) == 10 * Decimal(sim["model_comparison"][0]["cost_per_attempt"])
     assert admin.put("/api/admin/cost/assumptions", {"assumptions": {"avg_prompts": "-5"}}).status_code == 422
     assert cand.get("/api/admin/cost/analytics").status_code == 403
     admin.put("/api/admin/cost/assumptions", {"assumptions": {}, "pricing_profiles": [cost.PLANNING_PROFILE]})

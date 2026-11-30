@@ -195,8 +195,46 @@ def _org_settings(db, org_id: str) -> m.OrgSettings:
 
 def _assumptions(db, org_id: str) -> dict:
     data = (_org_settings(db, org_id).data or {})
+    catalogue = data.get("catalogue_profiles") or costmod.CATALOGUE_PROFILES          # last live re-check, else the dated snapshot
+    custom = [p for p in (data.get("pricing_profiles") or []) if not str(p.get("id", "")).startswith(("aicredits-", "planning-"))]
     return {"assumptions": {**costmod.DEFAULT_ASSUMPTIONS, **(data.get("assumptions") or {})},
-            "pricing_profiles": data.get("pricing_profiles") or [costmod.PLANNING_PROFILE] + costmod.CATALOGUE_PROFILES}
+            "pricing_profiles": [costmod.PLANNING_PROFILE] + catalogue + custom,
+            "price_check": data.get("price_check") or {"checked_on": costmod.PRICE_SNAPSHOT.get("fetched"), "source": costmod.CATALOGUE_URL,
+                                                       "models": len(catalogue), "changes": [], "live": False}}
+
+
+@router.post("/api/admin/cost/refresh-prices")
+def refresh_prices(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Re-checks every compared model against the AICredits published catalogue and records the result."""
+    try:
+        profiles, check = costmod.fetch_catalogue_profiles()
+    except Exception as e:   # network, HTTP or format problem: say so, keep the previous verified prices
+        raise DomainError(502, "price_check_failed", f"Could not reach the AICredits catalogue ({type(e).__name__}). The previous prices are unchanged.")
+    row = _org_settings(db, ctx.user.org_id)
+    data = dict(row.data or {})
+    data["catalogue_profiles"], data["price_check"] = profiles, {**check, "live": True}
+    row.data, row.updated_at = data, m.now()
+    for p in profiles:   # live usage is costed with the newest checked price for its model
+        pid = p["id"] + "@" + p["verified_on"]
+        if not db.get(m.PricingVersion, pid):
+            db.add(m.PricingVersion(id=pid, provider="aicredits", model=p["model"], currency="INR", effective_date=p["verified_on"],
+                                    input_per_mtok=float(p["input_per_mtok"]), output_per_mtok=float(p["output_per_mtok"]),
+                                    cache_read_per_mtok=float(p["cache_read_per_mtok"]), cache_write_per_mtok=float(p["cache_write_per_mtok"]),
+                                    is_synthetic=False, note=p["note"]))
+    audit(db, ctx.user, "cost.prices_refreshed", "org", ctx.user.org_id, {"changes": len(check["changes"])})
+    db.commit()
+    return _assumptions(db, ctx.user.org_id)
+
+
+@router.get("/api/admin/models")
+def models(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Models an assessment can use as the candidate's assistant, with their checked prices."""
+    prof = {p.get("model"): p for p in _assumptions(db, ctx.user.org_id)["pricing_profiles"] if p.get("model")}
+    from .config import get_settings
+    return {"default": get_settings().aicredits_model, "models": [
+        {"model": mid, "label": prof.get(mid, {}).get("label", mid), "input_per_mtok": prof.get(mid, {}).get("input_per_mtok"),
+         "output_per_mtok": prof.get(mid, {}).get("output_per_mtok"), "verified_on": prof.get(mid, {}).get("verified_on")}
+        for mid in costmod.SELECTABLE_MODELS]}
 
 
 @router.get("/api/admin/cost/assumptions")

@@ -94,6 +94,11 @@ def setup(request: Request):
         with session_scope() as db:
             log = clean_platform(db)
         return {"ok": True, "log": log}
+    if step == "curate":
+        from .seed import curate_platform
+        with session_scope() as db:
+            log = curate_platform(db)
+        return {"ok": True, "log": log}
     if step == "schema":
         return {"ok": True, "log": [f"applied {len(STATEMENTS)} idempotent schema statements"]}
     with redirect_stdout(buf), session_scope() as db:
@@ -223,7 +228,12 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "deadline_to_start": asm.deadline_at.isoformat() if asm.deadline_at else None,
         "policy": {"expiry": "At expiry the last version saved to the server before the deadline is submitted. Later local edits and late AI answers are not accepted.",
                    "retention_days": asm.retention_days,
-                   "recorded": "Prompts, AI answers, code versions, test runs, token usage and workspace events (focus changes, large pastes, restores) are recorded for evaluators. No webcam, microphone or clipboard capture."},
+                   "recorded": "Prompts, AI answers, code versions, test runs, token usage and workspace events (focus changes, large pastes, restores) are recorded for evaluators."
+                               + (" Camera snapshots are taken about once a minute and whenever a possible issue is detected (no face, another person, a phone)."
+                                  if (sess.proctoring or {}).get("enabled") and (sess.proctoring or {}).get("webcam") else " No camera capture.")
+                               + (" The microphone is checked for sustained talking; no audio is recorded."
+                                  if (sess.proctoring or {}).get("enabled") and (sess.proctoring or {}).get("microphone") else "")
+                               + " Clipboard contents are never captured."},
     }
 
 
@@ -501,7 +511,8 @@ def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=D
 
 
 class IntegrityIn(BaseModel):
-    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked)$")
+    type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked"
+                            "|phone_detected|multiple_faces|face_missing|looking_away|voice_detected|device_detected)$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -510,7 +521,8 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     """Review signals only (never automatic penalties). Paste CONTENT is never accepted, only its size."""
     authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"integrity:{sid}", 120, 60)
-    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target") and isinstance(v, (int, str)) and len(str(v)) < 40}
+    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id")
+            and isinstance(v, (int, float, str)) and len(str(v)) < 40}
     integrity(db, sid, body.type, meta)
     from .extras import enforce_proctoring
     out = enforce_proctoring(db, sid, body.type)
@@ -790,7 +802,8 @@ class AssessmentIn(BaseModel):
     invite_valid_hours: int = Field(default=72, ge=1, le=24 * 60)
     send_email: bool = False
     template_id: str | None = None
-    languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1, max_length=4)
+    languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1, max_length=8)
+    model_id: str | None = Field(default=None, max_length=100)
     prompt_limit: int = Field(default=50, ge=1, le=200)
     token_target: int | None = Field(default=None, ge=1000, le=5_000_000)
 
@@ -822,6 +835,11 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
         provider, model, mode = default_provider_for_new_assessment()
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
+    if body.model_id and provider == "aicredits":
+        from .cost import SELECTABLE_MODELS
+        if body.model_id not in SELECTABLE_MODELS:
+            raise DomainError(422, "bad_model", "Choose one of the listed models.")
+        model = body.model_id
     from .providers import REPLAY_SCRIPTS
     if mode in ("REPLAY", "TEST") and cv.challenge.slug not in REPLAY_SCRIPTS:
         raise DomainError(409, "no_replay_script", "Replay responses are authored only for Payment Settlement Reconciliation. "

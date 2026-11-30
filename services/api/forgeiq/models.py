@@ -552,6 +552,18 @@ class IntegrityEvent(Base):
     created_at: Mapped[datetime] = ts(default=now)
 
 
+class ProctorSnapshot(Base):
+    """One still camera frame kept as review evidence (periodic, or when a possible issue was detected)."""
+    __tablename__ = "proctor_snapshots"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    kind: Mapped[str] = mapped_column(String(16))            # periodic | event
+    event_type: Mapped[str | None] = mapped_column(String(40))
+    image: Mapped[str] = mapped_column(Text)                   # data:image/jpeg;base64,...
+    meta: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
 class SessionEvent(Base):
     __tablename__ = "session_events"
     __table_args__ = (UniqueConstraint("session_id", "seq"),)

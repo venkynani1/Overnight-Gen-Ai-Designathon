@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, fmt, score, when } from "@/lib/api";
 import { DiffView } from "@/components/diff-view";
+import { ProctorEvidence } from "@/components/proctor-evidence";
 import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Field, inputCls, ModeBadge, Spinner, Tabs } from "@/components/ui";
 
@@ -21,7 +22,7 @@ export default function ReviewSession() {
   const [resuming, setResuming] = useState(false);
   const [resumeMsg, setResumeMsg] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"replay" | "timeline" | "tokens" | "events">("replay");
+  const [tab, setTab] = useState<"replay" | "timeline" | "tokens" | "events" | "proctor">("replay");
   const [ov, setOv] = useState<Record<string, { points: string; reason: string }>>({});
   const [comment, setComment] = useState(""); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const refs = useRef<Record<string, HTMLElement | null>>({});
@@ -159,7 +160,7 @@ export default function ReviewSession() {
 
         {/* -------- evidence -------- */}
         <Card className="xl:col-span-3">
-          <Tabs label="Evidence" value={tab} onChange={setTab} tabs={[{ id: "replay", label: "Evidence Replay" }, { id: "timeline", label: "Evidence detail" }, { id: "tokens", label: "Token ledger & context" }, { id: "events", label: "Events & integrity" }]} />
+          <Tabs label="Evidence" value={tab} onChange={setTab} tabs={[{ id: "replay", label: "Evidence Replay" }, { id: "timeline", label: "Evidence detail" }, { id: "tokens", label: "Token ledger & context" }, { id: "events", label: "Events & integrity" }, { id: "proctor", label: "Proctoring" }]} />
           <div className="max-h-[75vh] space-y-3 overflow-auto p-3">
             {tab === "replay" && (
               <div>
@@ -216,6 +217,7 @@ export default function ReviewSession() {
                   <tbody>{d.contexts.map((c: any, i: number) => <tr key={c.id} className="border-b border-slate-100"><td className="py-1.5">#{i + 1}</td><td className="text-right tabular-nums">{fmt(c.full_history_estimate)}</td><td className="text-right tabular-nums">{fmt(c.optimized_estimate)}</td><td className="text-right tabular-nums">{fmt(c.full_history_estimate - c.optimized_estimate)} ({c.full_history_estimate ? Math.round((1000 * (c.full_history_estimate - c.optimized_estimate)) / c.full_history_estimate) / 10 : 0}%)</td><td className="px-2">{c.retained / 2} / {c.omitted / 2}</td><td>{c.packer_version} · {c.counting_method}</td></tr>)}</tbody></table>
                 <p className="text-xs text-slate-500">The full-history request was never sent; these are input estimates only, not output-token or cost savings.</p></>)}
             </>)}
+            {tab === "proctor" && <ProctorEvidence sid={sid} />}
             {tab === "events" && (<>
               <Alert tone="info">{d.integrity_note}</Alert>
               <h3 className="text-sm font-semibold">Integrity signals</h3>

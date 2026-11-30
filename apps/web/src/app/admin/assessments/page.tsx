@@ -10,7 +10,7 @@ import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner
 
 const PROMPT_PRESETS = [40, 45, 50];
 const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" };
-const BLANK = { id: "", title: "", vid: "", difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], proctor: PROCTOR0 };
+const BLANK = { id: "", title: "", vid: "", difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], model: "", live: true, proctor: PROCTOR0 };
 const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript" };
 const RUBRIC = [["Prompt Quality", 40, "Task and output clarity · constraints and edge cases · appropriate guidance · verification awareness (10 each)"], ["Prompt Improvement", 10, "Identifies the failure (3) · addresses the cause (3) · focused change (2) · verification check (2)"], ["Test Cases", 30, "Share of official BUILD tests passed, public and hidden"], ["Debug Test Cases", 20, "Share of official DEBUG tests passed after the manual repair"]] as const;
 type Form = typeof BLANK;
@@ -32,6 +32,7 @@ export default function Assessments() {
   const qc = useQueryClient();
   const ch = useQuery({ queryKey: ["challenges"], queryFn: () => api<any[]>("/challenges") });
   const as = useQuery({ queryKey: ["assessments"], queryFn: () => api<any[]>("/assessments") });
+  const mq = useQuery({ queryKey: ["ai-models"], queryFn: () => api<any>("/admin/models") });
   const problems = (ch.data || []).map((c) => ({ c, v: [...c.versions].filter((v: any) => v.status === "PUBLISHED").sort((a: any, b: any) => b.version - a.version)[0] })).filter((x) => x.v);
   const [f, setF] = useState<Form | null>(null);
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
@@ -47,13 +48,13 @@ export default function Assessments() {
   const openEdit = (a: any) => {
     setErr(null); setUpload(null);
     setF({ id: a.id, title: a.title, vid: a.challenge_version_id, difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
-      pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], proctor: { ...PROCTOR0, ...(a.proctoring || {}) } });
+      pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], model: a.provider === "aicredits" ? a.model : "", live: a.provider === "aicredits", proctor: { ...PROCTOR0, ...(a.proctoring || {}) } });
   };
   const save = async () => {
     if (!f) return;
     setBusy(true); setErr(null);
     const common = { title: f.title, difficulty: f.difficulty, skill_tags: f.skills.split(",").map((x) => x.trim()).filter(Boolean), time_limit_s: f.minutes * 60,
-      pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor, languages: f.langs };
+      pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor, languages: f.langs, ...(f.live && f.model ? { model_id: f.model } : {}) };
     try {
       if (f.id) { const r = await api(`/assessments/${f.id}`, { method: "PATCH", body: { ...common, token_target: f.target ? +f.target : 0 } }); note(`Saved. ${r.updated_waiting_candidates} invited candidate(s) who have not started get the new settings.`); }
       else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null } }); note("Assessment created. Invite candidates from the Invitations section."); }
@@ -135,6 +136,10 @@ export default function Assessments() {
             <section className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2"><H>Time and scoring</H></div>
               <Field label="Duration (minutes)"><input className={inputCls} type="number" min={5} max={240} value={f.minutes} onChange={(e) => set({ minutes: +e.target.value })} /></Field>
+              <Field label="AI assistant model" hint={f.live ? "Prices are AICredits list prices per million tokens" : "This assessment uses the scripted demo assistant"}>
+                <select className={inputCls} disabled={!f.live} value={f.model || mq.data?.default || ""} onChange={(e) => set({ model: e.target.value })}>
+                  {(mq.data?.models || []).map((x: any) => <option key={x.model} value={x.model}>{x.label} — ₹{Number(x.input_per_mtok).toFixed(2)} in / ₹{Number(x.output_per_mtok).toFixed(2)} out</option>)}
+                </select></Field>
               <Field label="Pass mark (out of 100)"><input className={inputCls} type="number" min={0} max={100} value={f.pass} onChange={(e) => set({ pass: +e.target.value })} /></Field>
               <Field label="Prompt allowance" hint="Requests a candidate may send to the AI assistant">
                 <div className="flex gap-1.5">{PROMPT_PRESETS.map((n) => <button key={n} type="button" onClick={() => set({ prompts: n })} aria-pressed={f.prompts === n}

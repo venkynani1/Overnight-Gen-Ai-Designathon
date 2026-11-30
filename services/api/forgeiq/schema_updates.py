@@ -33,5 +33,8 @@ STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_invitations_session_id ON invitations (session_id)",
     "CREATE INDEX IF NOT EXISTS ix_invitations_assessment_id ON invitations (assessment_id)",
     "CREATE INDEX IF NOT EXISTS ix_email_templates_org_id ON email_templates (org_id)",
+    """CREATE TABLE IF NOT EXISTS proctor_snapshots (id VARCHAR(32) PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES sessions(id),
+       kind VARCHAR(16) NOT NULL, event_type VARCHAR(40), image TEXT NOT NULL, meta JSON NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS ix_proctor_snapshots_session_id ON proctor_snapshots (session_id)",
     "CREATE TABLE IF NOT EXISTS platform_state (key VARCHAR(64) PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 ]

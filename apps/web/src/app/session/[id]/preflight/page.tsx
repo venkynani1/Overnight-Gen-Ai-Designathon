@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useMe } from "@/components/shell";
 import { Alert, Button, Card, inputCls, ModeBadge, Spinner } from "@/components/ui";
+import { ProctorSetup } from "@/components/proctor-setup";
 
 export default function Preflight() {
   const { id } = useParams<{ id: string }>();
@@ -17,6 +18,7 @@ export default function Preflight() {
   const [lang, setLang] = useState("");
   const [media, setMedia] = useState<"idle" | "ok" | "denied">("idle");
   const [photo, setPhoto] = useState(""); const [fullName, setFullName] = useState("");
+  const [setupDone, setSetupDone] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null); const streamRef = useRef<MediaStream | null>(null);
   useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
   const [busy, setBusy] = useState(false);
@@ -71,24 +73,24 @@ export default function Preflight() {
             {s.proctoring.fullscreen && <li>You must stay in full-screen mode; leaving it is counted.</li>}
             {s.proctoring.paste && <li>Large pastes are counted. Only their size is recorded, never the content.</li>}
             <li>You have {s.proctoring.max_warnings} warning(s). After that {s.proctoring.policy === "auto_submit" ? "your work is submitted automatically" : "your session is flagged for the evaluator"}.</li>
-            {s.proctoring.webcam && <li>Your camera must stay on. You see your own preview; no video is recorded or uploaded. Turning it off is counted.</li>}
-            {s.proctoring.microphone && <li>Your microphone must stay on. No audio is recorded or uploaded. Turning it off is counted.</li>}
-            {s.proctoring.identity && <li>One photo from your camera and your typed full name are stored for the evaluator to confirm your identity (kept {s.policy.retention_days} days).</li>}
-            <li>There is no screen recording. These signals are review evidence and do not change your score.</li>
+            {s.proctoring.webcam && <li>Your camera must stay on. A still photo is taken about once a minute and whenever a possible issue is detected: no face, another person, a mobile phone, or looking away for a long time. Turning the camera off is counted.</li>}
+            {s.proctoring.webcam && <li>Phone use, another person in view and leaving the camera count as warnings. Looking away is noted for the evaluator only.</li>}
+            {s.proctoring.microphone && <li>Your microphone must stay on. It is checked for sustained talking, which is noted for the evaluator; no audio is recorded or uploaded.</li>}
+            {s.proctoring.identity && <li>A selfie and your typed full name are stored for the evaluator to confirm your identity (kept {s.policy.retention_days} days).</li>}
+            <li>There is no screen recording. Face and phone detection run on your own device; only the still photos and the signals are sent. These are review evidence and do not change your score.</li>
           </ul>
           <label className="mt-3 flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1" checked={consent} onChange={(e) => { setConsent(e.target.checked); if (!e.target.checked) { streamRef.current?.getTracks().forEach((t) => t.stop()); setMedia("idle"); setPhoto(""); } }} />I consent to this monitoring for the duration of the assessment.</label>
           {needsMedia && consent && (
             <div className="mt-3 rounded-md border border-sky-200 bg-white p-3 text-slate-800">
               {media !== "ok" && <Button size="sm" variant="primary" onClick={enableMedia}>Allow {[(p.webcam || p.identity) && "camera", p.microphone && "microphone"].filter(Boolean).join(" and ")}</Button>}
               {media === "denied" && <p className="mt-2 text-sm text-red-700">Access was blocked. Allow it in your browser's site settings, then press the button again. You cannot start without it.</p>}
-              <div className={media === "ok" ? "flex flex-wrap items-start gap-3" : "hidden"}>
-                <video ref={videoRef} muted playsInline className="h-28 w-40 rounded bg-slate-900 object-cover" aria-label="Your camera preview" />
-                {p.identity && (<div className="space-y-2 text-sm">
-                  <input className={inputCls} placeholder="Your full name" aria-label="Your full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-                  <div className="flex items-center gap-2"><Button size="sm" onClick={takePhoto}>{photo ? "Retake photo" : "Take identity photo"}</Button>{photo && <img src={photo} alt="Your identity photo" className="h-12 rounded" />}</div>
-                </div>)}
-                {!p.identity && <p className="text-sm text-teal-800">✓ Access granted. It is only checked for being on; nothing is recorded.</p>}
-              </div>
+              {media === "ok" && streamRef.current && (
+                <>
+                  {p.identity && <input className={inputCls + " max-w-sm"} placeholder="Your full name" aria-label="Your full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />}
+                  <ProctorSetup stream={streamRef.current} needCamera={!!(p.webcam || p.identity)} needMic={!!p.microphone}
+                    onDone={(r) => { setPhoto(r.selfie); setSetupDone(true); }} />
+                </>
+              )}
             </div>
           )}
         </Card>
@@ -101,7 +103,7 @@ export default function Preflight() {
       {s.deadline_to_start && <p className="mt-3 text-sm text-slate-600">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
       <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the rules, the prompt allowance and what is recorded.</label>
-      <div className="mt-4"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && media !== "ok") || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button></div>
+      <div className="mt-4"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button></div>
     </div>
   );
 }

@@ -152,3 +152,45 @@ def test_debug_round_falls_back_to_a_validated_defect_when_the_problem_rule_does
         with session_scope() as db:
             for bid, params in saved:
                 db.get(m.BugRecipe, bid).params = params
+
+
+def test_model_prices_are_checked_against_the_catalogue_and_models_are_selectable(admin, monkeypatch):
+    from forgeiq import cost
+    a = admin.get("/api/admin/cost/assumptions").json()
+    cat = [p for p in a["pricing_profiles"] if p["id"].startswith("aicredits-")]
+    assert len(cat) >= 10 and all(p["verified"] and p["verified_on"] for p in cat)
+    fake = [dict(p, verified_on="2026-12-01") for p in cost.CATALOGUE_PROFILES]
+    monkeypatch.setattr(cost, "fetch_catalogue_profiles", lambda: (fake, {"checked_on": "2026-12-01", "models": len(fake), "changes": [], "source": cost.CATALOGUE_URL}))
+    r = admin.post("/api/admin/cost/refresh-prices").json()
+    assert r["price_check"]["live"] and r["price_check"]["checked_on"] == "2026-12-01"
+    def boom(): raise RuntimeError("offline")
+    monkeypatch.setattr(cost, "fetch_catalogue_profiles", boom)
+    assert admin.post("/api/admin/cost/refresh-prices").status_code == 502          # a failed check never pretends to succeed
+    ms = admin.get("/api/admin/models").json()["models"]
+    assert len(ms) == len(cost.SELECTABLE_MODELS) and all(x["input_per_mtok"] for x in ms)
+
+
+def test_camera_snapshots_and_detection_signals_are_recorded_for_review(admin, evaluator):
+    from test_enterprise import BASE
+    proc = {"enabled": True, "webcam": True, "microphone": True, "tab_switch": True, "max_warnings": 2, "policy": "flag"}
+    r = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "proctor-snap@test.invalid"}], proctoring=proc)).json()
+    cand = Api()
+    sid = cand.join(r["sessions"][0]["join_token"])
+    jpeg = "data:image/jpeg;base64," + "A" * 400
+    assert cand.post(f"/api/sessions/{sid}/proctor/snapshot", {"kind": "periodic", "image": jpeg}).status_code == 409   # not started yet
+    assert cand.post(f"/api/sessions/{sid}/start", {"consent": True}).status_code == 200
+    assert cand.post(f"/api/sessions/{sid}/proctor/snapshot", {"kind": "periodic", "image": "data:image/png;base64," + "A" * 400}).status_code == 422
+    assert cand.post(f"/api/sessions/{sid}/proctor/snapshot", {"kind": "periodic", "image": "x" * 200_000}).status_code == 422   # video-sized uploads refused
+    snap = cand.post(f"/api/sessions/{sid}/proctor/snapshot", {"kind": "event", "event_type": "phone_detected", "image": jpeg, "meta": {"phone": 0.8, "evil": "<script>"}}).json()
+    assert snap["stored"]
+    w = cand.post(f"/api/sessions/{sid}/integrity", {"type": "phone_detected", "meta": {"score": 0.8, "snapshot_id": snap["id"]}}).json()
+    assert w["violations"] == 1 and w["action"] == "warned"
+    cand.post(f"/api/sessions/{sid}/integrity", {"type": "looking_away", "meta": {"seconds": 9}})
+    w = cand.post(f"/api/sessions/{sid}/integrity", {"type": "multiple_faces", "meta": {"faces": 2}}).json()
+    assert w["violations"] == 2                                   # looking away is noted but not counted
+    assert cand.get(f"/api/review/sessions/{sid}/proctor").status_code == 403   # candidates never see the evidence view
+    ev = evaluator.get(f"/api/review/sessions/{sid}/proctor").json()
+    assert ev["violations"] == 2 and ev["counts"]["looking_away"] == 1 and ev["counts"]["phone_detected"] == 1
+    flagged = [s for s in ev["snapshots"] if s["kind"] == "event"]
+    assert flagged[0]["event_type"] == "phone_detected" and "evil" not in flagged[0]["meta"]
+    assert "Camera snapshots are taken" in cand.get(f"/api/sessions/{sid}").json()["policy"]["recorded"]

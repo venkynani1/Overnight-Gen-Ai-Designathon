@@ -90,8 +90,8 @@ def seed_core(db, validate: bool = True, only: str | None = None, reset_password
     db.flush()
     from .cost import CATALOGUE_PROFILES
     for p in CATALOGUE_PROFILES:   # list prices so live usage gets a calculated cost instead of "cost unavailable"
-        if not db.get(m.PricingVersion, p["id"]):
-            db.add(m.PricingVersion(id=p["id"], provider="aicredits", model=p["model"], currency="INR", effective_date="2026-11-28",
+        if not db.get(m.PricingVersion, p["id"] + "@" + p["verified_on"]):
+            db.add(m.PricingVersion(id=p["id"] + "@" + p["verified_on"], provider="aicredits", model=p["model"], currency="INR", effective_date=p["verified_on"],
                                     input_per_mtok=float(p["input_per_mtok"]), output_per_mtok=float(p["output_per_mtok"]),
                                     cache_read_per_mtok=float(p["cache_read_per_mtok"]), cache_write_per_mtok=float(p["cache_write_per_mtok"]),
                                     is_synthetic=False, note=p["note"]))
@@ -353,3 +353,49 @@ def main(argv: list[str]):
 
 if __name__ == "__main__":
     main(sys.argv)
+
+
+CURATED_ASSESSMENTS = [   # (slug, title, difficulty, minutes, skills)
+    ("ticket-priority", "Support Ticket Prioritisation", "hard", 60, ["sorting", "SLA rules", "multi-key ordering"]),
+    ("meeting-rooms", "Meeting Room Allocation", "hard", 60, ["scheduling", "greedy allocation", "interval boundaries"]),
+    ("inventory-reservation", "Inventory Reservation", "medium", 45, ["validation", "all-or-nothing updates"]),
+    ("ticket-routing", "Support Ticket Routing", "medium", 45, ["routing rules", "load balancing"]),
+]
+FULL_PROCTORING = {"enabled": True, "tab_switch": True, "fullscreen": True, "paste": True, "webcam": True, "microphone": True, "identity": True}
+
+
+def curate_platform(db, keep_prefixes=("Prime Number",)) -> list[str]:
+    """Keep the named assessments (plus the synthetic sample and the guided demo); remove every other one with all its
+    attempts; then create the curated medium-to-hard assessments for the demo candidate."""
+    from types import SimpleNamespace
+
+    from .demo import DEMO_TITLE
+    from .extras import add_candidates
+    from .manage import purge_assessments
+    from .providers import default_provider_for_new_assessment
+    s = get_settings()
+    org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one()
+    keep = {a.id for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == org.id)).scalars()
+            if a.title.startswith(tuple(keep_prefixes)) or a.title == DEMO_TITLE or (a.is_synthetic and a.archived_at is None)}
+    log = [f"removed {purge_assessments(db, org.id, keep)} assessments with all their attempts; kept {len(keep)}"]
+    admin = db.execute(select(m.User).where(m.User.email == s.seed_admin_email.lower())).scalar_one()
+    demo = db.execute(select(m.User).where(m.User.email == s.seed_candidate_email.lower())).scalar_one()
+    provider, model, mode = default_provider_for_new_assessment()
+    for slug, title, diff, minutes, skills in CURATED_ASSESSMENTS:
+        ch = db.execute(select(m.Challenge).where(m.Challenge.slug == slug)).scalar_one_or_none()
+        cv = ch and next((v for v in sorted(ch.versions, key=lambda v: -v.version) if v.status == "PUBLISHED"), None)
+        if cv is None:
+            log.append(f"skipped {title}: problem not loaded or not validated")
+            continue
+        if mode != "LIVE" and slug not in __import__("forgeiq.providers", fromlist=["x"]).REPLAY_SCRIPTS:
+            log.append(f"skipped {title}: needs the live AI provider")
+            continue
+        a = m.Assessment(org_id=org.id, challenge_version_id=cv.id, title=title, provider=provider, model_id=model, mode=mode, token_budget=60000,
+                         time_limit_s=minutes * 60, warn_thresholds=[0.7, 0.9], created_by=admin.id, pass_mark=60, difficulty=diff, skill_tags=skills,
+                         proctoring=dict(FULL_PROCTORING), invite_valid_hours=168,
+                         languages=__import__("forgeiq.languages", fromlist=["x"]).supported(slug), prompt_limit=40, token_target=60000)
+        db.add(a)
+        db.flush()
+        add_candidates(db, SimpleNamespace(user=admin), a, [{"email": demo.email, "name": demo.display_name}], False, None)
+        log.append(f"created '{title}' ({diff}, {mode}) and assigned {demo.email}")
+    return log

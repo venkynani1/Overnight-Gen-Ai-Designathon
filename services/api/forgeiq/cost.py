@@ -17,16 +17,53 @@ PLANNING_PROFILE = {"id": "planning-inr-10-50", "label": "Planning profile (illu
                     "input_per_mtok": "10", "output_per_mtok": "50", "cache_read_per_mtok": "1", "cache_write_per_mtok": "12.5",
                     "verified": False, "note": "Illustrative planning assumption from the project brief. Replace with the provider's published rate for the chosen model."}
 
-# Rates read from the public AICredits catalogue (GET /api/models, INR per-token fields) on 28 November 2026.
-# They are list prices at that moment, NOT reconciled with any bill. Cache-write rates are not listed, so the input rate is used.
-CATALOGUE_PROFILES = [
-    {"id": "aicredits-claude-haiku-5.5", "label": "Claude Haiku 5.5 via AICredits (candidate assistant)", "currency": "INR", "model": "anthropic/claude-haiku-5.5",
-     "input_per_mtok": "9.71464473", "output_per_mtok": "48.57322365", "cache_read_per_mtok": "0.971464473", "cache_write_per_mtok": "9.71464473",
-     "verified": False, "note": "AICredits catalogue list price on 28 Nov 2026 (USD 0.10 / 0.50 per million at the catalogue's exchange rate). Not reconciled with billing."},
-    {"id": "aicredits-gpt-6-luna", "label": "GPT-6 Luna via AICredits (prompt evaluator)", "currency": "INR", "model": "openai/gpt-6-luna",
-     "input_per_mtok": "9.71464473", "output_per_mtok": "48.57322365", "cache_read_per_mtok": "0.971464473", "cache_write_per_mtok": "9.71464473",
-     "verified": False, "note": "AICredits catalogue list price on 28 Nov 2026. Not reconciled with billing."},
-]
+# Prices for the models HexaIQ compares, checked against AICredits' published catalogue (GET /api/models, INR fields).
+# The dated snapshot below is what the server checked on that day; admins can re-check live with "Refresh prices".
+# These are the gateway's list prices; they are not reconciled with an invoice.
+import json as _json
+from pathlib import Path as _Path
+
+_SNAPSHOT_FILE = next((p for p in (_Path(__file__).resolve().parents[1] / "fixtures" / "aicredits_prices.json",
+                                   _Path(__file__).resolve().parents[3] / "fixtures" / "aicredits_prices.json") if p.exists()), None)
+PRICE_SNAPSHOT = _json.loads(_SNAPSHOT_FILE.read_text()) if _SNAPSHOT_FILE else {"fetched": None, "models": []}
+SELECTABLE_MODELS = [m["model"] for m in PRICE_SNAPSHOT["models"]]
+CATALOGUE_URL = "https://api.aicredits.in/api/models"
+
+
+def profile_from(m: dict, fetched: str, live: bool) -> dict:
+    return {"id": "aicredits-" + m["model"].split("/")[-1], "label": m["label"] + (f" ({m['role']})" if m.get("role") else ""),
+            "model": m["model"], "currency": "INR",
+            "input_per_mtok": str(m["input"]), "output_per_mtok": str(m["output"]),
+            "cache_read_per_mtok": str(m.get("cache_read") or m["input"]), "cache_write_per_mtok": str(m["input"]),
+            "verified": True, "verified_on": fetched,
+            "note": f"AICredits published price, checked {'live' if live else 'from the catalogue'} on {fetched}. List price, not an invoice."}
+
+
+CATALOGUE_PROFILES = [profile_from(m, PRICE_SNAPSHOT["fetched"], False) for m in PRICE_SNAPSHOT["models"]]
+
+
+def fetch_catalogue_profiles() -> tuple[list[dict], dict]:
+    """Live re-check against the AICredits catalogue for the compared models. Raises on network/format problems."""
+    import datetime as _dt
+
+    import httpx
+    r = httpx.get(CATALOGUE_URL, timeout=20)
+    r.raise_for_status()
+    live = {m["id"]: m for m in r.json().get("data", [])}
+    today = _dt.date.today().isoformat()
+    out, changes = [], []
+    for old in PRICE_SNAPSHOT["models"]:
+        m = live.get(old["model"])
+        if not m or not m.get("is_active", True):
+            changes.append(f"{old['label']}: no longer listed")
+            continue
+        cur = {**old, "input": round(m["input_cost_per_token_inr"] * 1e6, 4), "output": round(m["output_cost_per_token_inr"] * 1e6, 4),
+               "cache_read": round((m.get("cached_input_cost_per_token_inr") or 0) * 1e6, 4)}
+        if (cur["input"], cur["output"]) != (old["input"], old["output"]):
+            changes.append(f"{old['label']}: input {old['input']} -> {cur['input']}, output {old['output']} -> {cur['output']} INR per million")
+        out.append(profile_from(cur, today, True))
+    return out, {"checked_on": today, "models": len(out), "changes": changes, "source": CATALOGUE_URL}
+
 
 # Every value below is an EDITABLE PLACEHOLDER so that no cost line is silently treated as free. They are not measurements.
 DEFAULT_ASSUMPTIONS = {
@@ -115,6 +152,8 @@ def simulate(raw: dict) -> dict:
 
 def compare_models(profiles: list[dict], input_tokens: int, output_tokens: int) -> list[dict]:
     return [{"id": p.get("id"), "label": p.get("label") or p.get("id"), "currency": p.get("currency", "INR"), "verified": bool(p.get("verified")),
+             "verified_on": p.get("verified_on"), "model": p.get("model"),
+             "input_per_mtok": p.get("input_per_mtok"), "output_per_mtok": p.get("output_per_mtok"),
              "cost_per_attempt": money(token_cost(input_tokens, output_tokens, profile=p)),
              "note": "Same token assumptions for every model. Coding quality is NOT assumed equal; no benchmark results exist yet."} for p in profiles]
 

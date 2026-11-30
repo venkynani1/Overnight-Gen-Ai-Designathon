@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, Loader2, Maximize2, Minimize2, Moon, Play, Send, ShieldCheck, Sun, Wifi, WifiOff, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startMonitor } from "@/lib/monitor";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { DiffView } from "@/components/diff-view";
@@ -190,7 +191,7 @@ export default function Workspace() {
       if (r.action === "submitted") { router.replace(`/session/${id}/result`); return; }
       if (r.violations) setNotice({ tone: r.action === "flagged" ? "error" : "warn", text: r.action === "flagged"
         ? `Monitoring: warning limit exceeded (${r.violations}). This session has been flagged for the evaluator.`
-        : `Monitoring warning ${r.violations} of ${r.max_warnings}: stay in the assessment window${proctor?.fullscreen ? " and in full screen" : ""}.` });
+        : `Monitoring warning ${r.violations} of ${r.max_warnings}: ${({ phone_detected: "a mobile phone was detected", multiple_faces: "another person was in view", face_missing: "your face was not in view", camera_off: "your camera turned off" } as Record<string, string>)[type] || `stay in the assessment window${proctor?.fullscreen ? " and in full screen" : ""}`}.` });
     } catch { /* offline: the event is not counted */ }
   }, [id, router, proctor?.fullscreen]);
   useEffect(() => {
@@ -203,6 +204,7 @@ export default function Workspace() {
   }, [active, proctor?.enabled, proctor?.tab_switch, proctor?.fullscreen, report]);
 
   const camRef = useRef<HTMLVideoElement>(null);
+  const [monitorStatus, setMonitorStatus] = useState("Starting camera…");
   useEffect(() => {
     if (!active || !proctor?.enabled || !(proctor.webcam || proctor.microphone)) return;
     let stream: MediaStream | null = null; let stopped = false;
@@ -211,8 +213,11 @@ export default function Workspace() {
       stream = st;
       if (camRef.current && proctor.webcam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
       st.getTracks().forEach((t) => { t.onended = () => { if (!stopped) report(t.kind === "video" ? "camera_off" : "mic_off"); }; });
+      if (camRef.current) stopMonitor = startMonitor({ sid: id, video: camRef.current, stream: st, camera: !!proctor.webcam, mic: !!proctor.microphone,
+        report: (type, meta) => report(type, meta), onStatus: setMonitorStatus });
     }).catch(() => { if (proctor.webcam) report("camera_off"); if (proctor.microphone) report("mic_off"); });
-    return () => { stopped = true; stream?.getTracks().forEach((t) => t.stop()); };
+    let stopMonitor: (() => void) | null = null;
+    return () => { stopped = true; stopMonitor?.(); stream?.getTracks().forEach((t) => t.stop()); };
   }, [active, proctor?.enabled, proctor?.webcam, proctor?.microphone, report]);
 
   // ---- AI request preview (free, deterministic)
@@ -448,7 +453,8 @@ export default function Workspace() {
         {/* ---------- right: assistant ---------- */}
         {!focus && (
           <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
-            {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded bg-black object-cover" aria-label="Your camera preview" />Camera on for presence only — not recorded.</div>}
+            {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded bg-black object-cover" aria-label="Your camera preview" />
+              <span><span className="inline-flex items-center gap-1 font-medium text-slate-200"><span className="h-2 w-2 rounded-full bg-red-500" aria-hidden />Proctored</span><br /><span aria-live="polite">{monitorStatus}</span></span></div>}
             <div className="border-b border-slate-700 p-3 text-xs">
               <div className="flex items-baseline justify-between"><span className="text-base font-semibold text-slate-100">{pr.remaining} <span className="text-sm font-normal text-slate-400">prompts left</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
               <div data-testid="prompt-meter" className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.remaining} of ${pr.limit} prompts left`}><div className={pr.remaining <= Math.ceil(pr.limit * 0.1) ? "h-full bg-red-400" : pr.remaining <= Math.ceil(pr.limit * 0.2) ? "h-full bg-amber-400" : "h-full bg-teal-500"} style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
