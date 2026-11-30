@@ -78,12 +78,12 @@ function solve(payload) {
 
 
 def supported(slug: str) -> list[str]:
-    """Languages a candidate may choose for this problem: Python always; JavaScript when a validated JavaScript
-    pack exists. The DEBUG bug is a deterministic comparison mutation of the candidate's own code in either language."""
+    """Languages a candidate may choose for this problem. Every language uses the same solve(payload) contract over
+    JSON, so any problem works in any of them; the DEBUG bug is a deterministic mutation of the candidate's own code."""
     from .config import get_settings
     if not get_settings().enable_javascript:
         return ["python"]
-    out = ["python"] + (["javascript"] if ("javascript", slug) in REFERENCE else [])
+    out = ["python", "javascript"]
     if get_settings().toolchain_snapshot_id:   # compiled languages need the runner image with their compilers
         out += COMPILED
     return out
