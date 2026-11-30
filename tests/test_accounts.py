@@ -194,3 +194,10 @@ def test_camera_snapshots_and_detection_signals_are_recorded_for_review(admin, e
     flagged = [s for s in ev["snapshots"] if s["kind"] == "event"]
     assert flagged[0]["event_type"] == "phone_detected" and "evil" not in flagged[0]["meta"]
     assert "Camera snapshots are taken" in cand.get(f"/api/sessions/{sid}").json()["policy"]["recorded"]
+
+
+def test_language_check_runs_reference_solutions_through_the_runner(admin):
+    r = admin.post("/api/admin/runner/language-check").json()
+    got = {l["language"]: l for l in r["languages"]}
+    assert got["python"]["passed"] == got["python"]["total"] > 0
+    assert got["javascript"]["passed"] == got["javascript"]["total"]

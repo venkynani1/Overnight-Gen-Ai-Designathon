@@ -380,7 +380,7 @@ def language_check(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     pairs = [(t.input, t.expected) for t in tests]
     out = []
     for lang in langs.supported("payment-settlement"):
-        code = cv.reference_code if lang == "python" else langs.REFERENCE.get((lang, "payment-settlement"))
+        code = (cv.reference.code if cv.reference else None) if lang == "python" else langs.REFERENCE.get((lang, "payment-settlement"))
         if not code:
             continue
         t0 = _time.monotonic()
