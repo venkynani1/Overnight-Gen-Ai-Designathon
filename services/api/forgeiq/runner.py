@@ -307,7 +307,10 @@ class VercelSandboxRunner:
                 err = err.replace("/tmp/fq/", "")[:cap] or "Compilation failed."
                 return [ExecResult("RUNTIME_ERROR", "", "Compilation failed:\n" + err, int((time.monotonic() - t0) * 1000)) for _ in stdins]
             heavy = language in ("java", "csharp", "go")
-            cmd = (f"{COMPILED_ENV} ulimit -t {LIMITS['cpu_s'] * (4 if heavy else 1)}; ulimit -u {512 if heavy else 96}; ulimit -f 512; ulimit -c 0; "
+            # .NET maps executable memory through temporary files; give it room (and turn off W^X double mapping).
+            extra = "export DOTNET_EnableWriteXorExecute=0 DOTNET_TieredPGO=0 DOTNET_gcServer=0 TMPDIR=/tmp/fq;" if language == "csharp" else ""
+            cmd = (f"{COMPILED_ENV} {extra} ulimit -t {LIMITS['cpu_s'] * (4 if heavy else 1)}; ulimit -u {512 if heavy else 96}; "
+                   f"ulimit -f {262144 if language == 'csharp' else 512}; ulimit -c 0; "
                    f"exec {jail} timeout -s KILL {LIMITS['wall_s'] * (3 if heavy else 1)} {spec['run']}")
             for stdin in stdins:
                 t1 = time.monotonic()
@@ -410,14 +413,19 @@ def get_runner():
     return ForgeRunner(s.runner_url, s.runner_auth_token)
 
 
-def strict_equal(a, b) -> bool:
-    """Strict JSON comparison: no type coercion, no prose, no substring matching."""
+def strict_equal(a, b, numbers_by_value: bool = False) -> bool:
+    """Strict JSON comparison: no type coercion, no prose, no substring matching. With numbers_by_value (used for C,
+    whose JSON library prints large integers as 1e+15) a number matches any number of the same value; strings,
+    booleans and numbers still never mix."""
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    if numbers_by_value and num(a) and num(b):
+        return a == b
     if type(a) is not type(b):
         return False
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(strict_equal(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(strict_equal(a[k], b[k], numbers_by_value) for k in a)
     if isinstance(a, list):
-        return len(a) == len(b) and all(strict_equal(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(strict_equal(x, y, numbers_by_value) for x, y in zip(a, b))
     return a == b
 
 
@@ -436,7 +444,7 @@ def run_batch(runner, code: str, pairs: list[tuple], language: str = "python") -
     marker = f"<<FQ:{secrets.token_hex(8)}>>"
     src, runtime = _program(code, marker, language)
     results = runner.run_many(src, [json.dumps(i) for i, _ in pairs], runtime)
-    return [_judge(res, marker, e) for res, (_, e) in zip(results, pairs)]
+    return [_judge(res, marker, e, language) for res, (_, e) in zip(results, pairs)]
 
 
 def run_one(runner, code: str, test_input, expected, language: str = "python") -> dict:
@@ -445,10 +453,10 @@ def run_one(runner, code: str, test_input, expected, language: str = "python") -
     marker = f"<<FQ:{secrets.token_hex(8)}>>"
     src, runtime = _program(code, marker, language)
     res = runner.execute(src, json.dumps(test_input)) if runtime == "python3" else runner.execute(src, json.dumps(test_input), runtime)
-    return _judge(res, marker, expected)
+    return _judge(res, marker, expected, language)
 
 
-def _judge(res: ExecResult, marker: str, expected) -> dict:
+def _judge(res: ExecResult, marker: str, expected, language: str = "python") -> dict:
     user_out, actual, outcome = res.stdout, None, None
     if res.status == "OK":
         idx = res.stdout.rfind("\n" + marker)
@@ -458,7 +466,7 @@ def _judge(res: ExecResult, marker: str, expected) -> dict:
             user_out = res.stdout[:idx]
             try:
                 actual = json.loads(res.stdout[idx + 1 + len(marker):].strip())
-                outcome = "PASS" if strict_equal(actual, expected) else "FAIL"
+                outcome = "PASS" if strict_equal(actual, expected, numbers_by_value=language == "c") else "FAIL"
             except ValueError:
                 outcome = "INVALID_OUTPUT"
     else:

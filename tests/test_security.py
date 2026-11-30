@@ -168,3 +168,10 @@ def test_strict_json_comparison():
     assert not runner.strict_equal(["T1", "T2"], ["T2", "T1"])
     assert not runner.strict_equal({"a": 1}, {"a": 1, "b": 2})
     assert not runner.strict_equal("passed", {"net_paise": 0})
+
+
+def test_c_numbers_compare_by_value_but_types_still_never_mix():
+    assert runner.strict_equal({"n": 1e15}, {"n": 10**15}, numbers_by_value=True)
+    assert not runner.strict_equal({"n": 1e15}, {"n": 10**15})
+    assert not runner.strict_equal({"a": True}, {"a": 1}, numbers_by_value=True)
+    assert not runner.strict_equal({"a": "1"}, {"a": 1}, numbers_by_value=True)
