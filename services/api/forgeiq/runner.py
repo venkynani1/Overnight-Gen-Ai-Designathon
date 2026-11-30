@@ -39,6 +39,9 @@ LANGUAGES = {"python": {"runtime": "python3", "wrapper": None, "file": "src/solu
              "javascript": {"runtime": "node", "wrapper": JS_WRAPPER, "file": "src/solution.js", "label": "JavaScript (Node.js)"}}
 
 LIMITS = {"cpu_s": 2, "wall_s": 4, "memory_mb": 256, "output_kb": 192}
+# A test that times out is run once more before it is reported, since a cold or busy sandbox can stall a fast
+# program. Capped per batch, so a genuinely endless solution costs at most two extra waits.
+TIMEOUT_RETRIES = 2
 
 # ---- Compiled languages (Vercel Sandbox toolchain image) ----------------------------------------------------------
 # The candidate writes solve(payload); the platform appends an entry point that reads the JSON input, calls solve and
@@ -125,8 +128,10 @@ COMPILED = {
              "run": "java -Xshare:auto -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=1 -Xss8m -Xmx192m -cp /tmp/fq/out:/opt/fq/java/json.jar Main"},
     "cpp": {"file": "main.cpp", "wrapper": CPP_WRAPPER, "compile": "g++ -O2 -std=c++17 -I/opt/fq/include main.cpp -o main", "run": "/tmp/fq/main"},
     "c": {"file": "main.c", "wrapper": C_WRAPPER, "compile": "gcc -O2 -std=c17 -I/opt/fq/cjson main.c /opt/fq/cjson/cJSON.o -lm -o main", "run": "/tmp/fq/main"},
-    "csharp": {"file": "app/Program.cs", "wrapper": CSHARP_WRAPPER, "prepare": "cp -r /opt/fq/cs/app /tmp/fq/ && rm -f /tmp/fq/app/Program.cs",
-               "compile": "cd app && dotnet build -c Release -o out --no-restore -nologo -v q -p:TreatWarningsAsErrors=false 2>&1 | grep -E 'error|Error' >&2; test -f out/app.dll",
+    "csharp": {"file": "app/Program.cs", "wrapper": CSHARP_WRAPPER, "prepare": "cp -r /opt/fq/cs/app /tmp/fq/ && rm -rf /tmp/fq/app/Program.cs /tmp/fq/app/out /tmp/fq/app/obj/Release",
+               "compile": "cd app && dotnet build -c Release -o out --no-restore -nologo -v q -p:UseAppHost=false -p:TreatWarningsAsErrors=false "
+                          "> /tmp/fq/build.log 2>&1; rc=$?; grep -E ': error ' /tmp/fq/build.log | sed 's# \\[/tmp/fq/app/app.csproj\\]##' | sort -u >&2; "
+                          "test $rc -eq 0 && test -f out/app.dll",
                "run": "dotnet /tmp/fq/app/out/app.dll"},
     "go": {"file": "solution.go", "wrapper": None, "extra": {"wrapper.go": GO_WRAPPER},
            "prepare": "cd /tmp/fq && printf 'module sol\\n\\ngo 1.21\\n' > go.mod",
@@ -312,16 +317,22 @@ class VercelSandboxRunner:
             cmd = (f"{COMPILED_ENV} {extra} ulimit -t {LIMITS['cpu_s'] * (4 if heavy else 1)}; ulimit -u {512 if heavy else 96}; "
                    f"ulimit -f {262144 if language == 'csharp' else 512}; ulimit -c 0; "
                    f"exec {jail} timeout -s KILL {LIMITS['wall_s'] * (3 if heavy else 1)} {spec['run']}")
+            retries = TIMEOUT_RETRIES
             for stdin in stdins:
+              for attempt in (0, 1):
                 t1 = time.monotonic()
                 r = box.run_command("bash", ["-c", cmd], sudo=True, input=stdin.encode(), kill_after=LIMITS["wall_s"] * 3 + 10, capture_output=True)
                 so, se, rc = (r.stdout or b"").decode("utf-8", "replace"), (r.stderr or b"").decode("utf-8", "replace"), r.returncode
                 if rc != 0 and se.lstrip().startswith(("unshare:", "setpriv:", "bash:", "timeout:")):
                     raise RunnerUnavailable(f"sandbox setup failed: {se[:200]}")
                 status = ("OK" if rc == 0 else "TIMEOUT" if rc in (124, 137, 152, -9, -24) else "OUTPUT_LIMIT" if rc in (153, -25) else "RUNTIME_ERROR")
+                if status == "TIMEOUT" and attempt == 0 and retries > 0:
+                    retries -= 1
+                    continue
                 if len(so) > cap or len(se) > cap:
                     status, so, se = "OUTPUT_LIMIT", so[:cap], se[:cap]
                 out.append(ExecResult(status, so, se, int((time.monotonic() - t1) * 1000)))
+                break
         return out
 
     def run_many(self, source: str, stdins: list[str], runtime: str = "python3") -> list[ExecResult]:
@@ -346,7 +357,9 @@ class VercelSandboxRunner:
                 box.run_command("mkdir", ["-p", "/tmp/fq"], check=True, capture_output=True)
                 box.fs.write_text(main, source)
                 box.run_command("chmod", ["-R", "a+rX", "/tmp/fq"], check=True, capture_output=True)
+                retries = TIMEOUT_RETRIES
                 for stdin in stdins:
+                  for attempt in (0, 1):
                     t0 = time.monotonic()
                     r = box.run_command("bash", ["-c", cmd], sudo=True, input=stdin.encode(), kill_after=LIMITS["wall_s"] + 6,
                                         capture_output=True)
@@ -356,9 +369,13 @@ class VercelSandboxRunner:
                         raise RunnerUnavailable(f"sandbox setup failed: {se[:200]}")
                     status = ("OK" if rc == 0 else "TIMEOUT" if rc in (124, 137, 152, -9, -24) else
                               "OUTPUT_LIMIT" if rc in (153, -25) else "RUNTIME_ERROR")
+                    if status == "TIMEOUT" and attempt == 0 and retries > 0:
+                        retries -= 1
+                        continue
                     if len(so) > cap or len(se) > cap:
                         status, so, se = "OUTPUT_LIMIT", so[:cap], se[:cap]
                     out.append(ExecResult(status, so, se, int((time.monotonic() - t0) * 1000)))
+                    break
         except RunnerUnavailable:
             raise
         except Exception as e:
