@@ -512,7 +512,7 @@ export default function Workspace() {
               <textarea id="prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active || !build} maxLength={8000}
                 onPaste={blocked("paste_blocked")} onDrop={blocked("drop_blocked")} onDragOver={(e) => e.preventDefault()}
                 onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts) send(); }}
-                placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : "Type a specific request, e.g. refer to a failing public test… (paste is switched off)"}
+                placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : "The assistant cannot see the problem: describe the rules, inputs and expected output yourself… (paste is switched off)"}
                 className="w-full resize-none rounded-md border border-slate-600 bg-slate-900 p-2 text-sm text-slate-100 placeholder:text-slate-500" />
               {preview && !preview.error && preview.input_estimate !== undefined && (
                 <div className="mt-1 text-xs text-slate-400">

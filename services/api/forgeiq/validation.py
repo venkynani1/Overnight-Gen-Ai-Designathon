@@ -20,6 +20,23 @@ def content_hash(cv: m.ChallengeVersion) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
+def ensure_debug_suite(cv: m.ChallengeVersion) -> bool:
+    """A problem without DEBUG tests reuses its BUILD tests for the DEBUG round (same visibility, no roles).
+    Returns True when the suite was derived."""
+    if any(t.suite == "DEBUG" for t in cv.tests):
+        return False
+    n = max((t.ordinal for t in cv.tests), default=-1) + 1
+    for i, t in enumerate([t for t in cv.tests if t.suite == "BUILD"]):
+        cv.tests.append(m.TestCase(suite="DEBUG", visibility=t.visibility, key="D-" + t.key, name=t.name, input=t.input,
+                                   expected=t.expected, weight=t.weight, tags=[], ordinal=n + i))
+    return True
+
+
+def ai_debug(cv: m.ChallengeVersion) -> bool:
+    """The author gave no bug rule: the debug bug is planted per candidate (AI first, deterministic fallback)."""
+    return not any(r.operator == "cmp_swap" for r in cv.bug_recipes)
+
+
 def validate_version(cv: m.ChallengeVersion) -> dict:
     report: dict = {"ok": False, "content_hash": content_hash(cv), "errors": [], "checks": {}, "validated_at": m.now().isoformat()}
     err = report["errors"].append
@@ -32,9 +49,14 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
     debug = [t for t in cv.tests if t.suite == "DEBUG"]
     if not any(t.visibility == "PUBLIC" for t in build) or not any(t.visibility == "HIDDEN" for t in build):
         err("BUILD suite needs at least one public and one hidden test.")
-    if not any("defect" in (t.tags or []) and t.visibility == "PUBLIC" for t in debug):
+    roles = any(t.tags for t in debug)
+    if not debug:
+        err("DEBUG suite is empty.")
+    elif not any(t.visibility == "PUBLIC" for t in debug):
+        err("DEBUG suite needs at least one public test.")
+    elif roles and not any("defect" in (t.tags or []) and t.visibility == "PUBLIC" for t in debug):
         err("DEBUG suite needs a public test tagged 'defect'.")
-    if not any("stable" in (t.tags or []) for t in debug):
+    elif roles and not any("stable" in (t.tags or []) for t in debug):
         err("DEBUG suite needs at least one regression test tagged 'stable'.")
     if cv.reference is None:
         err("A reference solution is required.")
@@ -42,8 +64,7 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
         ast.parse(cv.starter_code)
     except SyntaxError as e:
         err(f"Starter code does not parse: {e}")
-    if not cv.bug_recipes:
-        err("At least one bug recipe (a comparison to change in a passing solution) is required.")
+
     if report["errors"]:
         return report
     try:
@@ -73,7 +94,12 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
             if r.operator == "prepared_variant" and not v["valid"]:
                 err(f"Prepared variant (recipe {r.ordinal}) is not a valid debug starter: {v}")
         report["checks"]["recipes"] = recs
-        if not any(x.get("valid") for x in recs):
+        if ai_debug(cv):
+            # No author rule: report whether a deterministic bug exists for the reference as a fallback; the AI plants
+            # the bug per candidate at run time, and every planted bug is still checked against these tests.
+            fb = next((op for op, _, code in mutation.auto_candidates(cv.reference.code, 0) if validate_mutant(run_suite(code, debug))["valid"]), None)
+            report["checks"]["debug_bug"] = {"mode": "ai_per_candidate", "deterministic_fallback_for_reference": fb}
+        elif not any(x.get("valid") for x in recs):
             err("No bug recipe produces a validated mutant.")
     except RunnerUnavailable as e:
         err(f"Runner became unavailable during validation: {e}")

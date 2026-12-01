@@ -47,7 +47,7 @@ export default function ContextInspector() {
                 <table className="w-full text-sm"><tbody>{d.optimized.parts.map((p: any, i: number) => <tr key={i} className="border-b border-slate-100"><td className="py-1">{p.part}</td><td className="text-right tabular-nums">{n(p.estimated_tokens)}</td></tr>)}</tbody></table>
                 <dl className="mt-3 grid grid-cols-[12rem_1fr] gap-y-1 text-sm">
                   <dt className="text-slate-500">Included code revision</dt><dd>rev {d.included_code.revision} · {d.included_code.sha} · {d.included_code.lines} lines</dd>
-                  <dt className="text-slate-500">Public test feedback</dt><dd>{d.public_test_feedback?.failures?.length ? d.public_test_feedback.failures.map((x: any) => x.test).join(", ") + " failing" : "no failing public test attached"}</dd>
+                  <dt className="text-slate-500">Public test feedback</dt><dd>Not sent. The assistant never sees the problem statement or any test.</dd>
                   <dt className="text-slate-500">Cache option</dt><dd>{d.cache.status} <span className="text-xs text-slate-500">(stable prefix ≈ {n(d.cache.stable_prefix_estimated_tokens)} tokens)</span></dd>
                 </dl>
                 <p className="mt-1 text-xs text-slate-500">{d.cache.note}</p>

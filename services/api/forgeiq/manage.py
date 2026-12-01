@@ -117,9 +117,9 @@ PROBLEM_FIELDS = [
     ("starter_code", 'def solve(payload):\n    """Implement the contract from the problem statement."""\n    raise NotImplementedError\n', "Code the candidate starts from. Must define solve(payload) and must NOT already pass the tests."),
     ("reference_solution", "", "Your correct Python solution. Kept private. Used to check the tests and to compute any expected output you leave blank."),
     ("time_limit_minutes", 45, "Default duration (you can change it per assessment)."),
-    ("debug_bug_from", "<", "The comparison in a passing solution that the platform flips to create the DEBUG bug: one of > >= < <= == !="),
-    ("debug_bug_to", "<=", "What it becomes."),
-    ("debug_bug_involves", "due_s, today", "Words that must appear in that comparison (comma separated), so the right line is chosen."),
+    ("debug_bug_from", "<", "OPTIONAL. The comparison in a passing solution that the platform flips to create the DEBUG bug: one of > >= < <= == !=. Leave this and debug_bug_to empty to let the AI plant a realistic bug in each candidate's own code."),
+    ("debug_bug_to", "<=", "OPTIONAL. What it becomes."),
+    ("debug_bug_involves", "due_s, today", "OPTIONAL. Words that must appear in that comparison (comma separated), so the right line is chosen."),
 ]
 EXAMPLE_DESCRIPTION = """# Overdue Invoice Summary
 
@@ -192,9 +192,10 @@ def problem_template() -> bytes:
                 ["   stage: BUILD (the main task) or DEBUG (used after the platform injects a bug). visibility: PUBLIC (candidate sees details) or HIDDEN."],
                 ["   expected_json may be left blank: it is then computed by running your reference solution in the isolated runner."],
                 ["   DEBUG tests need debug_role: 'defect' (fails once the bug is injected; at least one must be PUBLIC) or 'stable' (must keep passing)."],
+                ["   DEBUG tests are OPTIONAL: with none, the BUILD tests are reused for the DEBUG round and the AI plants the bug."],
                 ["3. Upload the file in Assessments → New assessment → Upload problem. HexaIQ runs your reference solution and the bug against every test"],
                 ["   and publishes the problem only if everything checks out. Otherwise it lists exactly what to fix."],
-                [""], ["Required: at least one PUBLIC and one HIDDEN BUILD test, one PUBLIC DEBUG test with debug_role 'defect', and one 'stable' DEBUG test."]]:
+                [""], ["Required: at least one PUBLIC and one HIDDEN BUILD test. If you add DEBUG tests: one PUBLIC with debug_role 'defect' and one 'stable'."]]:
         ws.append(row)
     ws["A1"].font = Font(bold=True, size=14)
     ws.column_dimensions["A"].width = 140
@@ -248,11 +249,13 @@ def parse_problem(data: bytes) -> tuple[dict, list[dict], list[str]]:
     if "Problem" not in wb.sheetnames or "Test cases" not in wb.sheetnames:
         return {}, [], ["The workbook must contain the sheets 'Problem' and 'Test cases' (use the template)."]
     prob = {str(r[0].value).strip(): r[1].value for r in wb["Problem"].iter_rows(min_row=2) if r[0].value}
-    for k in ("title", "description", "starter_code", "reference_solution", "debug_bug_from", "debug_bug_to"):
+    for k in ("title", "description", "starter_code", "reference_solution"):
         if not str(prob.get(k) or "").strip():
             errs.append(f"Problem sheet: '{k}' is empty.")
     if str(prob.get("difficulty") or "medium").strip().lower() not in ("easy", "medium", "hard"):
         errs.append("Problem sheet: difficulty must be easy, medium or hard.")
+    if bool(str(prob.get("debug_bug_from") or "").strip()) != bool(str(prob.get("debug_bug_to") or "").strip()):
+        errs.append("Problem sheet: fill both 'debug_bug_from' and 'debug_bug_to', or leave both empty to let the AI plant the debug bug.")
     for k in ("debug_bug_from", "debug_bug_to"):
         if prob.get(k) and str(prob[k]).strip() not in OPS:
             errs.append(f"Problem sheet: '{k}' must be one of {' '.join(OPS)}.")
@@ -340,9 +343,12 @@ def upload_problem(body: UploadIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends
     for i, t in enumerate(tests):
         cv.tests.append(m.TestCase(suite=t["suite"], visibility=t["visibility"], key=t["key"], name=t["name"], input=t["input"],
                                    expected=t["expected"], weight=1.0, tags=t["tags"], ordinal=i))
-    involves = [w.strip() for w in str(prob.get("debug_bug_involves") or "").split(",") if w.strip()]
-    cv.bug_recipes.append(m.BugRecipe(ordinal=0, operator="cmp_swap", params={"from": OPS[str(prob["debug_bug_from"]).strip()], "to": OPS[str(prob["debug_bug_to"]).strip()], "involves": involves},
-                                      description_private=f"{prob['debug_bug_from']} becomes {prob['debug_bug_to']}"))
+    if str(prob.get("debug_bug_from") or "").strip():
+        involves = [w.strip() for w in str(prob.get("debug_bug_involves") or "").split(",") if w.strip()]
+        cv.bug_recipes.append(m.BugRecipe(ordinal=0, operator="cmp_swap", params={"from": OPS[str(prob["debug_bug_from"]).strip()], "to": OPS[str(prob["debug_bug_to"]).strip()], "involves": involves},
+                                          description_private=f"{prob['debug_bug_from']} becomes {prob['debug_bug_to']}"))
+    from .validation import ensure_debug_suite
+    ensure_debug_suite(cv)
     cv.reference = m.ReferenceSolution(code=ref)
     db.add(cv)
     db.flush()

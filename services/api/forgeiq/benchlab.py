@@ -35,7 +35,8 @@ POLICY_LINE = "- Reuse the existing working code."
 
 
 def _system(statement: str, policy: bool) -> str:
-    s = ctxmod.SYSTEM_TEMPLATE.format(statement=statement.strip(), lang="Python", fence="python")
+    from .languages import CONTRACT
+    s = ctxmod.SYSTEM_TEMPLATE.format(contract=CONTRACT["python"], lang="Python", fence="python")
     return s if policy else "\n".join(l for l in s.splitlines() if not l.startswith(POLICY_LINE))
 
 

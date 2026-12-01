@@ -172,7 +172,7 @@ def context_detail(sid: str, rid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUAT
                       "outbound": {"system": system, "messages": outbound}},
         "included_code": {"revision": snap.revision if snap else None, "sha": c.code_sha[:12], "origin": snap.origin if snap else None, "lines": snap.content.count("\n") + 1 if snap else None},
         "retained_messages": view(c.retained_message_ids), "removed_messages": view(c.omitted_message_ids),
-        "public_test_feedback": c.public_evidence, "session_state_sent": c.compact_state,
+        "public_test_feedback": {"sent": False, "failures": []}, "session_state_sent": c.compact_state,
         "estimate": {"before": c.full_history_estimate, "after": c.optimized_estimate, "avoided": avoided,
                      "reduction_percent": round(100 * avoided / c.full_history_estimate, 1) if c.full_history_estimate else 0.0, "method": c.counting_method},
         "cache": {"request_option_enabled": caching_on, "stable_prefix_estimated_tokens": prefix,

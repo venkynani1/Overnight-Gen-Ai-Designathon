@@ -102,10 +102,11 @@ def test_context_packer_reduces_repetitive_history_and_keeps_required_content(ad
         out = cs.outbound
         last = out["messages"][-1]["content"]
         code = db.execute(select(m.CodeSnapshot).where(m.CodeSnapshot.session_id == sid, m.CodeSnapshot.sha256 == cs.code_sha)).scalars().first().content
-        assert "## Public challenge contract" in out["system"] and "sorted lexicographically" in out["system"]   # full contract
+        assert "## Language contract" in out["system"] and "sorted lexicographically" not in out["system"]    # no problem statement
+        assert "public_test_feedback" not in last and "expected" not in last                                     # no test details
         assert last.endswith(final_req)                                                                            # request unchanged
         assert last.count(code) == 1 and sum(mm["content"].count("def solve") for mm in out["messages"]) == 1       # code exactly once
-        assert "P1" in last and "<session_state>" in last                                                          # public evidence + state
+        assert "<session_state>" in last                                                                           # state only
         assert len(cs.omitted_message_ids) == 4 and len(cs.retained_message_ids) == 4
         assert cs.packer_version == ctxmod.PACKER_VERSION and cs.full_history_estimate > cs.optimized_estimate
         assert db.execute(select(func.count()).select_from(m.PromptMessage).where(m.PromptMessage.session_id == sid)).scalar() == 10  # full history kept

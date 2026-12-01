@@ -130,3 +130,55 @@ def test_inventory_ledger_replay_reacts_to_the_prompt_and_reaches_debug(admin):
 def test_api_usage_replay_reacts_to_the_prompt_and_reaches_debug(admin):
     _flow(admin, "api-usage-log", "Write solve(payload) that counts requests and errors per api_key inside the window and returns slowest_ms.",
           "P3 fails: sort by_key by requests descending, then api_key. Errors are only 5xx statuses. Keep the window rule.", ["P3"])
+
+
+def _upload_without_debug_setup(admin):
+    """The downloadable template with the debug rule and every DEBUG test removed."""
+    wb = load_workbook(io.BytesIO(manage.problem_template()))
+    ref = None
+    for row in wb["Problem"].iter_rows(min_row=2):
+        if row[0].value in ("debug_bug_from", "debug_bug_to", "debug_bug_involves"):
+            row[1].value = None
+        if row[0].value == "title":
+            row[1].value = "No Debug Setup Invoices"
+        if row[0].value == "reference_solution":
+            ref = row[1].value
+    t = wb["Test cases"]
+    for r in range(t.max_row, 1, -1):
+        if str(t.cell(row=r, column=1).value or "").upper() == "DEBUG":
+            t.delete_rows(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = admin.post("/api/problems/upload", {"filename": "nodebug.xlsx", "content_b64": base64.b64encode(buf.getvalue()).decode()}).json()
+    return r, ref
+
+
+def test_problem_without_debug_setup_publishes_and_the_ai_plants_a_tested_bug(admin, evaluator, monkeypatch):
+    from conftest import save, started
+    from forgeiq import aibug, mutation
+    r, ref = _upload_without_debug_setup(admin)
+    assert r["ok"], r
+    assert r["checks"]["debug_bug"]["mode"] == "ai_per_candidate"
+    slug = next(c for c in admin.get("/api/challenges").json() if c["title"] == "No Debug Setup Invoices")["slug"]
+    bug = mutation.apply_cmp_swap(ref, {"from": "Lt", "to": "LtE", "involves": ["due_s"]}, 0)[0]
+    proposals = [("crashes", ref.replace("def solve", "def solve_renamed")), ("boundary flipped", bug)]
+    monkeypatch.setattr(aibug, "propose", lambda *a, **k: proposals)
+    from forgeiq import providers
+    monkeypatch.setattr(providers, "REPLAY_SCRIPTS", {**dict.fromkeys(providers.REPLAY_SCRIPTS), slug: None})   # launchable in the test sandbox
+    _, cand, sid = started(admin, slug=slug)
+    save(cand, sid, ref)
+    assert run(cand, sid, "CHECK")["all_passed"]
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["stage"] == "DEBUG" and st["status"] == "ACTIVE", st
+    rv = evaluator.get(f"/api/review/sessions/{sid}").json()
+    assert rv["mutation"]["operator"] == "ai_bug"                       # the crashing proposal was rejected by the tests
+    assert st["code"] == bug                                            # the candidate repairs THEIR code with one defect
+
+
+def test_ai_proposals_that_rewrite_too_much_or_announce_the_bug_are_refused():
+    from forgeiq import aibug
+    src = "def solve(p):\n    a = 1\n    b = 2\n    c = 3\n    return {'x': a + b + c}\n"
+    assert aibug._acceptable(src, src.replace("c = 3", "c = 4"))
+    assert not aibug._acceptable(src, src.replace("c = 3", "c = 4  # bug here"))
+    assert not aibug._acceptable(src, "def solve(p):\n    return {'x': 0}\n" + "#\n" * 8)
+    assert not aibug._acceptable(src, src)

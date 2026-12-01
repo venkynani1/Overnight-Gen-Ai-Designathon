@@ -283,17 +283,35 @@ def prepare_debug(session_id: str):
         tests = list(db.execute(select(m.TestCase).where(m.TestCase.challenge_version_id == cv.id, m.TestCase.suite == "DEBUG")
                                 .order_by(m.TestCase.ordinal)).scalars())
         lang = sess.language
-        # Never switch a candidate to a different exercise: only deterministic mutations of THEIR code are used.
-        # If no registered operator applies, the session goes to technical review.
+        statement = cv.statement_md
+        # Never switch a candidate to a different exercise: only defects in THEIR code are used. If nothing applies,
+        # the session goes to technical review.
         recipes = [r for r in recipes if r["operator"] != "prepared_variant"]
+        author_rule = bool(recipes)
         db.expunge_all()
     seed = zlib.crc32(session_id.encode()) & 0x7FFFFFFF
-    chosen, attempts, infra = None, 0, None
+    chosen, attempts, infra, ai_tried = None, 0, None, False
+
+    def try_ai():
+        # The AI proposes realistic defects in the candidate's code; only a proposal the tests confirm is used.
+        nonlocal attempts, ai_tried
+        ai_tried = True
+        from . import aibug
+        for summary, mutated in aibug.propose(session_id, source, lang, statement):
+            attempts += 1
+            res = run_suite(mutated, tests, lang)
+            v = validate_mutant(res)
+            if v["valid"]:
+                return ("ai_bug", {"operator": "ai_bug", "auto": True, "summary": summary}, mutated, "NONE",
+                        {r["test"].key: r["outcome"] for r in res}, v)
+        return None
     try:
         clean = run_suite(source, tests, lang)
         clean_ok = all(r["outcome"] == "PASS" for r in clean)
         clean_summary = {r["test"].key: r["outcome"] for r in clean}
-        for op, recipe, mutated, fallback in mutation.candidates(source, recipes, seed, lang):
+        if clean_ok and not author_rule:
+            chosen = try_ai()   # the problem has no debug rule of its own: the AI plants the bug
+        for op, recipe, mutated, fallback in ([] if chosen else mutation.candidates(source, recipes, seed, lang)):
             attempts += 1
             if op == "cmp_swap" and not clean_ok:
                 continue  # baseline must pass the debug suite before its own source may be mutated
@@ -323,6 +341,8 @@ def prepare_debug(session_id: str):
                 rank = failing + (2 if not v["public_failing"] else 0) + (1 if v["stable_broken"] else 0)
                 if best_rank is None or rank < best_rank:
                     best, best_rank = (op, {**recipe, "rank": rank}, mutated, "NONE", summary, v), rank
+            if chosen is None and not ai_tried:
+                chosen = try_ai()
             chosen = chosen or best
     except RunnerUnavailable as e:
         infra = str(e)
@@ -359,7 +379,15 @@ def prepare_debug(session_id: str):
 
 
 def validate_mutant(results: list[dict]) -> dict:
-    """A mutant is valid when it runs, fails >=1 designated defect test and keeps every 'stable' regression test passing."""
+    """A mutant is valid when it runs, fails >=1 designated defect test and keeps every 'stable' regression test passing.
+    A suite without roles (BUILD tests reused for DEBUG) needs a failing PUBLIC test and at most half of the tests failing,
+    so the defect is narrow and findable."""
+    if not any(set(r["test"].tags or []) & {"defect", "stable"} for r in results):
+        failing = [r["test"].key for r in results if r["outcome"] == "FAIL"]
+        crashed = [r["test"].key for r in results if r["outcome"] not in ("PASS", "FAIL")]
+        public_failing = next((r["test"].key for r in results if r["test"].visibility == "PUBLIC" and r["outcome"] == "FAIL"), None)
+        return {"valid": public_failing is not None and not crashed and 0 < len(failing) <= max(1, len(results) // 2),
+                "defect_fail": failing, "stable_broken": [], "crashed": crashed, "public_failing": public_failing}
     defect_fail = [r["test"].key for r in results if "defect" in (r["test"].tags or []) and r["outcome"] == "FAIL"]
     stable_broken = [r["test"].key for r in results if "stable" in (r["test"].tags or []) and r["outcome"] != "PASS"]
     crashed = [r["test"].key for r in results if r["outcome"] not in ("PASS", "FAIL")]
