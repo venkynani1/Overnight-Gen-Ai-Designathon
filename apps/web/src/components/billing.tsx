@@ -91,7 +91,7 @@ export function BillBreakdown({ estimate, title = "Estimated bill" }: { estimate
 }
 
 export function MonthPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return <input aria-label="Month" type="month" className={`${inputCls} w-44`} value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />;
+  return <input aria-label="Month" type="month" className={inputCls.replace("w-full", "w-44")} value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />;
 }
 
 export const thisMonth = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 7);
