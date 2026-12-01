@@ -1,104 +1,135 @@
 "use client";
-import { ArrowRight, Bot, Bug, CheckCircle2, ClipboardCheck, Code2, FileSpreadsheet, Gauge, Lock, Mail, ShieldCheck, Sparkles, Timer } from "lucide-react";
+import { ArrowRight, Mail } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Logo } from "@/components/brand";
+import type { Phase } from "@/components/hero-scene";
 import { homeFor, loadMe } from "@/lib/api";
 
-const FEATURES = [
-  [Bot, "Prompt-driven building", "Candidates solve a real business problem by directing an AI assistant, reviewing each change as a diff and applying it."],
-  [Bug, "Validated bug injection", "After the build passes, HexaIQ injects a verified defect into the candidate's own code. The AI switches off; they fix it by hand."],
-  [ClipboardCheck, "Explainable 100-point score", "Prompt quality, prompt improvement, build tests and debug tests, every mark linked to the evidence behind it."],
-  [Gauge, "Token and cost intelligence", "Live token meter, efficiency hints and a context engine that trims what is sent to the model."],
-  [ShieldCheck, "Secure by design", "Code runs in a fresh isolated sandbox. Hidden tests, limits and timers are enforced on the server."],
-  [FileSpreadsheet, "Results in one click", "Excel score sheet per assessment with every rubric item for every participant."],
-] as const;
-const STEPS = [["Create", "Pick a problem or upload your own from the Excel template. Set time, languages, prompts and proctoring."], ["Invite", "Upload a CSV of candidates. Each gets a personal, single-use link by email."],
-  ["Build", "The candidate prompts the AI, applies code and runs tests in Python or JavaScript."], ["Debug", "A validated bug is injected into their passing code. They repair it without AI."],
-  ["Score", "Deterministic test marks plus rubric-based prompt marks, ready for review and export."]];
-const RUBRIC = [["Prompt Quality", 40, "Clarity, constraints, guidance, verification"], ["Prompt Improvement", 10, "Learning from failing tests"], ["Build Test Cases", 30, "Public and hidden tests"], ["Debug Test Cases", 20, "Manual repair of the injected bug"]] as const;
+const HeroScene = dynamic(() => import("@/components/hero-scene"), { ssr: false });
+
+const PHASE: Record<Phase, { dot: string; text: string }> = {
+  build: { dot: "bg-lime", text: "Building with the AI. It only knows what the candidate tells it." },
+  debug: { dot: "bg-[#ff4d5e]", text: "A bug is planted in their own code. The AI is switched off." },
+  fixed: { dot: "bg-lime", text: "Fixed by hand. Every test passes." },
+};
+
+const RUBRIC = [
+  { n: 40, name: "Prompt quality", what: "How clearly the task, rules and edge cases were explained to the AI", tone: "bg-[#0d2af2]" },
+  { n: 10, name: "Prompt improvement", what: "Using test failures to ask better", tone: "bg-[#7f8dff]" },
+  { n: 30, name: "Build tests", what: "Public and hidden tests on the final code", tone: "bg-[#0a1a66]" },
+  { n: 20, name: "Debug tests", what: "Repairing the planted bug without AI", tone: "bg-[#d7f12c]" },
+];
+
+const FACTS = [
+  ["7 languages", "Python, JavaScript, Java, C, C++, C# and Go"],
+  ["Isolated runs", "Every test runs in a fresh machine with no network"],
+  ["Proctored, not recorded", "Selfie, phone and second-person detection on the device; only stills are kept"],
+  ["Tested at 50 at once", "Fifty live candidates in parallel, no errors"],
+];
 
 export default function Home() {
-  const [me, setMe] = useState<{ role: string; name: string } | null>(null);
-  useEffect(() => { loadMe().then((m) => setMe({ role: m.user.role, name: m.user.display_name })).catch(() => {}); }, []);
+  const [me, setMe] = useState<{ role: string } | null>(null);
+  const [phase, setPhase] = useState<Phase>("build");
+  useEffect(() => { loadMe().then((m) => setMe({ role: m.user.role })).catch(() => {}); }, []);
   const cta = me ? { href: homeFor(me.role), label: "Open your dashboard" } : { href: "/login", label: "Sign in" };
+  const p = PHASE[phase];
   return (
-    <div className="min-h-full bg-white">
-      <header className="sticky top-0 z-20 border-b border-white/10 bg-navy/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-3.5">
+    <div className="min-h-full bg-[#f6f7fb] text-[#0a1a66]">
+      <section className="relative isolate min-h-[100svh] overflow-hidden bg-[radial-gradient(120%_90%_at_70%_40%,#1a2fa8_0%,#0a1a66_45%,#060f40_100%)] text-white">
+        <div className="absolute inset-0 -z-10 opacity-[0.07] [background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2256%22 height=%2297%22 viewBox=%220 0 56 97%22><path d=%22M28 0l28 16v32L28 64 0 48V16z M28 64l28 16v17 M28 64L0 80v17%22 fill=%22none%22 stroke=%22white%22 stroke-width=%221%22/></svg>')]" aria-hidden />
+        <div className="absolute inset-0 lg:left-[34%] lg:[mask-image:linear-gradient(to_right,transparent,black_22%)]" aria-hidden><HeroScene onPhase={setPhase} /></div>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#060f40] via-[#060f40]/70 to-transparent lg:from-[#060f40]/95 lg:via-[#060f40]/20" aria-hidden />
+
+        <header className="relative z-10 mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
           <Logo light />
-          <nav className="hidden items-center gap-7 text-sm text-blue-100 md:flex"><a href="#features" className="hover:text-white">Platform</a><a href="#how" className="hover:text-white">How it works</a><a href="#scoring" className="hover:text-white">Scoring</a></nav>
-          <Link href={cta.href} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-lime px-4 text-sm font-semibold text-navy hover:bg-white">{cta.label}<ArrowRight className="h-4 w-4" aria-hidden /></Link>
-        </div>
-      </header>
+          <nav className="hidden items-center gap-8 text-sm text-blue-100 md:flex" aria-label="Page"><a href="#stages" className="hover:text-white">How it works</a><a href="#score" className="hover:text-white">Scoring</a><a href="#companies" className="hover:text-white">For companies</a></nav>
+          <Link href={cta.href} className="inline-flex h-10 items-center gap-1.5 rounded-full bg-lime px-5 text-sm font-semibold text-[#0a1a66] hover:bg-white">{cta.label}</Link>
+        </header>
 
-      <section className="relative overflow-hidden bg-navy text-white">
-        <div className="pointer-events-none absolute -right-40 -top-40 h-[34rem] w-[34rem] rounded-full bg-teal-700/50 blur-3xl" aria-hidden />
-        <div className="pointer-events-none absolute -bottom-48 left-10 h-96 w-96 rounded-full bg-teal-500/30 blur-3xl" aria-hidden />
-        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-6 py-20 lg:grid-cols-2 lg:py-28">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-blue-100"><Sparkles className="h-3.5 w-3.5 text-lime" aria-hidden />AI-powered talent intelligence</span>
-            <h1 className="mt-5 text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-[3.4rem]">Hire engineers who know how to <span className="text-lime">build with AI</span></h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-blue-100">HexaIQ assesses how candidates direct an AI assistant, verify its code and debug on their own, then scores every step with evidence you can trust.</p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link href={cta.href} className="inline-flex h-12 items-center gap-2 rounded-lg bg-lime px-6 font-semibold text-navy hover:bg-white">{cta.label}<ArrowRight className="h-4 w-4" aria-hidden /></Link>
-              <Link href="/login?mode=join" className="inline-flex h-12 items-center rounded-lg border border-white/25 px-6 font-semibold text-white hover:bg-white/10">I have an invitation code</Link>
-            </div>
-            <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3 text-sm text-blue-100">{[[Code2, "Python and JavaScript"], [Lock, "Isolated code execution"], [Timer, "Timed, auto-saved sessions"]].map(([I, t]: any) => <span key={t} className="flex items-center gap-2"><I className="h-4 w-4 text-lime" aria-hidden />{t}</span>)}</div>
+        <div className="relative z-10 mx-auto flex min-h-[calc(100svh-80px)] max-w-7xl flex-col justify-end px-6 pb-14 lg:justify-center lg:pb-24">
+          <h1 className="max-w-[12ch] font-[family-name:var(--font-display)] text-[clamp(2.8rem,6.2vw,5.6rem)] font-bold leading-[0.92] tracking-[-0.035em]">
+            Hire people who build with AI and can fix what it breaks.
+          </h1>
+          <p className="mt-7 max-w-[46ch] text-lg leading-relaxed text-blue-100">
+            Candidates direct an AI that cannot see the problem, so they have to explain it well. Then HexaIQ plants a bug in their own code and switches the AI off.
+          </p>
+          <div className="mt-9 flex flex-wrap gap-3">
+            <Link href={cta.href} className="inline-flex h-12 items-center gap-2 rounded-full bg-lime px-7 font-semibold text-[#0a1a66] hover:bg-white">{cta.label}<ArrowRight className="h-4 w-4" aria-hidden /></Link>
+            <Link href="/login?mode=join" className="inline-flex h-12 items-center rounded-full border border-white/30 px-7 font-semibold text-white hover:bg-white/10">Join with an invitation code</Link>
           </div>
-          <div className="relative">
-            <div className="rounded-2xl border border-white/10 bg-white p-6 text-slate-900 shadow-2xl">
-              <div className="flex items-start justify-between">
-                <div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Candidate scorecard</div><div className="mt-1 text-lg font-bold">Payment Settlement Reconciliation</div></div>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Passed</span>
-              </div>
-              <div className="mt-5 flex items-end gap-2"><span className="text-6xl font-extrabold tracking-tight text-navy">86</span><span className="mb-2 text-lg text-slate-400">/ 100</span></div>
-              <div className="mt-5 space-y-3">{([["Prompt Quality", 32, 40], ["Prompt Improvement", 8, 10], ["Build Test Cases", 30, 30], ["Debug Test Cases", 16, 20]] as const).map(([k, v, m]) => (
-                <div key={k}><div className="mb-1 flex justify-between text-sm"><span className="text-slate-600">{k}</span><span className="font-semibold tabular-nums">{v} / {m}</span></div>
-                  <div className="h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-teal-700" style={{ width: `${(100 * v) / m}%` }} /></div></div>))}</div>
-              <div className="mt-5 flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden />Every mark links to the exact prompt, code version and test run.</div>
-            </div>
-            <div className="absolute -bottom-12 -left-8 hidden rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 shadow-xl sm:block">
-              <div className="text-xs text-slate-500">Prompts used</div><div className="text-xl font-bold tabular-nums">12 <span className="text-sm font-medium text-slate-400">/ 50</span></div>
-            </div>
+          <div className="mt-12 flex w-fit max-w-full items-center gap-3 rounded-full border border-white/15 bg-[#060f40]/60 py-2 pl-3 pr-5 text-sm text-blue-50 backdrop-blur" aria-live="polite">
+            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${p.dot} shadow-[0_0_12px_currentColor]`} aria-hidden />{p.text}
           </div>
         </div>
-        <div className="relative text-center text-xs text-blue-200/70">Illustrative example</div>
-        <div className="h-6" />
       </section>
 
-      <section id="features" className="mx-auto max-w-7xl px-6 py-20">
-        <div className="max-w-2xl"><div className="text-sm font-semibold uppercase tracking-wider text-teal-700">Platform</div><h2 className="mt-2 text-3xl font-bold tracking-tight text-navy">Everything you need to assess AI-assisted engineering</h2>
-          <p className="mt-3 text-slate-600">Built for hiring teams and learning programmes that need fair, explainable and cost-aware coding assessments.</p></div>
-        <div className="mt-12 grid gap-5 md:grid-cols-2 lg:grid-cols-3">{FEATURES.map(([I, t, d]) => (
-          <div key={t} className="rounded-2xl border border-slate-200 p-6 transition-shadow hover:shadow-lg"><span className="grid h-11 w-11 place-items-center rounded-xl bg-teal-50 text-teal-700"><I className="h-5 w-5" aria-hidden /></span>
-            <h3 className="mt-4 text-lg font-semibold text-navy">{t}</h3><p className="mt-2 text-sm leading-relaxed text-slate-600">{d}</p></div>))}</div>
+      <section id="stages" className="mx-auto max-w-7xl px-6 py-24">
+        <h2 className="max-w-[22ch] font-[family-name:var(--font-display)] text-4xl font-bold leading-tight tracking-[-0.02em] sm:text-5xl">Two stages in one sitting.</h2>
+        <div className="mt-14 grid gap-12 md:grid-cols-2 md:gap-0 md:divide-x md:divide-[#0a1a66]/15">
+          <div className="md:pr-14">
+            <div className="font-[family-name:var(--font-display)] text-6xl font-bold tracking-[-0.03em] text-[#0d2af2]">Build</div>
+            <p className="mt-5 text-lg leading-relaxed text-slate-700">The editor is read-only. The candidate writes prompts, reviews each change as a diff and applies it. The assistant has not seen the problem statement or any test, so every rule has to come from the candidate.</p>
+            <p className="mt-4 text-slate-600">A fixed number of prompts keeps them thinking before they ask. Public tests show detail; hidden tests only report how many pass.</p>
+          </div>
+          <div className="md:pl-14">
+            <div className="font-[family-name:var(--font-display)] text-6xl font-bold tracking-[-0.03em] text-[#0a1a66]">Debug</div>
+            <p className="mt-5 text-lg leading-relaxed text-slate-700">Once every build test passes, one small bug is planted in the code they just built: a reversed rule, an off-by-one, a wrong comparison. The AI is off. They find it and fix it by hand.</p>
+            <p className="mt-4 text-slate-600">Each bug is confirmed by real test runs before it is used, and the clock pauses while it is prepared.</p>
+          </div>
+        </div>
       </section>
 
-      <section id="how" className="bg-slate-50 py-20">
+      <section id="score" className="bg-white py-24">
         <div className="mx-auto max-w-7xl px-6">
-          <div className="max-w-2xl"><div className="text-sm font-semibold uppercase tracking-wider text-teal-700">How it works</div><h2 className="mt-2 text-3xl font-bold tracking-tight text-navy">From invitation to score sheet in five steps</h2></div>
-          <ol className="mt-12 grid gap-5 md:grid-cols-5">{STEPS.map(([t, d], i) => (
-            <li key={t} className="rounded-2xl border border-slate-200 bg-white p-5"><span className="grid h-9 w-9 place-items-center rounded-full bg-navy text-sm font-bold text-lime">{i + 1}</span>
-              <h3 className="mt-4 font-semibold text-navy">{t}</h3><p className="mt-1.5 text-sm leading-relaxed text-slate-600">{d}</p></li>))}</ol>
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <h2 className="max-w-[18ch] font-[family-name:var(--font-display)] text-4xl font-bold leading-tight tracking-[-0.02em] sm:text-5xl">A score out of 100 you can defend.</h2>
+            <p className="max-w-[44ch] text-slate-600">Test marks are exact. Prompt marks come from a separate evaluator model against a published rubric, and a reviewer can adjust any mark with a recorded reason.</p>
+          </div>
+          <div className="mt-14 flex h-16 w-full overflow-hidden rounded-2xl" role="img" aria-label="Score split: prompt quality 40, prompt improvement 10, build tests 30, debug tests 20">
+            {RUBRIC.map((r) => <div key={r.name} className={`${r.tone} h-full`} style={{ width: `${r.n}%` }} />)}
+          </div>
+          <div className="mt-6 grid gap-8 sm:grid-cols-2 lg:grid-cols-[40fr_10fr_30fr_20fr] lg:gap-4">
+            {RUBRIC.map((r) => (
+              <div key={r.name} className="min-w-0">
+                <div className="font-[family-name:var(--font-display)] text-5xl font-bold tracking-[-0.03em] tabular-nums">{r.n}</div>
+                <div className="mt-1 font-semibold">{r.name}</div>
+                <div className="mt-1 text-sm text-slate-600">{r.what}</div>
+              </div>))}
+          </div>
+          <dl className="mt-20 grid gap-x-10 gap-y-8 border-t border-[#0a1a66]/10 pt-10 sm:grid-cols-2 lg:grid-cols-4">
+            {FACTS.map(([k, v]) => <div key={k}><dt className="font-semibold">{k}</dt><dd className="mt-1 text-sm text-slate-600">{v}</dd></div>)}
+          </dl>
         </div>
       </section>
 
-      <section id="scoring" className="mx-auto grid max-w-7xl items-center gap-12 px-6 py-20 lg:grid-cols-2">
-        <div><div className="text-sm font-semibold uppercase tracking-wider text-teal-700">Scoring</div><h2 className="mt-2 text-3xl font-bold tracking-tight text-navy">A transparent rubric out of 100</h2>
-          <p className="mt-3 text-slate-600">Test marks are deterministic. Prompt marks follow a published rubric, carry the evidence behind them and can be confirmed or adjusted by an administrator with a recorded reason.</p>
-          <Link href={cta.href} className="mt-7 inline-flex h-11 items-center gap-2 rounded-lg bg-teal-700 px-5 font-semibold text-white hover:bg-teal-800">{cta.label}<ArrowRight className="h-4 w-4" aria-hidden /></Link></div>
-        <div className="grid gap-4 sm:grid-cols-2">{RUBRIC.map(([t, n, d]) => (
-          <div key={t} className="rounded-2xl border border-slate-200 p-5"><div className="text-4xl font-extrabold tracking-tight text-teal-700">{n}</div><div className="mt-1 font-semibold text-navy">{t}</div><div className="mt-1 text-sm text-slate-600">{d}</div></div>))}</div>
+      <section id="companies" className="mx-auto grid max-w-7xl gap-12 px-6 py-24 lg:grid-cols-[1fr_1.1fr] lg:items-center">
+        <div>
+          <h2 className="max-w-[16ch] font-[family-name:var(--font-display)] text-4xl font-bold leading-tight tracking-[-0.02em] sm:text-5xl">One platform for every company you hire for.</h2>
+          <p className="mt-6 max-w-[48ch] text-lg leading-relaxed text-slate-700">Each company gets its own HexaIQ, with its own admin, candidates and results, plus a shared library of validated problems. Billing follows the plan you set: per candidate attempt, by AI usage, or both, with monthly invoices.</p>
+          <Link href={cta.href} className="mt-9 inline-flex h-12 items-center gap-2 rounded-full bg-[#0d2af2] px-7 font-semibold text-white hover:bg-[#0b22c4]">{cta.label}<ArrowRight className="h-4 w-4" aria-hidden /></Link>
+        </div>
+        <figure className="rounded-3xl bg-[#0a1a66] p-8 text-white">
+          <figcaption className="text-sm text-blue-200">What a client sees at month end</figcaption>
+          <div className="mt-6 space-y-4 text-sm">
+            {[["Acme Technologies", "Per attempt, 5 included", "126 attempts", "₹36,300"], ["Globex Solutions", "Hybrid: fee + AI usage", "74 attempts", "₹7,515"], ["Initech Labs", "Usage + 30% margin", "212 attempts", "₹331"]].map(([n, plan, a, amt]) => (
+              <div key={n} className="flex items-baseline justify-between gap-4 border-b border-white/10 pb-4 last:border-0">
+                <div><div className="font-semibold">{n}</div><div className="text-blue-200">{plan}</div></div>
+                <div className="text-right"><div className="font-[family-name:var(--font-display)] text-2xl font-bold tabular-nums">{amt}</div><div className="text-blue-200">{a}</div></div>
+              </div>))}
+          </div>
+          <p className="mt-6 text-xs text-blue-200">Illustrative figures, before GST.</p>
+        </figure>
       </section>
 
-      <section className="bg-navy py-14 text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-6 px-6">
-          <div><h2 className="text-2xl font-bold">Invited to an assessment?</h2><p className="mt-1 text-blue-100">Open the link in your invitation email, or enter your code to begin.</p></div>
-          <Link href="/login?mode=join" className="inline-flex h-12 items-center gap-2 rounded-lg bg-lime px-6 font-semibold text-navy hover:bg-white"><Mail className="h-4 w-4" aria-hidden />Join with your code</Link>
+      <section className="bg-[#0a1a66] text-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-6 px-6 py-14">
+          <div><h2 className="font-[family-name:var(--font-display)] text-3xl font-bold tracking-[-0.02em]">Invited to an assessment?</h2><p className="mt-2 text-blue-100">Open the link in your invitation email, or enter your code to begin.</p></div>
+          <Link href="/login?mode=join" className="inline-flex h-12 items-center gap-2 rounded-full bg-lime px-7 font-semibold text-[#0a1a66] hover:bg-white"><Mail className="h-4 w-4" aria-hidden />Join with your code</Link>
         </div>
       </section>
-      <footer className="border-t border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-6 text-sm text-slate-500"><Logo size="sm" /><span>© Hexaware Technologies · Mavericks Gen AI Designathon · Team GSVS</span></div></footer>
+      <footer className="bg-[#060f40] text-blue-200"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-6 text-sm"><Logo light size="sm" /><span>Hexaware Technologies, Mavericks Gen AI Designathon, Team GSVS</span></div></footer>
     </div>
   );
 }
