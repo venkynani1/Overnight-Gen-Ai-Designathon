@@ -27,7 +27,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return res.json();
 }
 
-export type Me = { user: { id: string; email: string; display_name: string; role: "ADMIN" | "CANDIDATE" | "EVALUATOR" }; csrf_token: string; demo_mode: boolean };
+export type Me = { user: { id: string; email: string; display_name: string; role: "ADMIN" | "CANDIDATE" | "EVALUATOR" | "SUPER_ADMIN"; must_change_password?: boolean };
+  org?: { id: string; name: string; status: string; is_platform: boolean } | null; csrf_token: string; demo_mode: boolean };
 
 export async function loadMe(): Promise<Me> {
   const me = await api<Me>("/auth/me");
@@ -35,7 +36,8 @@ export async function loadMe(): Promise<Me> {
   return me;
 }
 
-export const homeFor = (role: string) => (role === "ADMIN" ? "/admin" : role === "EVALUATOR" ? "/admin/results" : "/candidate");
+export const homeFor = (role: string) => (role === "SUPER_ADMIN" ? "/super" : role === "ADMIN" ? "/admin" : role === "EVALUATOR" ? "/admin/results" : "/candidate");
+export const inr = (n: number | null | undefined) => (n === null || n === undefined ? "—" : "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US"));
 export const score = (n: number | null | undefined) => (n === null || n === undefined ? "—" : (Math.round(n * 10) / 10).toString());
 export const clock = (s: number) => { const t = Math.max(0, Math.floor(s)); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
