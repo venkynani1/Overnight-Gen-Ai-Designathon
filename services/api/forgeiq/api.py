@@ -251,7 +251,7 @@ def _touch(db, sess: m.Session):
 def my_sessions(ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     rows = db.execute(select(m.Session, m.Assessment).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
                       .where(m.Session.candidate_id == ctx.user.id).order_by(m.Session.created_at.desc())).all()
-    return [{"id": s.id, "title": a.title, "status": s.status, "stage": s.stage, "mode": s.mode,
+    return [{"id": s.id, "title": a.title + (f" · Attempt {s.attempt}" if s.attempt > 1 else ""), "attempt": s.attempt, "status": s.status, "stage": s.stage, "mode": s.mode,
              "time_limit_s": s.time_limit_s, "token_budget": s.token_budget} for s, a in rows]
 
 
@@ -869,7 +869,7 @@ def _session_row(db, s: m.Session) -> dict:
     ws = [e for e in led if e.purpose == "WORKSPACE"]
     costs = [e.estimated_cost for e in led]
     bal = ledger.balance(db, s.id, s.token_budget)
-    return {"session_id": s.id, "candidate": u.display_name, "email": u.email, "is_synthetic": s.mode == "SYNTHETIC",
+    return {"session_id": s.id, "candidate": u.display_name, "email": u.email, "attempt": s.attempt, "is_synthetic": s.mode == "SYNTHETIC",
             "mode": s.mode, "stage": s.stage, "status": s.status, "debug_state": s.debug_state,
             "scores": {k: (round(v, 2) if v is not None else None) for k, v in comp.items()},
             "total": round(card.total, 2) if card else None, "review_status": card.status if card else None,

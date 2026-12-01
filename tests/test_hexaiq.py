@@ -182,3 +182,25 @@ def test_ai_proposals_that_rewrite_too_much_or_announce_the_bug_are_refused():
     assert not aibug._acceptable(src, src.replace("c = 3", "c = 4  # bug here"))
     assert not aibug._acceptable(src, "def solve(p):\n    return {'x': 0}\n" + "#\n" * 8)
     assert not aibug._acceptable(src, src)
+
+
+def test_same_email_can_be_invited_again_for_a_new_attempt(admin):
+    from conftest import launch, save, reference
+    aid, [(cand, sid)] = launch(admin)
+    email = admin.get(f"/api/assessments/{aid}").json()["rows"][0]["email"]
+    # not started yet: inviting again gives a fresh link to the SAME attempt, never a duplicate
+    again = admin.post(f"/api/assessments/{aid}/candidates", {"candidates": [{"email": email}]}).json()["sessions"][0]
+    assert again["session_id"] == sid and again["reused_unfinished_attempt"] and again["attempt"] == 1
+    # finish attempt 1
+    assert cand.post(f"/api/sessions/{sid}/start", {"consent": True}).status_code == 200
+    save(cand, sid, reference())
+    r = cand.post(f"/api/sessions/{sid}/submit", {})
+    assert r.status_code == 200, r.text
+    third = admin.post(f"/api/assessments/{aid}/candidates", {"candidates": [{"email": email}]}).json()["sessions"][0]
+    assert third["session_id"] != sid and third["attempt"] == 2 and not third["reused_unfinished_attempt"]
+    rows = admin.get(f"/api/assessments/{aid}").json()["rows"]
+    assert sorted(r["attempt"] for r in rows if r["email"] == email) == [1, 2]        # attempt 1 and its result are kept
+    c2 = Api()
+    assert c2.join(third["join_token"]) == third["session_id"]
+    mine = c2.get("/api/my/sessions").json()
+    assert any(x["id"] == third["session_id"] and x["title"].endswith("Attempt 2") for x in mine)

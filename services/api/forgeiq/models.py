@@ -235,11 +235,12 @@ class Assessment(Base):
 
 class Session(Base):
     __tablename__ = "sessions"
-    __table_args__ = (UniqueConstraint("assessment_id", "candidate_id"),
+    __table_args__ = (UniqueConstraint("assessment_id", "candidate_id", "attempt", name="uq_sessions_assessment_candidate_attempt"),
                       enum_check("stage", Stage), enum_check("status", Lifecycle), enum_check("mode", Mode))
     id: Mapped[str] = pk()
     assessment_id: Mapped[str] = fk("assessments.id", index=True)
     candidate_id: Mapped[str] = fk("users.id", index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1")   # 1, 2, … when the same person is invited again
     challenge_version_id: Mapped[str] = fk("challenge_versions.id")
     stage: Mapped[str] = mapped_column(String(8), default=Stage.BUILD.value)
     status: Mapped[str] = mapped_column(String(20), default=Lifecycle.READY.value)

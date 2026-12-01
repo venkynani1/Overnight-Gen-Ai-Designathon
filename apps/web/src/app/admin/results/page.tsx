@@ -43,7 +43,7 @@ function Detail({ aid }: { aid: string }) {
           <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt Quality /40</th><th className="text-right">Improvement /10</th><th className="text-right">Tests /30</th><th className="text-right">Debug /20</th><th className="text-right">Total /100</th><th className="px-2">Result</th><th /></tr></thead>
           <tbody>{d.rows.length === 0 ? <tr><td colSpan={9} className="p-6 text-center text-slate-500">No candidates yet. Invite them from the Invitations section.</td></tr> : d.rows.map((r: any) => (
             <tr key={r.session_id} className="border-b border-slate-100">
-              <td className="p-2.5"><div className="font-medium">{r.candidate}</div>{r.email && <div className="text-xs text-slate-500">{r.email}</div>}</td>
+              <td className="p-2.5"><div className="font-medium">{r.candidate}{r.attempt > 1 && <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">Attempt {r.attempt}</span>}</div>{r.email && <div className="text-xs text-slate-500">{r.email}</div>}</td>
               <td><StatusBadge s={r.status} /></td>
               {["PROMPT_QUALITY", "PROMPT_IMPROVEMENT", "TEST_CASES", "DEBUG_TEST_CASES"].map((k) => <td key={k} className="text-right tabular-nums">{score(r.scores[k])}</td>)}
               <td className="text-right font-semibold tabular-nums">{score(r.total)}</td>

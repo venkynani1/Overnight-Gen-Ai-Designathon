@@ -84,10 +84,10 @@ function Invite({ aid }: { aid: string }) {
           {sent && (
             <Alert tone="ok" title={`${sent.length} invitation(s) created`}>
               <ul className="mt-1 space-y-1.5">{sent.map((s: any) => (
-                <li key={s.session_id} className="text-xs"><span className="font-medium">{s.email}</span> <Badge tone={EMAIL_TONE[s.email_status]}>{EMAIL_LABEL[s.email_status]}</Badge>{s.email_error && <span className="text-red-700"> {s.email_error}</span>}
+                <li key={s.session_id} className="text-xs"><span className="font-medium">{s.email}</span>{s.attempt > 1 && !s.reused_unfinished_attempt && <span className="ml-1 font-medium text-teal-800">· Attempt {s.attempt}</span>}{s.reused_unfinished_attempt && <span className="ml-1 text-slate-600">· new link for their unfinished attempt</span>} <Badge tone={EMAIL_TONE[s.email_status]}>{EMAIL_LABEL[s.email_status]}</Badge>{s.email_error && <span className="text-red-700"> {s.email_error}</span>}
                   <button className="ml-2 inline-flex items-center gap-1 underline" onClick={() => { navigator.clipboard?.writeText(s.join_url); setMsg("Link copied."); }}><Copy className="h-3 w-3" aria-hidden />copy link</button>
                   <div className="break-all font-mono text-[11px] text-slate-600" data-testid="join-url">{s.join_url}</div></li>))}</ul>
-              <p className="mt-1 text-xs">Already-invited emails are skipped automatically.</p>
+              <p className="mt-1 text-xs">Inviting someone again gives them a new attempt once their earlier attempt has finished (earlier results are kept). If they have not finished, they get a fresh link to the same attempt.</p>
             </Alert>)}
         </Card>
         <Card className="p-5 lg:col-span-2 text-sm">

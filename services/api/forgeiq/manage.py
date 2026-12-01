@@ -373,7 +373,7 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
     sessions = db.execute(select(m.Session).where(m.Session.assessment_id == a.id).order_by(m.Session.created_at)).scalars().all()
     pq_labels = [lbl for _, lbl in PQ_DIMS]
     pi_labels = [lbl for _, lbl, _ in PI_CRITERIA]
-    head = (["Candidate", "Email", "Status", "Submitted (UTC)"] + [f"Prompt Quality: {x} (10)" for x in pq_labels] + ["Prompt Quality total (40)"]
+    head = (["Candidate", "Email", "Attempt", "Status", "Submitted (UTC)"] + [f"Prompt Quality: {x} (10)" for x in pq_labels] + ["Prompt Quality total (40)"]
             + [f"Prompt Improvement: {lbl} ({mx})" for _, lbl, mx in PI_CRITERIA] + ["Prompt Improvement total (10)", "Test Cases (30)", "Debug Test Cases (20)",
                "Total (100)", f"Result (pass mark {a.pass_mark:g})", "Score status", "Prompts used", "Tokens used",
                "Estimated AI cost (INR)", "Score per 1,000 tokens", "Score per prompt"])
@@ -389,7 +389,7 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
         pi = [round(next((v for (comp, dim), v in per.items() if comp == "PROMPT_IMPROVEMENT" and dim.startswith(lbl)), 0.0), 2) if card else None for lbl in pi_labels]
         sc, total = row["scores"], row["total"]
         used, tok = prompt_usage(db, s)["used"], row.get("tokens_used")
-        ws_rows.append([u.display_name, u.email, s.status.replace("_", " ").title(), s.submitted_at.isoformat(timespec="minutes") if s.submitted_at else ""]
+        ws_rows.append([u.display_name, u.email, s.attempt, s.status.replace("_", " ").title(), s.submitted_at.isoformat(timespec="minutes") if s.submitted_at else ""]
                        + pq + [sc.get("PROMPT_QUALITY")] + pi + [sc.get("PROMPT_IMPROVEMENT"), sc.get("TEST_CASES"), sc.get("DEBUG_TEST_CASES"), total,
                                                                 ("" if total is None else "Pass" if total >= a.pass_mark else "Below pass mark"),
                                                                 (row["review_status"] or "Not scored").replace("_", " ").title(), used]
@@ -402,7 +402,7 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
     ws.append(head)
     for r in ws_rows:
         ws.append([("'" + v) if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for v in r])
-    _style(ws, [24, 30, 16, 18] + [16] * (len(head) - 4))
+    _style(ws, [24, 30, 9, 16, 18] + [16] * (len(head) - 5))
     ws.auto_filter.ref = f"A1:{get_column_letter(len(head))}{max(2, len(ws_rows) + 1)}"
     ws.row_dimensions[1].height = 48
     info = wb.create_sheet("Rubric")

@@ -66,6 +66,9 @@ def _template(db, ctx: Ctx, template_id: str | None) -> m.EmailTemplate:
     return mailer.ensure_default(db, ctx.user.org_id)
 
 
+UNFINISHED = ("READY", "ACTIVE", "TRANSITIONING", "INTERRUPTED")
+
+
 def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_email: bool, template_id: str | None) -> list[dict]:
     template = _template(db, ctx, template_id) if send_email else None
     links, seen = [], set()
@@ -81,21 +84,33 @@ def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_ema
             db.flush()
         elif u.role != "CANDIDATE" or u.org_id != ctx.user.org_id:
             raise DomainError(422, "bad_candidate", f"{email} is not a candidate account in this organization.")
-        if db.execute(select(m.Session.id).where(m.Session.assessment_id == asm.id, m.Session.candidate_id == u.id)).first():
-            continue
-        s = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=asm.challenge_version_id, mode=asm.mode,
-                      provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
-                      time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {}, prompt_limit=asm.prompt_limit, token_target=asm.token_target)
-        db.add(s)
-        db.flush()
+        # Inviting someone again: an attempt that has not finished gets a fresh link (no duplicate attempt);
+        # once every earlier attempt has finished, a new attempt is created. Earlier attempts and scores are kept.
+        prior = list(db.execute(select(m.Session).where(m.Session.assessment_id == asm.id, m.Session.candidate_id == u.id)
+                                .order_by(m.Session.attempt.desc())).scalars())
+        s = next((x for x in prior if x.status in UNFINISHED), None)
+        reused = s is not None
+        if s is None:
+            s = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=asm.challenge_version_id, mode=asm.mode,
+                          provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
+                          time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {}, prompt_limit=asm.prompt_limit, token_target=asm.token_target,
+                          attempt=(prior[0].attempt + 1) if prior else 1)
+            db.add(s)
+            db.flush()
+        if reused:   # one live link per attempt: earlier unused links stop working
+            for jt in db.execute(select(m.JoinToken).where(m.JoinToken.session_id == s.id, m.JoinToken.used_at.is_(None))).scalars():
+                jt.used_at = utcnow()
         tok = auth.new_join_token(db, s.id, hours=asm.invite_valid_hours)
         url = f"{get_settings().public_url}/login?join={tok}"
-        inv = m.Invitation(session_id=s.id, assessment_id=asm.id, email=email, candidate_name=u.display_name, status="NOT_SENT")
-        db.add(inv)
+        inv = db.execute(select(m.Invitation).where(m.Invitation.session_id == s.id).order_by(m.Invitation.created_at.desc())).scalars().first() if reused else None
+        if inv is None:
+            inv = m.Invitation(session_id=s.id, assessment_id=asm.id, email=email, candidate_name=u.display_name, status="NOT_SENT")
+            db.add(inv)
         if send_email:
             mailer.send(inv, mailer.render(template, _values(asm, u.display_name, url)))
         db.flush()
-        links.append({"email": email, "session_id": s.id, "join_token": tok, "join_url": url, "email_status": inv.status, "email_error": inv.error})
+        links.append({"email": email, "session_id": s.id, "join_token": tok, "join_url": url, "email_status": inv.status, "email_error": inv.error,
+                      "attempt": s.attempt, "reused_unfinished_attempt": reused})
     return links
 
 

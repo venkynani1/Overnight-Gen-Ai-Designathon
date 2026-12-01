@@ -37,4 +37,14 @@ STATEMENTS = [
        kind VARCHAR(16) NOT NULL, event_type VARCHAR(40), image TEXT NOT NULL, meta JSON NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
     "CREATE INDEX IF NOT EXISTS ix_proctor_snapshots_session_id ON proctor_snapshots (session_id)",
     "CREATE TABLE IF NOT EXISTS platform_state (key VARCHAR(64) PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    # Repeat attempts: the same person may be invited to the same assessment again (attempt 2, 3, …).
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS attempt INTEGER NOT NULL DEFAULT 1",
+    """DO $$ DECLARE c text; BEGIN
+         SELECT con.conname INTO c FROM pg_constraint con
+          WHERE con.conrelid = 'sessions'::regclass AND con.contype = 'u'
+            AND (SELECT array_agg(att.attname::text ORDER BY att.attname) FROM pg_attribute att
+                  WHERE att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)) = ARRAY['assessment_id', 'candidate_id'];
+         IF c IS NOT NULL THEN EXECUTE 'ALTER TABLE sessions DROP CONSTRAINT ' || quote_ident(c); END IF;
+       END $$""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_assessment_candidate_attempt ON sessions (assessment_id, candidate_id, attempt)",
 ]
