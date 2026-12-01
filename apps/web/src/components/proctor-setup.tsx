@@ -45,7 +45,16 @@ function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string,
   const [held, setHeld] = useState(0);
   const prev = useRef<Frame | null>(null);
   useEffect(() => { if (video.current) { video.current.srcObject = stream; video.current.play().catch(() => {}); } }, [stream]);
-  useEffect(() => { loadVision().then(() => setState("ready")).catch(() => setState("failed")); }, []);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    // Some company networks hold large downloads open instead of refusing them. Never leave the candidate waiting:
+    // offer the manual photo after 12 s and switch to it at 30 s.
+    let done = false;
+    const t1 = setTimeout(() => { if (!done) setSlow(true); }, 12000);
+    const t2 = setTimeout(() => { if (!done) { done = true; setState("failed"); } }, 30000);
+    loadVision().then(() => { if (!done) { done = true; setState("ready"); } }).catch(() => { if (!done) { done = true; setState("failed"); } });
+    return () => { done = true; clearTimeout(t1); clearTimeout(t2); };
+  }, []);
   const capture = useCallback((m: "automatic" | "manual") => { if (video.current) onDone(snapshot(video.current, 480, 0.75), m); }, [onDone]);
   useEffect(() => {
     if (state !== "ready") return;
@@ -81,7 +90,9 @@ function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string,
       </div>
       <div className="text-sm">
         <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold text-navy">Selfie check</h3><button type="button" className="text-xs font-medium text-teal-700 underline" onClick={() => setGuide(true)}>Selfie guidelines</button></div>
-        {state === "loading" && <p className="text-slate-500">Loading the face check…</p>}
+        {state === "loading" && (<div className="space-y-2"><p className="text-slate-500">Loading the face check…</p>
+          {slow && (<><p className="text-amber-800">This is taking longer than usual; your network may be slowing the download. You can wait, or take the photo yourself and an evaluator will review it.</p>
+            <Button size="sm" variant="secondary" onClick={() => capture("manual")}>Take selfie myself</Button></>)}</div>)}
         {state === "failed" && (<div className="space-y-2"><p className="text-amber-800">The automatic face check could not load on this device. Follow the guidelines and take the photo yourself; an evaluator will review it.</p>
           <Button size="sm" variant="primary" onClick={() => capture("manual")}>Take selfie</Button></div>)}
         {state === "ready" && (
