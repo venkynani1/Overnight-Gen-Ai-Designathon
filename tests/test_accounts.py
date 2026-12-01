@@ -201,3 +201,17 @@ def test_language_check_runs_reference_solutions_through_the_runner(admin):
     got = {l["language"]: l for l in r["languages"]}
     assert got["python"]["passed"] == got["python"]["total"] > 0
     assert got["javascript"]["passed"] == got["javascript"]["total"]
+
+
+def test_sort_key_solutions_get_an_ordering_bug():
+    from forgeiq import mutation
+    code = ('def solve(payload):\n    rank = {"P1": 1, "P2": 2}\n    ordered = sorted(payload["tickets"], key=lambda t: (rank[t["severity"]], t["deadline_s"], t["created_s"], t["id"]))\n'
+            '    return {"order": [t["id"] for t in ordered]}\n')
+    muts = [m for _, r, m in mutation.auto_candidates(code, 5) if r["operator"] == "order_swap"]
+    assert any('-t["created_s"]' in m for m in muts)                       # one criterion reversed
+    assert any('t["created_s"], t["deadline_s"]' in m for m in muts)       # two criteria in the wrong priority
+    js = "function solve(p){ return {order: p.t.sort((a, b) => a.deadline_s - b.deadline_s || a.id.localeCompare(b.id)).map(t => t.id)}; }"
+    jm = [m for _, r, m in mutation.auto_candidates(js, 1, "javascript") if r["operator"] == "order_swap"]
+    assert any("b.deadline_s - a.deadline_s" in m for m in jm) and any("b.id.localeCompare(a.id)" in m for m in jm)
+    cs = 'var o = t.OrderBy(x => (int)x["deadline_s"]).ThenBy(x => (string)x["id"]);'
+    assert any("ThenByDescending" in m for _, r, m in mutation.auto_candidates(cs, 1, "csharp"))

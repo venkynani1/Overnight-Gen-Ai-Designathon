@@ -181,6 +181,12 @@ def _py_auto(source: str) -> list[tuple[str, dict, str]]:
             except SyntaxError:
                 continue
             out.append(("cmp_swap", {"operator": "cmp_swap", "auto": True, "from": frm, "to": to, "site_index": idx, "byte_span": [s, e]}, mutated))
+    for c in _py_key_auto(source, tree) + _order_auto(source, "python"):
+        try:
+            ast.parse(c[2])
+        except SyntaxError:
+            continue
+        out.append(c)
     return out
 
 
@@ -194,10 +200,97 @@ def _js_auto(source: str, language: str = "javascript") -> list[tuple[str, dict,
     return out
 
 
+# ---- Ordering defects: sort keys and comparators -----------------------------------------------------------------
+# Ordering problems are usually solved without a single comparison operator: Python `sorted(..., key=lambda t: (...))`,
+# JavaScript/C comparators `a.x - b.x`, Java `compareTo`/`Integer.compare`, C# `OrderBy(...).ThenBy(...)`. A
+# reversed tie-breaker is the classic bug there, so these operators reverse ONE ordering criterion.
+_PATH = r"(?:\.\w+(?:\([^()]*\))?|\[[^\[\]]+\])+"
+_SUB = re.compile(r"\b([A-Za-z_]\w*)(" + _PATH + r")\s*-\s*([A-Za-z_]\w*)\2(?![\w.\[(])")
+_CMP_CALL = re.compile(r"\b(compare|Compare|cmp|strcmp)\(\s*([A-Za-z_]\w*)(" + _PATH + r")\s*,\s*([A-Za-z_]\w*)\3\s*\)")
+_CMP_METHOD = re.compile(r"\b([A-Za-z_]\w*)(" + _PATH + r")\.(compareTo|localeCompare|CompareTo)\(\s*([A-Za-z_]\w*)\2\s*\)")
+_LINQ = re.compile(r"\.(OrderBy|ThenBy|OrderByDescending|ThenByDescending)\(")
+_JAVA_KEY = re.compile(r"\b(comparingInt|thenComparingInt|comparingLong|thenComparingLong|comparingDouble|thenComparingDouble)\(")
+
+
+def _close(source: str, i: int) -> int:
+    """Index of the parenthesis closing the one opened just before i, or -1."""
+    depth = 1
+    while i < len(source):
+        depth += {"(": 1, ")": -1}.get(source[i], 0)
+        if depth == 0:
+            return i
+        i += 1
+    return -1
+
+
+def _order_auto(source: str, language: str) -> list[tuple[str, dict, str]]:
+    out = []
+    def add(kind, s, e, text):
+        out.append(("order_swap", {"operator": "order_swap", "auto": True, "kind": kind, "byte_span": [s, e], "language": language},
+                    source[:s] + text + source[e:]))
+    for m in _SUB.finditer(source):
+        if m.group(1) != m.group(3):
+            add("comparator_subtraction", m.start(), m.end(), f"{m.group(3)}{m.group(2)} - {m.group(1)}{m.group(2)}")
+    for m in _CMP_CALL.finditer(source):
+        if m.group(2) != m.group(4):
+            add("compare_arguments", m.start(), m.end(), f"{m.group(1)}({m.group(4)}{m.group(3)}, {m.group(2)}{m.group(3)})")
+    for m in _CMP_METHOD.finditer(source):
+        if m.group(1) != m.group(4):
+            add("compare_receiver", m.start(), m.end(), f"{m.group(4)}{m.group(2)}.{m.group(3)}({m.group(1)}{m.group(2)})")
+    if language == "csharp":
+        flip = {"OrderBy": "OrderByDescending", "ThenBy": "ThenByDescending", "OrderByDescending": "OrderBy", "ThenByDescending": "ThenBy"}
+        for m in _LINQ.finditer(source):
+            add("linq_direction", m.start(1), m.end(1), flip[m.group(1)])
+    if language == "java":
+        for m in _JAVA_KEY.finditer(source):
+            end = _close(source, m.end())
+            arrow = source.find("->", m.end(), end if end > 0 else m.end())
+            if end > 0 and arrow > 0:
+                body = source[arrow + 2:end].strip()
+                s = source.index(body, arrow + 2)
+                add("key_direction", s, s + len(body), f"-({body})")
+    return out
+
+
+def _py_key_auto(source: str, tree) -> list[tuple[str, dict, str]]:
+    """Python sort keys: negate one element of a key tuple (a reversed criterion) or swap two neighbouring elements
+    (criteria in the wrong priority). A negated string fails at run time and is discarded by validation."""
+    raw, offs, out = source.encode(), _offsets(source), []
+    span = lambda n: (offs[n.lineno - 1] + n.col_offset, offs[n.end_lineno - 1] + n.end_col_offset)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        for kw in node.keywords:
+            if kw.arg != "key" or not isinstance(kw.value, ast.Lambda):
+                continue
+            body = kw.value.body
+            elts = body.elts if isinstance(body, ast.Tuple) else [body]
+            for i, el in enumerate(elts):
+                s, e = span(el)
+                text = raw[s:e].decode()
+                if isinstance(el, ast.Constant):
+                    continue
+                if isinstance(el, ast.UnaryOp) and isinstance(el.op, ast.USub):
+                    os_, oe = span(el.operand)
+                    new = raw[os_:oe]
+                else:
+                    new = (("-" + text) if isinstance(el, (ast.Name, ast.Subscript, ast.Attribute, ast.Call)) else f"-({text})").encode()
+                out.append(("order_swap", {"operator": "order_swap", "auto": True, "kind": "key_direction", "line": el.lineno,
+                                           "byte_span": [s, e]}, (raw[:s] + new + raw[e:]).decode()))
+            for a, b in zip(elts, elts[1:]):
+                (sa, ea), (sb, eb) = span(a), span(b)
+                if a.end_lineno is None or b.lineno is None:
+                    continue
+                mutated = raw[:sa] + raw[sb:eb] + raw[ea:sb] + raw[sa:ea] + raw[eb:]
+                out.append(("order_swap", {"operator": "order_swap", "auto": True, "kind": "key_priority", "line": a.lineno,
+                                           "byte_span": [sa, eb]}, mutated.decode()))
+    return out
+
+
 def auto_candidates(source: str, seed: int, language: str = "python") -> list[tuple[str, dict, str]]:
     """Deterministic: the same code and seed always give the same ordered list. Off-by-one defects first (they read
     like real bugs), then comparison flips; each group rotated by the seed so different candidates get different bugs."""
-    cands = _py_auto(source) if language == "python" else _js_auto(source, language)
+    cands = _py_auto(source) if language == "python" else _js_auto(source, language) + _order_auto(source, language)
     cands = sorted({c[2]: c for c in cands if c[2] != source}.values(), key=lambda c: (c[0] != "off_by_one", c[1]["byte_span"][0]))
     obo = [c for c in cands if c[0] == "off_by_one"]
     cmp_ = [c for c in cands if c[0] != "off_by_one"]
