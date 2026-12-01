@@ -15,7 +15,9 @@ def test_clean_platform_leaves_three_ready_assessments_and_only_configured_accou
     assert sorted(x["title"] for x in a) == sorted(t for _, t, *_ in CLEAN_ASSESSMENTS)
     assert all(x["sessions"] == 1 and x["status_counts"] == {"READY": 1} and not x["is_synthetic"] and x["prompt_limit"] == 50 for x in a)
     with session_scope() as db:
-        emails = sorted(u.email for u in db.execute(select(m.User)).scalars())
-        assert db.execute(select(func.count()).select_from(m.Session)).scalar_one() == 3
-        assert db.execute(select(func.count()).select_from(m.TokenLedger)).scalar_one() == 0
+        org = db.execute(select(m.Organization).where(m.Organization.name == "ForgeIQ Demo Org")).scalar_one()
+        emails = sorted(u.email for u in db.execute(select(m.User).where(m.User.org_id == org.id, m.User.role != "SUPER_ADMIN")).scalars())
+        mine = select(m.Session.id).join(m.Assessment, m.Assessment.id == m.Session.assessment_id).where(m.Assessment.org_id == org.id)
+        assert db.execute(select(func.count()).select_from(mine.subquery())).scalar_one() == 3
+        assert db.execute(select(func.count()).select_from(m.TokenLedger).where(m.TokenLedger.session_id.in_(mine))).scalar_one() == 0
     assert emails == sorted(["admin@forgeiq.demo", "candidate@forgeiq.demo", "evaluator@forgeiq.demo"])

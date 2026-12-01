@@ -69,6 +69,7 @@ def read_token(db, token: str) -> m.User:
 
 def _set_password(db, u: m.User, pw: str, keep: str | None = None):
     u.password_hash = auth.hash_password(pw)
+    u.must_change_password = False
     q = delete(m.AuthSession).where(m.AuthSession.user_id == u.id)
     if keep:
         q = q.where(m.AuthSession.id != keep)

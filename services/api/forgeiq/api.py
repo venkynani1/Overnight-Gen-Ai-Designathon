@@ -94,6 +94,11 @@ def setup(request: Request):
         with session_scope() as db:
             log = clean_platform(db)
         return {"ok": True, "log": log}
+    if step == "platform":
+        from .seed import make_platform
+        with session_scope() as db:
+            log = make_platform(db, request.query_params.get("email"), request.headers.get("x-super-password"))
+        return {"ok": True, "log": log}
     if step == "curate":
         from .seed import curate_platform
         with session_scope() as db:
@@ -122,9 +127,12 @@ class JoinIn(BaseModel):
     token: str = Field(max_length=200)
 
 
-def _me(ctx: Ctx):
+def _me(ctx: Ctx, db=None):
     u = ctx.user
-    return {"user": {"id": u.id, "email": u.email, "display_name": u.display_name, "role": u.role, "is_synthetic": u.is_synthetic},
+    o = db.get(m.Organization, u.org_id) if db is not None else None
+    org = {"id": o.id, "name": o.name, "status": o.status, "is_platform": o.is_platform} if o else None
+    return {"user": {"id": u.id, "email": u.email, "display_name": u.display_name, "role": u.role, "is_synthetic": u.is_synthetic,
+                     "must_change_password": bool(u.must_change_password)}, "org": org if u.role != "CANDIDATE" else None,
             "csrf_token": ctx.auth.csrf_token, "demo_mode": get_settings().demo_mode, "server_time": utcnow().isoformat()}
 
 
@@ -135,10 +143,14 @@ def login(body: LoginIn, request: Request, response: Response, db=Depends(get_db
     u = db.execute(select(m.User).where(m.User.email == body.email.lower().strip())).scalar_one_or_none()
     if u is None or u.is_synthetic or not auth.verify_password(u.password_hash, body.password):
         raise DomainError(401, "bad_credentials", "Email or password is incorrect.")
+    if u.role in ("ADMIN", "EVALUATOR"):
+        from .billing import org_active
+        if not org_active(db, u.org_id):
+            raise DomainError(403, "company_suspended", "Your company's HexaIQ account is suspended. Contact HexaIQ to restore access.")
     tok, a = auth.create_auth_session(db, u)
     db.commit()
     auth.set_cookie(response, tok)
-    return _me(Ctx(u, a))
+    return _me(Ctx(u, a), db)
 
 
 @app.post("/api/auth/join")
@@ -154,12 +166,12 @@ def join(body: JoinIn, request: Request, response: Response, db=Depends(get_db))
     tok, a = auth.create_auth_session(db, u)
     db.commit()
     auth.set_cookie(response, tok)
-    return {**_me(Ctx(u, a)), "session_id": sess.id}
+    return {**_me(Ctx(u, a), db), "session_id": sess.id}
 
 
 @app.get("/api/auth/me")
-def me(ctx: Ctx = Depends(current)):
-    return _me(ctx)
+def me(ctx: Ctx = Depends(current), db=Depends(get_db)):
+    return _me(ctx, db)
 
 
 @app.post("/api/auth/logout")
@@ -175,7 +187,9 @@ def demo_accounts(db=Depends(get_db)):
     """Only in an explicitly marked demo environment: lists seeded account emails (never passwords)."""
     if not get_settings().demo_mode:
         return {"demo_mode": False, "accounts": []}
-    us = db.execute(select(m.User).where(m.User.is_synthetic.is_(False), m.User.password_hash.is_not(None)).order_by(m.User.role)).scalars()
+    plat = [o.id for o in db.execute(select(m.Organization).where(m.Organization.is_platform.is_(True))).scalars()]
+    us = db.execute(select(m.User).where(m.User.is_synthetic.is_(False), m.User.password_hash.is_not(None), m.User.role.in_(["ADMIN", "CANDIDATE", "EVALUATOR"]),
+                                         m.User.org_id.in_(plat) if plat else True).order_by(m.User.role)).scalars()
     return {"demo_mode": True, "accounts": [{"email": u.email, "role": u.role} for u in us]}
 
 
@@ -277,6 +291,9 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
     sess = service.lock_session(db, sid)
     if sess.status == "READY":
         asm = db.get(m.Assessment, sess.assessment_id)
+        from .billing import org_active
+        if not org_active(db, asm.org_id):
+            raise DomainError(409, "company_suspended", "This assessment is not available at the moment. Contact the company that invited you.")
         if asm.archived_at is not None:
             raise DomainError(409, "archived", "This assessment has been closed by the administrator.")
         if asm.deadline_at is not None and utcnow() > asm.deadline_at:
@@ -614,8 +631,12 @@ def _cv_admin(cv: m.ChallengeVersion) -> dict:
 @app.get("/api/challenges")
 def challenges(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
     out = []
-    for c in db.execute(select(m.Challenge).where(m.Challenge.org_id == ctx.user.org_id).order_by(m.Challenge.created_at)).scalars():
-        out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty,
+    from sqlalchemy import or_ as _or
+    for c in db.execute(select(m.Challenge).where(_or(m.Challenge.org_id == ctx.user.org_id, m.Challenge.shared.is_(True))).order_by(m.Challenge.created_at)).scalars():
+        lib = c.org_id != ctx.user.org_id
+        if lib and not any(v.status == "PUBLISHED" for v in c.versions):
+            continue
+        out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty, "library": lib,
                     "languages": __import__("forgeiq.languages", fromlist=["x"]).supported(c.slug),
                     "versions": [{"id": v.id, "version": v.version, "status": v.status, "language": v.language,
                                   "tests": len(v.tests), "validated": bool((v.validation_report or {}).get("ok"))} for v in c.versions]})
@@ -627,6 +648,14 @@ def _own_cv(db, ctx: Ctx, vid: str) -> m.ChallengeVersion:
     if cv is None or cv.challenge.org_id != ctx.user.org_id:
         raise DomainError(404, "not_found", "Challenge version not found.")
     return cv
+
+
+def _usable_cv(db, ctx: Ctx, vid: str) -> m.ChallengeVersion:
+    """Launchable: the company's own problem, or a published problem from the shared HexaIQ library."""
+    cv = db.get(m.ChallengeVersion, vid)
+    if cv is not None and cv.challenge.org_id != ctx.user.org_id and cv.challenge.shared and cv.status == "PUBLISHED":
+        return cv
+    return _own_cv(db, ctx, vid)
 
 
 @app.get("/api/challenge-versions/{vid}")
@@ -813,7 +842,7 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
     from datetime import datetime
 
     from .extras import add_candidates
-    cv = _own_cv(db, ctx, body.challenge_version_id)
+    cv = _usable_cv(db, ctx, body.challenge_version_id)
     if cv.status != "PUBLISHED":
         raise DomainError(409, "not_published", "Only a published challenge version can be launched.")
     if any(not 0 < t < 1 for t in body.warn_thresholds):
@@ -852,6 +881,8 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
     db.add(a)
     db.flush()
     people = [c.model_dump() for c in body.candidates] + [{"email": e, "name": ""} for e in body.candidate_emails if e.strip()]
+    from .billing import check_quota
+    check_quota(db, db.get(m.Organization, ctx.user.org_id), len(people))
     links = add_candidates(db, ctx, a, people, body.send_email, body.template_id)
     db.commit()
     return {"id": a.id, "mode": mode, "provider": provider, "model": model, "sessions": links,
@@ -1166,3 +1197,6 @@ app.include_router(_calibration_router)
 from .demo import router as _demo_router  # noqa: E402
 
 app.include_router(_demo_router)
+from .billing import router as _billing_router  # noqa: E402
+
+app.include_router(_billing_router)

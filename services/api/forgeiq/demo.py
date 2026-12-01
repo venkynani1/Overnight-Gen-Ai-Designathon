@@ -86,4 +86,4 @@ def return_from_demo(body: ReturnIn, request: Request, response: Response, db=De
     tok, a = auth.create_auth_session(db, u)
     db.commit()
     auth.set_cookie(response, tok)
-    return _me(Ctx(u, a))
+    return _me(Ctx(u, a), db)

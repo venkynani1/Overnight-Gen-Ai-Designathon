@@ -42,7 +42,7 @@ def enum_check(col: str, e) -> CheckConstraint:
 
 
 class Role(str, enum.Enum):
-    ADMIN = "ADMIN"; CANDIDATE = "CANDIDATE"; EVALUATOR = "EVALUATOR"
+    ADMIN = "ADMIN"; CANDIDATE = "CANDIDATE"; EVALUATOR = "EVALUATOR"; SUPER_ADMIN = "SUPER_ADMIN"
 
 
 class Stage(str, enum.Enum):
@@ -92,9 +92,19 @@ class CardStatus(str, enum.Enum):
 
 
 class Organization(Base):
+    """A customer company (tenant). The platform owner's own organisation has is_platform=True."""
     __tablename__ = "organizations"
     id: Mapped[str] = pk()
     name: Mapped[str] = mapped_column(String(200), unique=True)
+    status: Mapped[str] = mapped_column(String(12), default="ACTIVE", server_default="ACTIVE")       # ACTIVE | SUSPENDED
+    is_platform: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    contact_name: Mapped[str | None] = mapped_column(String(200))
+    contact_email: Mapped[str | None] = mapped_column(String(200))
+    billing_address: Mapped[str | None] = mapped_column(Text)
+    gstin: Mapped[str | None] = mapped_column(String(20))
+    plan: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime | None] = ts(default=now)
 
 
 class User(Base):
@@ -106,6 +116,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(16))
     password_hash: Mapped[str | None] = mapped_column(String(300))
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = ts(default=now)
 
@@ -136,6 +147,7 @@ class Challenge(Base):
     slug: Mapped[str] = mapped_column(String(100), unique=True)
     title: Mapped[str] = mapped_column(String(200))
     difficulty: Mapped[str] = mapped_column(String(20), default="medium")
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")   # HexaIQ library problem, usable by every company
     created_at: Mapped[datetime] = ts(default=now)
     versions: Mapped[list["ChallengeVersion"]] = relationship(back_populates="challenge", order_by="ChallengeVersion.version")
 
@@ -582,3 +594,27 @@ class RateBucket(Base):
     key: Mapped[str] = mapped_column(String(200), primary_key=True)
     window_start: Mapped[int] = mapped_column(Integer, primary_key=True)
     count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Invoice(Base):
+    """A monthly bill for one company. Lines, totals and the plan are frozen when the invoice is generated."""
+    __tablename__ = "invoices"
+    __table_args__ = (UniqueConstraint("number"),)
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id", index=True)
+    number: Mapped[str] = mapped_column(String(40))
+    period: Mapped[str] = mapped_column(String(7))                       # YYYY-MM
+    status: Mapped[str] = mapped_column(String(10), default="DRAFT")     # DRAFT | ISSUED | PAID | VOID
+    currency: Mapped[str] = mapped_column(String(8), default="INR")
+    plan: Mapped[dict] = mapped_column(J, default=dict)
+    usage: Mapped[dict] = mapped_column(J, default=dict)
+    lines: Mapped[list] = mapped_column(J, default=list)
+    subtotal: Mapped[float] = mapped_column(Float, default=0.0)
+    tax: Mapped[float] = mapped_column(Float, default=0.0)
+    total: Mapped[float] = mapped_column(Float, default=0.0)
+    created_by: Mapped[str | None] = fk("users.id")
+    created_at: Mapped[datetime] = ts(default=now)
+    issued_at: Mapped[datetime | None] = ts()
+    due_at: Mapped[datetime | None] = ts()
+    paid_at: Mapped[datetime | None] = ts()
+    payment_ref: Mapped[str | None] = mapped_column(String(120))

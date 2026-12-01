@@ -296,7 +296,11 @@ def clean_platform(db) -> list[str]:
     org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one()
     log.append(f"removed {purge_assessments(db, org.id)} assessments with all their attempts")
     keep = {s.seed_admin_email.lower(), s.seed_candidate_email.lower()} | ({s.seed_evaluator_email.lower()} if s.enable_evaluator_role else set())
-    old = [u for u in db.execute(select(m.User)).scalars() if u.email not in keep]
+    # Only the platform's own demonstration accounts: customer companies, their people and the super admin are never touched.
+    # A candidate who still has attempts with another company is kept.
+    with_sessions = {r[0] for r in db.execute(select(m.Session.candidate_id)).all()}
+    old = [u for u in db.execute(select(m.User).where(m.User.org_id == org.id)).scalars()
+           if u.email not in keep and u.role != "SUPER_ADMIN" and u.id not in with_sessions]
     for u in old:
         db.execute(text("DELETE FROM auth_sessions WHERE user_id = :u"), {"u": u.id})
         db.execute(text("UPDATE assessments SET created_by = NULL WHERE created_by = :u"), {"u": u.id})
@@ -399,4 +403,32 @@ def curate_platform(db, keep_prefixes=("Prime Number",)) -> list[str]:
         db.flush()
         add_candidates(db, SimpleNamespace(user=admin), a, [{"email": demo.email, "name": demo.display_name}], False, None)
         log.append(f"created '{title}' ({diff}, {mode}) and assigned {demo.email}")
+    return log
+
+
+def make_platform(db, super_email: str | None, super_password: str | None) -> list[str]:
+    """Mark the platform owner's organisation, share its problems as the HexaIQ library for every company, and create
+    (or reset) the super admin. Idempotent. The password arrives in a header and is never logged or returned."""
+    from . import auth
+    s = get_settings()
+    admin = db.execute(select(m.User).where(m.User.email == s.seed_admin_email.lower())).scalar_one_or_none()
+    org = db.get(m.Organization, admin.org_id) if admin else db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one()
+    org.is_platform, org.status = True, "ACTIVE"
+    n = 0
+    for c in db.execute(select(m.Challenge).where(m.Challenge.org_id == org.id)).scalars():
+        if not c.shared:
+            c.shared, n = True, n + 1
+    log = [f"platform organisation: {org.name}", f"{n} problems added to the shared HexaIQ library"]
+    if super_email:
+        email = super_email.lower().strip()
+        if not super_password or len(super_password) < 10:
+            return log + ["super admin NOT created: a password of at least 10 characters is required"]
+        u = db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none()
+        if u is not None and u.role != "SUPER_ADMIN":
+            return log + [f"super admin NOT created: {email} already belongs to a {u.role} account"]
+        if u is None:
+            u = m.User(org_id=org.id, email=email, display_name="HexaIQ Super Admin", role="SUPER_ADMIN")
+            db.add(u)
+        u.password_hash, u.must_change_password = auth.hash_password(super_password), False
+        log.append(f"super admin ready: {email}")
     return log

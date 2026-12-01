@@ -98,9 +98,13 @@ def current(request: Request, db=Depends(get_db)) -> Ctx:
 
 
 def role(*roles: str):
-    def dep(ctx: Ctx = Depends(current)) -> Ctx:
+    def dep(ctx: Ctx = Depends(current), db=Depends(get_db)) -> Ctx:
         if ctx.user.role not in roles:
             raise DomainError(403, "forbidden", "You do not have access to this resource.")
+        if ctx.user.role in ("ADMIN", "EVALUATOR"):
+            org = db.get(m.Organization, ctx.user.org_id)
+            if org is not None and org.status == "SUSPENDED":
+                raise DomainError(403, "company_suspended", "Your company's HexaIQ account is suspended. Contact HexaIQ to restore access.")
         return ctx
     return dep
 

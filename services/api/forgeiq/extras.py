@@ -82,8 +82,8 @@ def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_ema
             u = m.User(org_id=ctx.user.org_id, email=email, display_name=(p.get("name") or email.split("@")[0])[:200], role="CANDIDATE")
             db.add(u)
             db.flush()
-        elif u.role != "CANDIDATE" or u.org_id != ctx.user.org_id:
-            raise DomainError(422, "bad_candidate", f"{email} is not a candidate account in this organization.")
+        elif u.role != "CANDIDATE":   # a candidate may be invited by several companies; staff accounts cannot be candidates
+            raise DomainError(422, "bad_candidate", f"{email} is a staff account and cannot be invited as a candidate.")
         # Inviting someone again: an attempt that has not finished gets a fresh link (no duplicate attempt);
         # once every earlier attempt has finished, a new attempt is created. Earlier attempts and scores are kept.
         prior = list(db.execute(select(m.Session).where(m.Session.assessment_id == asm.id, m.Session.candidate_id == u.id)
@@ -138,6 +138,8 @@ def add_more(aid: str, body: PeopleIn, ctx: Ctx = Depends(role("ADMIN")), db=Dep
         if "@" not in email or len(email) > 200:
             raise DomainError(422, "bad_email", f"'{email[:60]}' is not a valid email address.")
         people.append({"email": email, "name": str(c.get("name", ""))[:200]})
+    from .billing import check_quota
+    check_quota(db, db.get(m.Organization, ctx.user.org_id), len(people))
     links = add_candidates(db, ctx, a, people, body.send_email, body.template_id)
     db.commit()
     return {"sessions": links}
@@ -226,7 +228,7 @@ def delete(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
 def preview(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     """Exactly what a candidate is given: statement, starter code and PUBLIC tests only."""
     cv = db.get(m.ChallengeVersion, vid)
-    if cv is None or cv.challenge.org_id != ctx.user.org_id:
+    if cv is None or (cv.challenge.org_id != ctx.user.org_id and not (cv.challenge.shared and cv.status == "PUBLISHED")):
         raise DomainError(404, "not_found", "Challenge version not found.")
     return {"title": cv.challenge.title, "version": cv.version, "status": cv.status, "language": cv.language, "statement_md": cv.statement_md,
             "starter_code": cv.starter_code, "time_limit_s": cv.time_limit_s,
