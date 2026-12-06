@@ -12,6 +12,7 @@ import difflib
 import hashlib
 import json
 import re
+import uuid
 
 from . import models as m
 from .db import session_scope
@@ -68,7 +69,7 @@ def propose(session_id: str, source: str, language: str, statement: str, report:
             return []
         user = (f"<problem>\n{statement.strip()}\n</problem>\n\n<language>{LABELS.get(language, language)}</language>\n\n"
                 f"<working_solution>\n{source}\n</working_solution>\n\nReturn the JSON object now.")
-        req = m.ModelRequest(session_id=session_id, idempotency_key=f"debugprep:{hashlib.sha256((session_id + user).encode()).hexdigest()[:24]}",
+        req = m.ModelRequest(session_id=session_id, idempotency_key=f"debugprep:{hashlib.sha256((session_id + user).encode()).hexdigest()[:24]}:{uuid.uuid4().hex[:12]}",
                              purpose="DEBUG_PREP", provider=sess.provider, model=model, state="STREAMING", settings={"max_tokens": 4000})
         db.add(req)
         db.flush()
