@@ -554,7 +554,7 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
                 f"DELETE FROM review_actions WHERE session_id IN {S}"] + [
                 f"DELETE FROM {t} WHERE session_id IN {S}" for t in ("scorecards", "token_ledger", "model_requests", "execution_runs", "mutation_events",
                                                                        "integrity_events", "session_events", "prompt_messages", "code_snapshots",
-                                                                       "context_snapshots", "join_tokens", "invitations", "proctor_snapshots")] + [
+                                                                       "context_snapshots", "join_tokens", "invitations", "proctor_snapshots", "share_links")] + [
                 "DELETE FROM sessions WHERE assessment_id = ANY(:a)", "DELETE FROM invitations WHERE assessment_id = ANY(:a)",
                 "DELETE FROM assessments WHERE id = ANY(:a)"]:
         db.execute(text(sql), p)

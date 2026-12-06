@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     email_from: str = ""
     company_name: str = "Hexaware Technologies"
+    # Staff sign-in with Google or Microsoft (OpenID Connect). A provider appears only when its client id and secret are set.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    microsoft_client_id: str = ""
+    microsoft_client_secret: str = ""
+    microsoft_tenant: str = "organizations"
     setup_token: str = ""          # enables POST /api/setup (one-time schema + seed on hosted deployments)
     tasks_eager: bool = False
     check_quota: int = 20

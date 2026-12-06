@@ -46,7 +46,8 @@ STATEMENTS = [
                   WHERE att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)) = ARRAY['assessment_id', 'candidate_id'];
          IF c IS NOT NULL THEN EXECUTE 'ALTER TABLE sessions DROP CONSTRAINT ' || quote_ident(c); END IF;
        END $$""",
-    "CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_assessment_candidate_attempt ON sessions (assessment_id, candidate_id, attempt)",
+    # (The old one-row-per-attempt index is no longer created: multi-problem attempts have one row per problem, and
+    #  re-creating it here would fail on any database that has one. uq_sessions_attempt_problem below replaces it.)
     # Companies (tenants), the super admin and billing
     "ALTER TABLE users DROP CONSTRAINT IF EXISTS ck_role_enum",
     "ALTER TABLE users ADD CONSTRAINT ck_role_enum CHECK (role IN ('ADMIN','CANDIDATE','EVALUATOR','SUPER_ADMIN'))",
@@ -80,4 +81,9 @@ STATEMENTS = [
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS scoring JSONB",
     # Invitation unsubscribe list (hashed addresses only)
     "CREATE TABLE IF NOT EXISTS email_optouts (email_hash VARCHAR(64) PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    # Question bank, hiring decisions
+    "ALTER TABLE challenges ADD COLUMN IF NOT EXISTS role VARCHAR(60)",
+    "ALTER TABLE challenges ADD COLUMN IF NOT EXISTS level VARCHAR(20)",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS decision VARCHAR(16)",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ",
 ]

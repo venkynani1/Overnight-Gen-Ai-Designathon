@@ -140,7 +140,7 @@ class JoinToken(Base):
     used_at: Mapped[datetime | None] = ts()
 
 
-class Challenge(Base):
+class Challenge(Base):  # noqa: D101
     __tablename__ = "challenges"
     id: Mapped[str] = pk()
     org_id: Mapped[str] = fk("organizations.id", index=True)
@@ -150,6 +150,8 @@ class Challenge(Base):
     shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")   # HexaIQ library problem, usable by every company
     created_at: Mapped[datetime] = ts(default=now)
     versions: Mapped[list["ChallengeVersion"]] = relationship(back_populates="challenge", order_by="ChallengeVersion.version")
+    role: Mapped[str | None] = mapped_column(String(60))      # question bank: e.g. Backend, Data, Full-stack
+    level: Mapped[str | None] = mapped_column(String(20))     # question bank: junior | mid | senior
 
 
 class ChallengeVersion(Base):
@@ -262,6 +264,8 @@ class Session(Base):
     problem_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     problem_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     scoring: Mapped[dict | None] = mapped_column(J)     # the assessment's scoring, fixed when the attempt is created
+    decision: Mapped[str | None] = mapped_column(String(16))   # hiring outcome set by the company: SHORTLISTED | HIRED | REJECTED | ON_HOLD
+    decided_at: Mapped[datetime | None] = ts()
     challenge_version_id: Mapped[str] = fk("challenge_versions.id")
     stage: Mapped[str] = mapped_column(String(8), default=Stage.BUILD.value)
     status: Mapped[str] = mapped_column(String(20), default=Lifecycle.READY.value)
@@ -634,3 +638,70 @@ class Invoice(Base):
     due_at: Mapped[datetime | None] = ts()
     paid_at: Mapped[datetime | None] = ts()
     payment_ref: Mapped[str | None] = mapped_column(String(120))
+
+
+class AuditEvent(Base):
+    """Who did what in a company's HexaIQ: staff sign-ins and every change they make. Request bodies are never stored."""
+    __tablename__ = "audit_events"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    actor_id: Mapped[str | None] = mapped_column(String(32))
+    actor_email: Mapped[str | None] = mapped_column(String(200))
+    actor_role: Mapped[str | None] = mapped_column(String(20))
+    action: Mapped[str] = mapped_column(String(120))
+    target: Mapped[dict] = mapped_column(J, default=dict)
+    status_code: Mapped[int] = mapped_column(Integer, default=200)
+    ip_hash: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class DataRequest(Base):
+    """A candidate's request to receive or erase their data, and what was done. The address is kept masked and hashed."""
+    __tablename__ = "data_requests"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = mapped_column(String(32), index=True)
+    email_masked: Mapped[str] = mapped_column(String(200))
+    email_hash: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(10))              # EXPORT | ERASE
+    status: Mapped[str] = mapped_column(String(12), default="DONE")
+    result: Mapped[dict] = mapped_column(J, default=dict)
+    note: Mapped[str | None] = mapped_column(Text)
+    handled_by: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class WebhookDelivery(Base):
+    """One attempt to deliver an event to a company's webhook, with the true outcome."""
+    __tablename__ = "webhook_deliveries"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = mapped_column(String(32), index=True)
+    event: Mapped[str] = mapped_column(String(60))
+    url: Mapped[str] = mapped_column(String(500))
+    ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class ShareLink(Base):
+    """A read-only link to one candidate's scorecard, for people outside HexaIQ (for example in an ATS)."""
+    __tablename__ = "share_links"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = mapped_column(String(32), index=True)
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = ts()
+    revoked_at: Mapped[datetime | None] = ts()
+    created_by: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class StatusProbe(Base):
+    """One health check of every component, used for the public status page and uptime figures."""
+    __tablename__ = "status_probes"
+    id: Mapped[str] = pk()
+    ok: Mapped[bool] = mapped_column(Boolean)
+    components: Mapped[dict] = mapped_column(J, default=dict)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = ts(default=now, index=True)

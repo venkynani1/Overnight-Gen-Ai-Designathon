@@ -5,15 +5,34 @@ import { Download, FileSpreadsheet } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { api, score, when } from "@/lib/api";
+import { api, ApiError, score, when } from "@/lib/api";
 import { Shell, StatusBadge } from "@/components/shell";
-import { Alert, Badge, Button, Card, Spinner, Stagger, Stat, inputCls } from "@/components/ui";
+import { Alert, Badge, Button, Card, Spinner, Stagger, Stat, inputCls, toast } from "@/components/ui";
 
 async function download(path: string, name: string, onErr: (m: string) => void) {
   const res = await fetch(`/api${path}`, { credentials: "include" });
   if (!res.ok) { onErr("The download failed. Please try again."); return; }
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+}
+
+function Similarity({ aid }: { aid: string }) {
+  const [on, setOn] = useState(false);
+  const q = useQuery({ queryKey: ["similarity", aid], queryFn: () => api(`/assessments/${aid}/similarity`), enabled: on });
+  return (
+    <Card className="mt-4 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-100">Similarity check</h3>
+        <p className="text-sm text-slate-400">Finds candidates on the same problem whose own prompts or final code are unusually alike. Evidence for a reviewer; it never changes a score.</p></div>
+        <Button size="sm" onClick={() => (on ? q.refetch() : setOn(true))} busy={q.isFetching}>{on ? "Check again" : "Run similarity check"}</Button></div>
+      {q.data && (q.data.pairs.length === 0 ? <p className="mt-3 text-sm text-slate-300">No unusual similarity among {q.data.compared} pair(s) compared.</p> : (
+        <div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="py-2">Candidates</th><th>Problem</th><th className="text-right">Prompts alike</th><th className="text-right">Code alike</th><th className="px-2">Level</th><th>Shared wording</th></tr></thead>
+          <tbody>{q.data.pairs.map((p: any, i: number) => (
+            <tr key={i} className="border-b border-slate-900 align-top"><td className="py-2"><Link className="text-teal-200 underline" href={`/review/session/${p.a.session_id}`}>{p.a.candidate}</Link> and <Link className="text-teal-200 underline" href={`/review/session/${p.b.session_id}`}>{p.b.candidate}</Link></td>
+              <td>{p.problem}</td><td className="text-right tabular-nums">{Math.round(p.prompt_similarity * 100)}%</td><td className="text-right tabular-nums">{Math.round(p.code_similarity * 100)}%</td>
+              <td className="px-2"><Badge tone={p.level === "high" ? "red" : "amber"}>{p.level === "high" ? "high" : "review"}</Badge></td><td className="max-w-[28ch] text-xs text-slate-400">{p.shared_phrase ? `“${p.shared_phrase}…”` : "—"}</td></tr>))}</tbody></table>
+          <p className="mt-2 text-xs text-slate-400">{q.data.method}</p></div>))}
+    </Card>
+  );
 }
 
 function Detail({ aid }: { aid: string }) {
@@ -40,8 +59,8 @@ function Detail({ aid }: { aid: string }) {
         <Stat key={k as string} label={k as string} value={v as any} />))}</Stagger>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500">
-          <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt quality</th><th className="text-right">Improvement</th><th className="text-right">Build tests</th><th className="text-right">Debug tests</th><th className="text-right">Total /100</th><th className="px-2">Result</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{d.rows.length === 0 ? <tr><td colSpan={9} className="p-6 text-center text-slate-500">No candidates yet. Invite them from the Invitations section.</td></tr> : d.rows.map((r: any) => (
+          <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt quality</th><th className="text-right">Improvement</th><th className="text-right">Build tests</th><th className="text-right">Debug tests</th><th className="text-right">Total /100</th><th className="px-2">Result</th><th className="px-2">Decision</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>{d.rows.length === 0 ? <tr><td colSpan={10} className="p-6 text-center text-slate-500">No candidates yet. Invite them from the Invitations section.</td></tr> : d.rows.map((r: any) => (
             <tr key={r.session_id} className="border-b border-slate-900">
               <td className="p-2.5"><div className="font-medium">{r.candidate}{r.attempt > 1 && <span className="ml-1.5 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">Attempt {r.attempt}</span>}</div>{r.email && <div className="text-xs text-slate-500">{r.email}</div>}{r.problem_count > 1 && <div className="text-xs font-medium text-teal-200">Problem {r.problem_index + 1} of {r.problem_count} · {r.problem_title}</div>}</td>
               <td><StatusBadge s={r.status} /></td>
@@ -49,10 +68,16 @@ function Detail({ aid }: { aid: string }) {
               <td className="text-right font-semibold tabular-nums">{score(r.total)}</td>
               <td className="px-2">{r.total === null ? <span className="text-xs text-slate-500">not finished</span> : <Badge tone={r.total >= d.pass_mark ? "teal" : "red"}>{r.total >= d.pass_mark ? "pass" : "below"}</Badge>}
                 {r.review_status === "REVIEW_REQUIRED" && <div className="text-[11px] text-amber-300">prompt marks to confirm</div>}</td>
-              <td className="pr-2 text-right">{r.total !== null && <Link className="text-teal-200 underline" href={`/review/session/${r.session_id}`}>Scorecard</Link>}</td>
+              <td className="px-2"><select aria-label={`Hiring decision for ${r.candidate}`} className={inputCls + " h-8 w-[8.5rem] py-0 text-xs"} value={r.decision || ""} disabled={d.is_synthetic}
+                onChange={async (e) => { try { await api(`/sessions/${r.session_id}/decision`, { method: "PATCH", body: { decision: e.target.value || null } }); q.refetch(); toast("Decision saved."); } catch (x) { toast((x as ApiError).message); } }}>
+                <option value="">Not decided</option><option value="SHORTLISTED">Shortlisted</option><option value="HIRED">Hired</option><option value="ON_HOLD">On hold</option><option value="REJECTED">Rejected</option></select></td>
+              <td className="pr-2 text-right"><span className="inline-flex items-center gap-2">{r.total !== null && <Link className="text-teal-200 underline" href={`/review/session/${r.session_id}`}>Scorecard</Link>}
+                {r.total !== null && !d.is_synthetic && <button className="text-xs text-slate-300 underline underline-offset-2" onClick={async () => {
+                  try { const l = await api(`/sessions/${r.session_id}/share`, { body: { days: 14 } }); await navigator.clipboard?.writeText(l.url).catch(() => {}); toast(`Read-only link copied (valid 14 days): ${l.url}`); } catch (x) { toast((x as ApiError).message); } }}>Share</button>}</span></td>
             </tr>))}</tbody></table>
       </Card>
-      <p className="mt-2 text-xs text-slate-500">Open a scorecard to see the evidence behind each mark and to confirm or adjust the prompt marks.</p>
+      <p className="mt-2 text-xs text-slate-500">Open a scorecard to see the evidence behind each mark and to confirm or adjust the prompt marks. “Share” copies a read-only link to the scorecard for people outside HexaIQ.</p>
+      {!d.is_synthetic && <Similarity aid={aid} />}
     </div>
   );
 }

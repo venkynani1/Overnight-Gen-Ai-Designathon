@@ -92,3 +92,116 @@ def purge_now_and_then(db) -> None:
 @router.post("/api/admin/privacy/purge")
 def run_purge(ctx: Ctx = Depends(role("SUPER_ADMIN")), db=Depends(get_db)):
     return purge(db)
+
+
+# ------------------------------------------------------------------ candidate data requests (access and erasure)
+
+class DataRequestIn(BaseModel):
+    email: str = Field(min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    kind: str = Field(pattern="^(export|erase)$")
+    note: str = Field(default="", max_length=1000)
+
+
+def _mask(email: str) -> str:
+    local, _, dom = email.partition("@")
+    return (local[:1] + "•••" + local[-1:] if len(local) > 2 else local[:1] + "•••") + "@" + dom
+
+
+def _candidate_sessions(db, org_id: str, email: str) -> tuple[m.User | None, list[m.Session]]:
+    u = db.execute(select(m.User).where(m.User.email == email.strip().lower())).scalar_one_or_none()
+    if u is None or u.role != "CANDIDATE":
+        return u, []
+    ss = db.execute(select(m.Session).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
+                    .where(m.Session.candidate_id == u.id, m.Assessment.org_id == org_id).order_by(m.Session.created_at)).scalars().all()
+    return u, list(ss)
+
+
+def export_candidate(db, org_id: str, email: str) -> dict:
+    """Everything this company holds about one candidate, as a portable document."""
+    u, ss = _candidate_sessions(db, org_id, email)
+    if not ss:
+        return {"candidate": None, "attempts": []}
+    out = []
+    for s in ss:
+        a = db.get(m.Assessment, s.assessment_id)
+        cv = db.get(m.ChallengeVersion, s.challenge_version_id)
+        prompts = db.execute(select(m.PromptMessage).where(m.PromptMessage.session_id == s.id).order_by(m.PromptMessage.ordinal)).scalars().all()
+        snaps = db.execute(select(m.CodeSnapshot).where(m.CodeSnapshot.session_id == s.id).order_by(m.CodeSnapshot.revision)).scalars().all()
+        events = db.execute(select(m.SessionEvent).where(m.SessionEvent.session_id == s.id).order_by(m.SessionEvent.seq)).scalars().all()
+        card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == s.id, m.Scorecard.is_current)).scalar_one_or_none()
+        stills = db.execute(select(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == s.id)).scalars().all()
+        out.append({
+            "assessment": a.title, "problem": cv.challenge.title, "attempt": s.attempt, "status": s.status, "stage": s.stage,
+            "language": s.language, "started_at": s.started_at.isoformat() if s.started_at else None,
+            "submitted_at": s.submitted_at.isoformat() if s.submitted_at else None, "decision": s.decision,
+            "prompts": [{"role": p.role, "stage": p.stage, "kind": p.kind, "text": p.text, "at": p.created_at.isoformat()} for p in prompts],
+            "code_versions": [{"revision": c.revision, "code": c.content, "origin": c.origin, "stage": c.stage, "at": c.created_at.isoformat()} for c in snaps],
+            "events": [{"type": e.type, "at": e.created_at.isoformat()} for e in events],
+            "score": None if card is None else {"total": round(card.total, 2), "status": card.status,
+                                                "criteria": [{"component": c.component, "dimension": c.dimension, "points": round(c.points, 2),
+                                                              "max": round(c.max_points, 2), "rationale": c.rationale} for c in card.criteria]},
+            "identity_photo_held": bool(s.identity_photo), "camera_stills_held": len(stills),
+        })
+    return {"candidate": {"name": u.display_name, "email": u.email}, "attempts": out,
+            "note": "Camera stills and identity photos are not included in this file; their number is listed per attempt and they can be shown on request."}
+
+
+def erase_candidate(db, org_id: str, email: str) -> dict:
+    """Delete every record this company holds about one candidate: attempts, prompts, code, runs, scores, events,
+    stills, invitations and links. The person's sign-in account is removed too unless another company also invited them."""
+    u, ss = _candidate_sessions(db, org_id, email)
+    if not ss:
+        return {"attempts_deleted": 0, "account_deleted": False}
+    from .db import Base
+    ids = {"sessions": {s.id for s in ss}}
+    tables = Base.metadata.sorted_tables
+    keyless = []   # child tables without an id column: deleted by their link
+    # walk parent → child: collect every row that hangs off these sessions, then delete children first
+    for t in tables:
+        if t.name == "sessions":
+            continue
+        for fk in t.foreign_keys:
+            parent = fk.column.table.name
+            if parent in ids and ids[parent]:
+                if "id" not in t.c:
+                    keyless.append((t, fk.parent, parent))
+                    continue
+                rows = db.execute(select(t.c.id).where(fk.parent.in_(ids[parent]))).scalars().all()
+                if rows:
+                    ids.setdefault(t.name, set()).update(rows)
+    for t, col, parent in keyless:
+        db.execute(delete(t).where(col.in_(ids[parent])))
+    for t in reversed(tables):
+        if t.name in ids and ids[t.name]:
+            db.execute(delete(t).where(t.c.id.in_(ids[t.name])))
+    others = db.execute(select(m.Session.id).where(m.Session.candidate_id == u.id)).first()
+    account = False
+    if others is None:
+        db.execute(delete(m.AuthSession).where(m.AuthSession.user_id == u.id))
+        db.delete(u)
+        account = True
+    return {"attempts_deleted": len(ids["sessions"]), "records_deleted": sum(len(v) for v in ids.values()), "account_deleted": account}
+
+
+@router.post("/api/admin/privacy/requests")
+def data_request(body: DataRequestIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    email = body.email.strip().lower()
+    if body.kind == "export":
+        data = export_candidate(db, ctx.user.org_id, email)
+        result = {"attempts": len(data["attempts"])}
+    else:
+        data = None
+        result = erase_candidate(db, ctx.user.org_id, email)
+    req = m.DataRequest(org_id=ctx.user.org_id, email_masked=_mask(email), email_hash=mailer.email_hash(email), kind=body.kind.upper(),
+                        status="DONE" if (result.get("attempts") or result.get("attempts_deleted")) else "NO_DATA",
+                        result=result, note=body.note or None, handled_by=ctx.user.email)
+    db.add(req)
+    db.commit()
+    return {"id": req.id, "status": req.status, "result": result, "data": data}
+
+
+@router.get("/api/admin/privacy/requests")
+def data_requests(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    rows = db.execute(select(m.DataRequest).where(m.DataRequest.org_id == ctx.user.org_id).order_by(m.DataRequest.created_at.desc())).scalars().all()
+    return [{"id": r.id, "email": r.email_masked, "kind": r.kind, "status": r.status, "result": r.result, "note": r.note,
+             "by": r.handled_by, "at": r.created_at.isoformat()} for r in rows]

@@ -21,7 +21,12 @@ function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState(params.get("join") || "");
-  const [err, setErr] = useState<string | null>(null);
+  const SSO_ERR: Record<string, string> = { no_account: "That Google or Microsoft account is not a HexaIQ staff account. Sign in with your email and password, or ask your administrator.",
+    state: "The sign-in took too long or was interrupted. Please try again.", suspended: "Your company's HexaIQ account is suspended. Contact HexaIQ to restore access.",
+    not_configured: "Single sign-on is not set up for HexaIQ yet.", email: "Your provider did not share a verified email address.", token: "The sign-in provider refused the request. Please try again.", provider: "The sign-in provider could not be reached. Please try again." };
+  const [err, setErr] = useState<string | null>(params.get("sso_error") ? SSO_ERR[params.get("sso_error") as string] || "Single sign-on failed." : null);
+  const [sso, setSso] = useState<{ id: string; label: string }[]>([]);
+  useEffect(() => { api<{ id: string; label: string }[]>("/auth/sso/providers").then(setSso).catch(() => {}); }, []);
   const [busy, setBusy] = useState<"login" | "join" | null>(null);
   const [staff, setStaff] = useState(false);
   useEffect(() => { qc.removeQueries({ queryKey: ["me"] }); }, [qc]);
@@ -78,6 +83,9 @@ function Login() {
                   <Field label="Email"><input className={inputCls + " h-11"} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" placeholder="you@hexaware.com" /></Field>
                   <Field label="Password"><input className={inputCls + " h-11"} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></Field>
                   <Button variant="primary" size="lg" type="submit" busy={busy === "login"} className="w-full">Sign in</Button><p className="mt-3 text-center text-xs leading-relaxed text-slate-400">By continuing you agree to the <Link className="text-slate-200 underline underline-offset-2" href="/terms">terms of service</Link> and confirm you have read the <Link className="text-slate-200 underline underline-offset-2" href="/privacy">privacy policy</Link>.</p>
+                  {sso.length > 0 && (<div className="space-y-2"><div className="flex items-center gap-3 text-xs text-slate-400"><span className="h-px flex-1 bg-slate-800" />or<span className="h-px flex-1 bg-slate-800" /></div>
+                    {sso.map((p) => <a key={p.id} href={`/api/auth/sso/${p.id}/start`} className="flex h-11 w-full items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-sm font-medium text-slate-100 transition hover:border-slate-500">Continue with {p.label}</a>)}
+                    <p className="text-center text-xs text-slate-400">For company staff. Candidates use their invitation link.</p></div>)}
                   <p className="text-center text-sm"><Link href="/forgot-password" className="text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white">Forgot password?</Link></p>
                 </form>
               ) : (

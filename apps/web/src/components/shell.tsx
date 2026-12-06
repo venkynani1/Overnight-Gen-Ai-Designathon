@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X } from "lucide-react";
+import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -24,10 +24,12 @@ export function useMe(roles?: string[]) {
 
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; hint?: string };
 const NAV: Record<string, NavItem[]> = {
-  SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/invoices", label: "Invoices", icon: FileText }],
+  SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/invoices", label: "Invoices", icon: FileText }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
   ADMIN: [{ href: "/admin", label: "Overview", icon: LayoutDashboard }, { href: "/admin/assessments", label: "Assessments", icon: ClipboardList },
     { href: "/admin/challenges", label: "Problems", icon: BookOpen }, { href: "/admin/builder", label: "Build with AI", icon: Wand2, hint: "new" }, { href: "/admin/invitations", label: "Invitations", icon: Mail },
-    { href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/admin/ai", label: "AI & Cost", icon: Gauge }, { href: "/admin/billing", label: "Plan & billing", icon: CreditCard }],
+    { href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/admin/analytics", label: "Analytics", icon: LineChart },
+    { href: "/admin/integrations", label: "Integrations", icon: Plug }, { href: "/admin/ai", label: "AI & Cost", icon: Gauge }, { href: "/admin/billing", label: "Plan & billing", icon: CreditCard },
+    { href: "/admin/privacy", label: "Data requests", icon: ShieldCheck }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
   EVALUATOR: [{ href: "/admin/results", label: "Results", icon: BarChart3 }],
   CANDIDATE: [{ href: "/candidate", label: "My assessments", icon: ClipboardList }],
 };

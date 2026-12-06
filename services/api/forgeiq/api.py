@@ -142,12 +142,19 @@ def login(body: LoginIn, request: Request, response: Response, db=Depends(get_db
     auth.rate_limit(db, f"login-email:{body.email.lower()}", 10, 300)
     u = db.execute(select(m.User).where(m.User.email == body.email.lower().strip())).scalar_one_or_none()
     if u is None or u.is_synthetic or not auth.verify_password(u.password_hash, body.password):
+        if u is not None and u.role in ("ADMIN", "EVALUATOR", "SUPER_ADMIN"):
+            from .audit import record
+            record(db, u, "Failed sign-in (wrong password)", request, status=401)
+            db.commit()
         raise DomainError(401, "bad_credentials", "Email or password is incorrect.")
     if u.role in ("ADMIN", "EVALUATOR"):
         from .billing import org_active
         if not org_active(db, u.org_id):
             raise DomainError(403, "company_suspended", "Your company's HexaIQ account is suspended. Contact HexaIQ to restore access.")
     tok, a = auth.create_auth_session(db, u)
+    if u.role in ("ADMIN", "EVALUATOR", "SUPER_ADMIN"):
+        from .audit import record
+        record(db, u, "Signed in with password", request)
     db.commit()
     auth.set_cookie(response, tok)
     return _me(Ctx(u, a), db)
@@ -775,7 +782,7 @@ def challenges(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db
         lib = c.org_id != ctx.user.org_id
         if lib and not any(v.status == "PUBLISHED" for v in c.versions):
             continue
-        out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty, "library": lib,
+        out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty, "library": lib, "role": c.role, "level": c.level,
                     "languages": __import__("forgeiq.languages", fromlist=["x"]).supported(c.slug),
                     "versions": [{"id": v.id, "version": v.version, "status": v.status, "language": v.language,
                                   "tests": len(v.tests), "validated": bool((v.validation_report or {}).get("ok"))} for v in c.versions]})
@@ -1080,7 +1087,7 @@ def _session_row(db, s: m.Session) -> dict:
     return {"session_id": s.id, "candidate": u.display_name, "email": u.email, "attempt": s.attempt, "is_synthetic": s.mode == "SYNTHETIC",
             "group_id": s.group_id, "problem_index": s.problem_index, "problem_count": s.problem_count,
             "problem_title": db.get(m.ChallengeVersion, s.challenge_version_id).challenge.title,
-            "mode": s.mode, "stage": s.stage, "status": s.status, "debug_state": s.debug_state,
+            "mode": s.mode, "stage": s.stage, "status": s.status, "debug_state": s.debug_state, "decision": s.decision,
             "scores": {k: (round(v, 2) if v is not None else None) for k, v in comp.items()},
             "total": round(card.total, 2) if card else None, "review_status": card.status if card else None,
             "correctness": round((comp["TEST_CASES"] or 0) + (comp["DEBUG_TEST_CASES"] or 0), 2) if card else None,
@@ -1397,3 +1404,14 @@ from .builder import router as _builder_router  # noqa: E402
 app.include_router(_builder_router)
 from .privacy import router as _privacy_router  # noqa: E402
 app.include_router(_privacy_router)
+from .status import router as _status_router  # noqa: E402
+app.include_router(_status_router)
+from .sso import router as _sso_router  # noqa: E402
+app.include_router(_sso_router)
+from .integrations import router as _integrations_router  # noqa: E402
+app.include_router(_integrations_router)
+from .insights import router as _insights_router  # noqa: E402
+app.include_router(_insights_router)
+from .audit import middleware as _audit_mw, router as _audit_router  # noqa: E402
+app.include_router(_audit_router)
+app.middleware("http")(_audit_mw)

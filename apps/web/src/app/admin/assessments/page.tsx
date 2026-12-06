@@ -45,7 +45,7 @@ export default function Assessments() {
   const older = (f ? [f.vid, ...f.more] : []).filter((id) => id && !latest.some((p) => p.v.id === id)).map((id) => {
     for (const c of ch.data || []) { const v = c.versions.find((x: any) => x.id === id); if (v) return { c, v, old: true }; } return null; }).filter(Boolean) as { c: any; v: any; old?: boolean }[];
   const problems: { c: any; v: any; old?: boolean }[] = [...latest, ...older];
-  const label = (p: { c: any; v: any; old?: boolean }) => `${p.c.title} — ${p.c.difficulty}${p.old ? ` (version ${p.v.version}, a newer version exists)` : ""}`;
+  const label = (p: { c: any; v: any; old?: boolean }) => `${p.c.title} — ${p.c.difficulty}${p.c.role ? ` · ${p.c.role}` : ""}${p.c.level ? ` · ${p.c.level}` : ""}${p.old ? ` (version ${p.v.version}, a newer version exists)` : ""}`;
   const setF = setF0;
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
   const [upload, setUpload] = useState<any>(null); const [uploading, setUploading] = useState(false);

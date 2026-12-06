@@ -487,3 +487,8 @@ def finalize(session_id: str):
         card = build_scorecard(db, sess)
         sess.status = "REVIEW_REQUIRED" if card.status == "REVIEW_REQUIRED" else "COMPLETED"
         emit(db, session_id, "score.ready", {"scorecard_id": card.id, "status": card.status})
+        from .integrations import fire, scored_payload
+        _hook = (db.get(m.Assessment, sess.assessment_id).org_id, scored_payload(db, sess, card))
+    # after the score is committed: tell the company's other systems (never blocks or fails the scoring)
+    with session_scope() as db:
+        fire(db, _hook[0], "attempt.scored", _hook[1])

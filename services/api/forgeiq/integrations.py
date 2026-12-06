@@ -1,0 +1,223 @@
+"""Integrations: signed webhooks for applicant-tracking systems and other tools, and read-only share links for scorecards.
+
+Webhook events: attempt.scored, candidate.decision, test. Each POST carries the JSON body, an `X-HexaIQ-Event` header and
+`X-HexaIQ-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw body with the company's webhook secret."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import secrets
+import socket
+from datetime import timedelta
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from . import models as m
+from .auth import Ctx, hash_token, role
+from .config import get_settings
+from .db import get_db
+from .service import DomainError, utcnow
+
+router = APIRouter()
+EVENTS = ("attempt.scored", "candidate.decision")
+
+
+def _settings(db, org_id: str) -> m.OrgSettings:
+    s = db.get(m.OrgSettings, org_id)
+    if s is None:
+        s = m.OrgSettings(org_id=org_id, data={})
+        db.add(s)
+        db.flush()
+    return s
+
+
+def _safe_url(url: str) -> None:
+    """Refuse addresses inside private networks, so a webhook cannot be used to reach internal services."""
+    u = urlparse(url)
+    local_dev = get_settings().public_url.startswith("http://localhost")
+    if u.scheme != "https" and not (local_dev and u.scheme == "http"):
+        raise DomainError(422, "bad_url", "Use an https:// address.")
+    if not u.hostname:
+        raise DomainError(422, "bad_url", "That is not a valid address.")
+    if local_dev:
+        return
+    try:
+        addrs = {ai[4][0] for ai in socket.getaddrinfo(u.hostname, u.port or 443)}
+    except OSError:
+        raise DomainError(422, "bad_url", "That address could not be found.")
+    for ip in addrs:
+        a = ipaddress.ip_address(ip)
+        if a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast:
+            raise DomainError(422, "bad_url", "Addresses inside private networks are not allowed.")
+
+
+def _http_post(url: str, content: bytes, headers: dict):
+    return httpx.post(url, content=content, timeout=6, headers=headers)
+
+
+def sign(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def deliver(db, org_id: str, event: str, data: dict, hook: dict) -> m.WebhookDelivery:
+    payload = {"event": event, "sent_at": utcnow().isoformat(), "data": data}
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    d = m.WebhookDelivery(org_id=org_id, event=event, url=hook["url"], payload=payload)
+    try:
+        r = _http_post(hook["url"], body, {"content-type": "application/json", "user-agent": "HexaIQ-Webhooks/1",
+                                           "x-hexaiq-event": event, "x-hexaiq-signature": sign(hook["secret"], body)})
+        d.status_code, d.ok = r.status_code, 200 <= r.status_code < 300
+        d.error = None if d.ok else f"The receiver answered HTTP {r.status_code}."
+    except httpx.HTTPError as e:
+        d.ok, d.error = False, f"{type(e).__name__}: could not reach the address."
+    db.add(d)
+    return d
+
+
+def fire(db, org_id: str, event: str, data: dict) -> None:
+    """Send an event if the company has a webhook for it. Never raises: the action that caused it has already happened."""
+    try:
+        hook = (_settings(db, org_id).data or {}).get("webhook") or {}
+        if hook.get("enabled") and hook.get("url") and event in (hook.get("events") or EVENTS):
+            deliver(db, org_id, event, data, hook)
+            db.commit()
+    except Exception:
+        db.rollback()
+
+
+def scored_payload(db, sess: m.Session, card: m.Scorecard) -> dict:
+    a = db.get(m.Assessment, sess.assessment_id)
+    u = db.get(m.User, sess.candidate_id)
+    parts: dict = {}
+    for c in card.criteria:
+        p = parts.setdefault(c.component.lower(), {"points": 0.0, "max": 0.0})
+        p["points"] += c.points
+        p["max"] += c.max_points
+    return {"session_id": sess.id, "assessment": {"id": a.id, "title": a.title}, "candidate": {"name": u.display_name, "email": u.email},
+            "attempt": sess.attempt, "problem_index": sess.problem_index, "problem_count": sess.problem_count,
+            "total": round(card.total, 2), "pass_mark": a.pass_mark, "passed": card.total >= a.pass_mark, "review_status": card.status,
+            "parts": {k: {"points": round(v["points"], 2), "max": round(v["max"], 2)} for k, v in parts.items()}}
+
+
+class WebhookIn(BaseModel):
+    url: str = Field(default="", max_length=500)
+    enabled: bool = False
+    events: list[str] = Field(default_factory=lambda: list(EVENTS))
+    rotate_secret: bool = False
+
+
+def _hook_view(hook: dict) -> dict:
+    return {"url": hook.get("url", ""), "enabled": bool(hook.get("enabled")), "events": hook.get("events") or list(EVENTS),
+            "secret": hook.get("secret", ""), "available_events": list(EVENTS)}
+
+
+@router.get("/api/admin/integrations/webhook")
+def get_webhook(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    st = _settings(db, ctx.user.org_id)
+    hook = (st.data or {}).get("webhook") or {}
+    if not hook.get("secret"):
+        hook = {**hook, "secret": "whsec_" + secrets.token_urlsafe(24)}
+        st.data = {**(st.data or {}), "webhook": hook}
+        db.commit()
+    rows = db.execute(select(m.WebhookDelivery).where(m.WebhookDelivery.org_id == ctx.user.org_id)
+                      .order_by(m.WebhookDelivery.created_at.desc()).limit(25)).scalars().all()
+    return {**_hook_view(hook), "deliveries": [{"id": d.id, "event": d.event, "ok": d.ok, "status_code": d.status_code, "error": d.error,
+                                                "at": d.created_at.isoformat()} for d in rows]}
+
+
+@router.put("/api/admin/integrations/webhook")
+def put_webhook(body: WebhookIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    if body.url:
+        _safe_url(body.url)
+    if body.enabled and not body.url:
+        raise DomainError(422, "bad_url", "Enter the address to send events to.")
+    if any(e not in EVENTS for e in body.events):
+        raise DomainError(422, "bad_event", f"Events: {', '.join(EVENTS)}.")
+    st = _settings(db, ctx.user.org_id)
+    old = (st.data or {}).get("webhook") or {}
+    secret = "whsec_" + secrets.token_urlsafe(24) if body.rotate_secret or not old.get("secret") else old["secret"]
+    hook = {"url": body.url.strip(), "enabled": body.enabled, "events": list(dict.fromkeys(body.events)), "secret": secret}
+    st.data = {**(st.data or {}), "webhook": hook}
+    db.commit()
+    return _hook_view(hook)
+
+
+@router.post("/api/admin/integrations/webhook/test")
+def test_webhook(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    hook = (_settings(db, ctx.user.org_id).data or {}).get("webhook") or {}
+    if not hook.get("url"):
+        raise DomainError(409, "no_webhook", "Save a webhook address first.")
+    _safe_url(hook["url"])
+    d = deliver(db, ctx.user.org_id, "test", {"message": "Test event from HexaIQ. If you can read this, the webhook works."}, hook)
+    db.commit()
+    return {"ok": d.ok, "status_code": d.status_code, "error": d.error}
+
+
+# ------------------------------------------------------------------ share links
+
+class ShareIn(BaseModel):
+    days: int = Field(default=14, ge=1, le=90)
+
+
+def _own_session(db, ctx: Ctx, sid: str) -> m.Session:
+    s = db.get(m.Session, sid)
+    if s is None or db.get(m.Assessment, s.assessment_id).org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Attempt not found.")
+    return s
+
+
+@router.post("/api/sessions/{sid}/share")
+def create_share(sid: str, body: ShareIn, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    s = _own_session(db, ctx, sid)
+    tok = secrets.token_urlsafe(24)
+    link = m.ShareLink(org_id=ctx.user.org_id, session_id=s.id, token_hash=hash_token(tok), expires_at=utcnow() + timedelta(days=body.days),
+                       created_by=ctx.user.id)
+    db.add(link)
+    db.commit()
+    return {"id": link.id, "url": f"{get_settings().public_url}/share/{tok}", "expires_at": link.expires_at.isoformat()}
+
+
+@router.get("/api/sessions/{sid}/share-links")
+def list_shares(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    s = _own_session(db, ctx, sid)
+    rows = db.execute(select(m.ShareLink).where(m.ShareLink.session_id == s.id).order_by(m.ShareLink.created_at.desc())).scalars().all()
+    return [{"id": r.id, "expires_at": r.expires_at.isoformat(), "revoked": r.revoked_at is not None, "created_at": r.created_at.isoformat()} for r in rows]
+
+
+@router.delete("/api/share-links/{lid}")
+def revoke_share(lid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    r = db.get(m.ShareLink, lid)
+    if r is None or r.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Link not found.")
+    r.revoked_at = utcnow()
+    db.commit()
+    return {"id": r.id, "revoked": True}
+
+
+@router.get("/api/share/{token}")
+def view_share(token: str, db=Depends(get_db)):
+    """Public, read-only: the scorecard and how each mark was reached. No email address, prompts text, code or camera images."""
+    r = db.execute(select(m.ShareLink).where(m.ShareLink.token_hash == hash_token(token))).scalar_one_or_none()
+    if r is None or r.revoked_at is not None or r.expires_at < utcnow():
+        raise DomainError(404, "link_expired", "This link has expired or was withdrawn. Ask the company for a new one.")
+    s = db.get(m.Session, r.session_id)
+    a = db.get(m.Assessment, s.assessment_id)
+    org = db.get(m.Organization, a.org_id)
+    group = db.execute(select(m.Session).where(m.Session.group_id == s.group_id).order_by(m.Session.problem_index)).scalars().all() if s.group_id else [s]
+    problems = []
+    for x in group:
+        card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == x.id, m.Scorecard.is_current)).scalar_one_or_none()
+        problems.append({"title": db.get(m.ChallengeVersion, x.challenge_version_id).challenge.title, "status": x.status,
+                         "total": round(card.total, 2) if card else None, "review_status": card.status if card else None,
+                         "criteria": [] if card is None else [{"component": c.component, "dimension": c.dimension, "points": round(c.points, 2),
+                                                               "max": round(c.max_points, 2), "rationale": c.rationale} for c in card.criteria]})
+    totals = [p["total"] for p in problems if p["total"] is not None]
+    return {"company": org.name if org and not org.is_platform else "HexaIQ", "assessment": a.title,
+            "candidate": db.get(m.User, s.candidate_id).display_name, "pass_mark": a.pass_mark, "decision": s.decision,
+            "total": round(sum(totals) / len(totals), 2) if totals else None, "problems": problems, "expires_at": r.expires_at.isoformat()}

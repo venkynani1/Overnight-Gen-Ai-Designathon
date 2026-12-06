@@ -1,0 +1,18 @@
+# Records an uptime check for the public status page every 30 minutes (https://hexaiq-assess.vercel.app/status).
+# The endpoint checks the website, database and code runner itself and stores at most one record per 5 minutes;
+# it never starts a paid sandbox or AI request. A failed check fails this run, so GitHub emails the repository owner.
+name: Uptime check
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check HexaIQ
+        run: |
+          body=$(curl -fsS --max-time 60 https://hexaiq-assess.vercel.app/api/status)
+          echo "$body" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['overall'], d['uptime']); sys.exit(0 if d['overall']=='operational' else 1)"

@@ -1,0 +1,64 @@
+"use client";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { api, ApiError, when } from "@/lib/api";
+import { Shell } from "@/components/shell";
+import { Alert, Badge, Button, Card, Field, Spinner, inputCls, toast } from "@/components/ui";
+
+const LABEL: Record<string, string> = { "attempt.scored": "An attempt is scored", "candidate.decision": "A hiring decision is recorded" };
+
+export default function Integrations() {
+  const q = useQuery({ queryKey: ["webhook"], queryFn: () => api("/admin/integrations/webhook") });
+  const [f, setF] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { if (q.data && !f) setF({ url: q.data.url, enabled: q.data.enabled, events: q.data.events }); }, [q.data, f]);
+  const save = async (rotate = false) => {
+    setBusy(rotate ? "rotate" : "save"); setErr(null);
+    try { await api("/admin/integrations/webhook", { method: "PUT", body: { ...f, rotate_secret: rotate } }); await q.refetch(); toast(rotate ? "New signing secret created." : "Webhook saved."); }
+    catch (e) { setErr((e as ApiError).message); } finally { setBusy(null); }
+  };
+  const test = async () => { setBusy("test"); setErr(null); try { const r = await api("/admin/integrations/webhook/test", { body: {} }); await q.refetch(); r.ok ? toast("Test event delivered.") : setErr(r.error); } catch (e) { setErr((e as ApiError).message); } finally { setBusy(null); } };
+  return (
+    <Shell roles={["ADMIN"]} title="Integrations">
+      {!q.data || !f ? <Spinner /> : (
+        <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+          <Card className="p-5">
+            <h2 className="font-semibold text-slate-50">Webhook</h2>
+            <p className="mt-1 text-sm text-slate-400">HexaIQ sends a signed POST request to your address when these things happen. Use it to update an applicant-tracking system such as Greenhouse, Lever or Zoho Recruit (directly, or through Zapier or Make).</p>
+            <div className="mt-4 space-y-3">
+              <Field label="Address (https)"><input className={inputCls} value={f.url} placeholder="https://hooks.example.com/hexaiq" onChange={(e) => setF({ ...f, url: e.target.value })} /></Field>
+              <fieldset><legend className="mb-1.5 text-sm font-medium text-slate-300">Send when</legend>{q.data.available_events.map((ev: string) => (
+                <label key={ev} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.events.includes(ev)} onChange={(e) => setF({ ...f, events: e.target.checked ? [...f.events, ev] : f.events.filter((x: string) => x !== ev) })} />{LABEL[ev] || ev}</label>))}</fieldset>
+              <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />Webhook on</label>
+              {err && <Alert tone="error">{err}</Alert>}
+              <div className="flex flex-wrap gap-2"><Button variant="primary" busy={busy === "save"} onClick={() => save()}>Save</Button><Button busy={busy === "test"} onClick={test}>Send a test event</Button></div>
+            </div>
+            <div className="mt-5 rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm">
+              <div className="font-medium text-slate-200">Signing secret</div>
+              <code className="mt-1 block break-all font-mono text-xs text-slate-300">{q.data.secret}</code>
+              <p className="mt-2 text-xs text-slate-400">Each request has an <code>X-HexaIQ-Signature: sha256=…</code> header: the HMAC-SHA256 of the raw body with this secret. Check it before trusting the data.</p>
+              <Button size="sm" className="mt-2" busy={busy === "rotate"} onClick={() => save(true)}>Create a new secret</Button>
+            </div>
+          </Card>
+          <div className="space-y-4">
+            <Card className="p-5">
+              <h2 className="font-semibold text-slate-50">Recent deliveries</h2>
+              {q.data.deliveries.length === 0 ? <p className="mt-2 text-sm text-slate-400">Nothing sent yet.</p> : (
+                <ul className="mt-2 divide-y divide-slate-800 text-sm">{q.data.deliveries.map((d: any) => (
+                  <li key={d.id} className="flex items-center justify-between gap-2 py-2"><span><span className="font-mono text-xs">{d.event}</span><span className="block text-xs text-slate-400">{when(d.at)}{d.error ? ` · ${d.error}` : ""}</span></span>
+                    <Badge tone={d.ok ? "teal" : "red"}>{d.ok ? `delivered ${d.status_code}` : "failed"}</Badge></li>))}</ul>)}
+            </Card>
+            <Card className="p-5 text-sm text-slate-300">
+              <h2 className="font-semibold text-slate-50">Other ways to connect</h2>
+              <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                <li><b>Share a scorecard:</b> in Results, “Share” copies a read-only link (valid 14 days, can be withdrawn) to paste into a candidate&apos;s ATS profile.</li>
+                <li><b>Spreadsheets:</b> Results offers the score sheet and full report as Excel files.</li>
+                <li><b>Single sign-on:</b> staff can sign in with Google or Microsoft once HexaIQ is given your OAuth client details.</li>
+              </ul>
+            </Card>
+          </div>
+        </div>)}
+    </Shell>
+  );
+}
