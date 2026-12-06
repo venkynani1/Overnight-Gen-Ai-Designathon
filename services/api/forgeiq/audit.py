@@ -16,7 +16,7 @@ from .db import get_db, session_scope
 
 router = APIRouter()
 STAFF = {"ADMIN", "EVALUATOR", "SUPER_ADMIN"}
-SKIP = ("/api/auth/me", "/api/builder/chat", "/api/email/opt-out", "/api/status")
+SKIP = ("/api/auth/me", "/api/builder/chat", "/api/email/opt-out", "/api/status", "/api/contact")
 
 # Readable names for the common actions; anything else is shown as its method and route.
 LABELS = {
@@ -46,6 +46,8 @@ LABELS = {
     "PUT /api/email-templates/{tid}": "Edited an email template",
     "DELETE /api/email-templates/{tid}": "Deleted an email template",
     "POST /api/auth/logout": "Signed out",
+    "PATCH /api/super/leads/{lid}": "Updated an enquiry",
+    "POST /api/super/companies": "Created a company",
     "POST /api/auth/change-password": "Changed their password",
 }
 

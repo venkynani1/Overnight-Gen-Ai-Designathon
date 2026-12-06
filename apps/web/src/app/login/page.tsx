@@ -45,7 +45,7 @@ function Login() {
   return (
     <div className="app-canvas relative grid min-h-full lg:grid-cols-[1.1fr_1fr]">
       <div className="hex-lattice lattice-fade pointer-events-none absolute inset-0 opacity-[0.07]" aria-hidden />
-      <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-slate-800/80 p-12 lg:flex">
+      <aside className="theme-dark relative hidden flex-col justify-between overflow-hidden border-r border-slate-800/80 bg-[#060a1f] p-12 lg:flex">
         <FilamentField className="pointer-events-none absolute inset-0 h-full w-full opacity-70 [mask-image:linear-gradient(90deg,black_40%,transparent_95%)]" density={0.8} tilt={-0.3} centre={0.42} />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-ink/30 to-ink/70" aria-hidden />
         <Link href="/" className="relative w-fit"><Logo light /></Link>
@@ -86,6 +86,7 @@ function Login() {
                   {sso.length > 0 && (<div className="space-y-2"><div className="flex items-center gap-3 text-xs text-slate-400"><span className="h-px flex-1 bg-slate-800" />or<span className="h-px flex-1 bg-slate-800" /></div>
                     {sso.map((p) => <a key={p.id} href={`/api/auth/sso/${p.id}/start`} className="flex h-11 w-full items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-sm font-medium text-slate-100 transition hover:border-slate-500">Continue with {p.label}</a>)}
                     <p className="text-center text-xs text-slate-400">For company staff. Candidates use their invitation link.</p></div>)}
+                  <p className="text-center text-sm text-slate-400">New to HexaIQ? <Link href="/contact?topic=sales" className="font-medium text-teal-300 underline underline-offset-4">Book a demo</Link></p>
                   <p className="text-center text-sm"><Link href="/forgot-password" className="text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white">Forgot password?</Link></p>
                 </form>
               ) : (

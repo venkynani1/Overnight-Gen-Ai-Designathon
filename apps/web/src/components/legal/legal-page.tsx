@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Logo } from "@/components/brand";
 import { BUSINESS } from "@/lib/business";
 
-export const LEGAL_LINKS = [["/privacy", "Privacy policy"], ["/terms", "Terms of service"], ["/cookies", "Cookie policy"], ["/dpa", "Data processing"], ["/subprocessors", "Sub-processors"], ["/status", "Status"]] as const;
+export const LEGAL_LINKS = [["/contact", "Contact"], ["/privacy", "Privacy policy"], ["/terms", "Terms of service"], ["/cookies", "Cookie policy"], ["/dpa", "Data processing"], ["/subprocessors", "Sub-processors"], ["/status", "Status"]] as const;
 
 export function LegalPage({ title, intro, sections }: { title: string; intro: React.ReactNode; sections: { id: string; h: string; body: React.ReactNode }[] }) {
   return (

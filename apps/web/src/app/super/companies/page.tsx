@@ -10,8 +10,10 @@ import { DEFAULT_PLAN, MODEL_LABEL, MonthPicker, Plan, PlanEditor, planSummary, 
 import { Shell } from "@/components/shell";
 import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Spinner } from "@/components/ui";
 
-function NewCompany({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (r: any) => void }) {
+function NewCompany({ open, onClose, onCreated, lead }: { open: boolean; onClose: () => void; onCreated: (r: any) => void; lead?: any }) {
   const [f, setF] = useState({ name: "", contact_name: "", contact_email: "", gstin: "", billing_address: "", admin_name: "", admin_email: "", send_email: false });
+  // Opened from a sales enquiry: prefill the company and its first admin from what the person wrote.
+  useEffect(() => { if (lead) setF((x) => ({ ...x, name: lead.company || "", contact_name: lead.name, contact_email: lead.email, admin_name: lead.name, admin_email: lead.email })); }, [lead]);
   const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const [made, setMade] = useState<any>(null);
@@ -19,7 +21,7 @@ function NewCompany({ open, onClose, onCreated }: { open: boolean; onClose: () =
   const close = () => { setMade(null); setErr(null); setF({ name: "", contact_name: "", contact_email: "", gstin: "", billing_address: "", admin_name: "", admin_email: "", send_email: false }); setPlan(DEFAULT_PLAN); onClose(); };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
-    try { const r = await api("/super/companies", { body: { ...f, plan } }); setMade(r); onCreated(r); }
+    try { const r = await api("/super/companies", { body: { ...f, plan, ...(lead ? { lead_id: lead.id } : {}) } }); setMade(r); onCreated(r); }
     catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
   };
   return (
@@ -54,12 +56,14 @@ function Companies() {
   const [month, setMonth] = useState(thisMonth());
   const [open, setOpen] = useState(false);
   const qc = useQueryClient();
-  useEffect(() => { if (params.get("new")) setOpen(true); }, [params]);
+  const leadId = params.get("lead");
+  const lq = useQuery({ queryKey: ["lead", leadId], queryFn: () => api("/super/leads?kind=SALES").then((r: any) => r.leads.find((x: any) => x.id === leadId) || null), enabled: !!leadId });
+  useEffect(() => { if (params.get("new") || (leadId && lq.data)) setOpen(true); }, [params, leadId, lq.data]);
   const q = useQuery({ queryKey: ["super-companies", month], queryFn: () => api(`/super/companies?month=${month}`) });
   return (
     <Shell roles={["SUPER_ADMIN"]} title="Companies" actions={<><MonthPicker value={month} onChange={setMonth} />
       <Button variant="primary" onClick={() => setOpen(true)}><Building2 className="h-4 w-4" aria-hidden />New company</Button></>}>
-      <NewCompany open={open} onClose={() => setOpen(false)} onCreated={() => qc.invalidateQueries({ queryKey: ["super-companies"] })} />
+      <NewCompany open={open} lead={lq.data || undefined} onClose={() => setOpen(false)} onCreated={() => { qc.invalidateQueries({ queryKey: ["super-companies"] }); qc.invalidateQueries({ queryKey: ["leads"] }); }} />
       {!q.data ? <Spinner /> : (
         <Card className="overflow-x-auto">
           <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500">

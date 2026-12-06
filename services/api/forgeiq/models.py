@@ -705,3 +705,24 @@ class StatusProbe(Base):
     components: Mapped[dict] = mapped_column(J, default=dict)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = ts(default=now, index=True)
+
+
+class Lead(Base):
+    """A message from the contact form: a sales enquiry, support request, partnership or privacy request.
+    The platform owner works each one through a simple pipeline; a won sales enquiry becomes a company account."""
+    __tablename__ = "leads"
+    id: Mapped[str] = pk()
+    ref: Mapped[str] = mapped_column(String(16), unique=True)          # shown to the person, e.g. HXQ-7K3Q9P
+    kind: Mapped[str] = mapped_column(String(12))                       # SALES | SUPPORT | PARTNERSHIP | PRIVACY
+    status: Mapped[str] = mapped_column(String(16), default="NEW")      # NEW | CONTACTED | DEMO | PILOT | WON | LOST | RESOLVED
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(200))
+    company: Mapped[str | None] = mapped_column(String(200))
+    phone: Mapped[str | None] = mapped_column(String(40))
+    team_size: Mapped[str | None] = mapped_column(String(20))
+    message: Mapped[str] = mapped_column(Text)
+    org_id: Mapped[str | None] = mapped_column(String(32), index=True)  # the customer it came from, or the company it became
+    user_id: Mapped[str | None] = mapped_column(String(32))
+    notes: Mapped[list] = mapped_column(J, default=list)
+    created_at: Mapped[datetime] = ts(default=now)
+    updated_at: Mapped[datetime] = ts(default=now)

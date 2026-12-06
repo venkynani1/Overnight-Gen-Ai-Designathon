@@ -198,6 +198,7 @@ class CompanyIn(BaseModel):
     admin_name: str = Field(min_length=2, max_length=200)
     admin_email: str = Field(min_length=5, max_length=200)
     send_email: bool = False
+    lead_id: str | None = Field(default=None, max_length=32)   # the sales enquiry this company came from
 
 
 class CompanyPatch(BaseModel):
@@ -284,6 +285,8 @@ def create_company(body: CompanyIn, ctx: Ctx = Depends(role("SUPER_ADMIN")), db=
     db.add(o)
     db.flush()
     admin = _new_staff(db, o, body.admin_name, body.admin_email, "ADMIN", body.send_email)
+    from .leads import mark_won
+    mark_won(db, body.lead_id, o, ctx.user.email)
     db.commit()
     return {"company": _company_view(db, o), "admin": admin}
 

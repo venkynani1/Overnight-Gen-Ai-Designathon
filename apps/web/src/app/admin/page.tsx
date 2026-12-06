@@ -32,7 +32,7 @@ function Funnel({ s }: { s: any }) {
           <li key={label} className="min-w-0">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-[13px] font-medium text-slate-400">{label}</span>
-              {prev ? <span className="text-xs tabular-nums text-slate-500">{Math.round((100 * (n || 0)) / Math.max(1, prev))}% of {steps[i - 1][0].toLowerCase()}</span> : null}
+              {prev ? <span className="text-xs tabular-nums text-slate-400">{Math.round((100 * (n || 0)) / Math.max(1, prev))}% of {steps[i - 1][0].toLowerCase()}</span> : null}
             </div>
             <div className="mt-1 font-[family-name:var(--font-display)] text-4xl font-semibold tracking-[-0.03em] text-white tabular-nums">{n ?? 0}</div>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">

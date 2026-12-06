@@ -43,7 +43,7 @@ export function CodeEditor({ value, onChange, readOnly, fontSize, onLargePaste, 
   if (failed) {
     return <div className="h-full w-full" {...guard}><textarea aria-label="Code editor (plain mode)" spellCheck={false} readOnly={readOnly} value={value} onChange={(e) => onChange(e.target.value)}
       onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.length > 200) onLargePaste?.(t.length, t.split("\n").length); }}
-      className={"h-full w-full resize-none bg-[#0a1029] p-3 font-mono text-slate-100 outline-none" + (locked && readOnly ? " select-none" : "")} style={{ fontSize }} /></div>;
+      className={"h-full w-full resize-none bg-slate-950 p-3 font-mono text-slate-100 outline-none" + (locked && readOnly ? " select-none" : "")} style={{ fontSize }} /></div>;
   }
   return (
     <div className="h-full w-full" {...guard}><Editor height="100%" language={language} path={path} theme={theme === "light" ? "hexaiq-day" : "hexaiq-night"}

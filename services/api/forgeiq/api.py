@@ -1404,6 +1404,8 @@ from .builder import router as _builder_router  # noqa: E402
 app.include_router(_builder_router)
 from .privacy import router as _privacy_router  # noqa: E402
 app.include_router(_privacy_router)
+from .leads import router as _leads_router  # noqa: E402
+app.include_router(_leads_router)
 from .status import router as _status_router  # noqa: E402
 app.include_router(_status_router)
 from .sso import router as _sso_router  # noqa: E402

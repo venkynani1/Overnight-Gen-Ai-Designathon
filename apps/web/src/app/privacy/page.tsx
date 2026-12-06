@@ -21,6 +21,7 @@ export default function Privacy() {
           <li><b>Only when the company turns on proctoring and you agree on the consent screen:</b> whether the tab and full screen stay in use; camera and microphone presence checks, which run on your own device; still camera images taken from time to time or when a possible issue is detected (for example a second person or a phone in view); and, if identity confirmation is on, one photo and the name you type at the start. Video and audio are never recorded.</li>
         </UL>
         <p><b>If you are company staff</b>: your name, work email, role, a protected (hashed) password, sign-in sessions, a log of the changes you make (the action and the record, not what you typed), and for billing the company&apos;s name, contact, address, GSTIN and invoices. If you sign in with Google or Microsoft, we receive only your email address from them.</p>
+        <p><b>If you contact us</b> through the contact form or in-app support: your name, email, company, optional phone number and team size, and your message, used only to reply and, for sales enquiries, to set up your company account.</p>
         <p><b>Technical data</b>: one sign-in cookie (see the <Link className="text-[#3346c8] underline" href="/cookies">cookie policy</Link>). To limit sign-in abuse we keep a short-lived counter keyed by a one-way hash of your IP address; the address itself is not stored by HexaIQ. Our hosting provider keeps standard request logs.</p>
         <p>We do not use advertising, analytics or tracking tools, and we do not collect data we do not need for the purposes below.</p>
       </> },
@@ -48,6 +49,7 @@ export default function Privacy() {
         <li>Proctoring still images and identity photos are deleted automatically 90 days after an attempt ends (or the shorter period the company sets).</li>
         <li>Other assessment records are kept while the company keeps the assessment, so it can review and compare results. A company can erase everything it holds about a candidate at any time, for example when the candidate asks.</li>
         <li>Expired sign-in sessions are removed automatically. Billing records are kept as long as tax law requires.</li>
+        <li>Contact-form messages are kept while we handle them and for up to two years after, unless you ask us to delete them sooner.</li>
       </UL> },
       { id: "rights", h: "Your rights", body: <>
         <p>Depending on where you live (for example under India&apos;s Digital Personal Data Protection Act, 2023, or the GDPR), you can ask to see, correct or delete your personal data, withdraw consent you gave, and raise a complaint. If you withdraw consent during a proctored assessment (for example by turning the camera off), the company is told and, depending on its settings, the attempt is flagged or submitted.</p>

@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText } from "lucide-react";
+import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -24,13 +24,13 @@ export function useMe(roles?: string[]) {
 
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; hint?: string };
 const NAV: Record<string, NavItem[]> = {
-  SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/invoices", label: "Invoices", icon: FileText }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
+  SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/invoices", label: "Invoices", icon: FileText }, { href: "/super/leads", label: "Enquiries", icon: Inbox }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
   ADMIN: [{ href: "/admin", label: "Overview", icon: LayoutDashboard }, { href: "/admin/assessments", label: "Assessments", icon: ClipboardList },
     { href: "/admin/challenges", label: "Problems", icon: BookOpen }, { href: "/admin/builder", label: "Build with AI", icon: Wand2, hint: "new" }, { href: "/admin/invitations", label: "Invitations", icon: Mail },
     { href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/admin/analytics", label: "Analytics", icon: LineChart },
     { href: "/admin/integrations", label: "Integrations", icon: Plug }, { href: "/admin/ai", label: "AI & Cost", icon: Gauge }, { href: "/admin/billing", label: "Plan & billing", icon: CreditCard },
-    { href: "/admin/privacy", label: "Data requests", icon: ShieldCheck }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
-  EVALUATOR: [{ href: "/admin/results", label: "Results", icon: BarChart3 }],
+    { href: "/admin/privacy", label: "Data requests", icon: ShieldCheck }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }, { href: "/support", label: "Help and support", icon: LifeBuoy }],
+  EVALUATOR: [{ href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/support", label: "Help and support", icon: LifeBuoy }],
   CANDIDATE: [{ href: "/candidate", label: "My assessments", icon: ClipboardList }],
 };
 const ROLE_LABEL: Record<string, string> = { SUPER_ADMIN: "Super admin", ADMIN: "Administrator", EVALUATOR: "Evaluator", CANDIDATE: "Candidate" };
@@ -131,7 +131,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
     <div className="app-canvas relative min-h-full">
       <div className="hex-lattice lattice-fade pointer-events-none fixed inset-0 opacity-[0.07]" aria-hidden />
       {/* desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-slate-800/80 bg-[#070c24]/85 px-4 py-5 backdrop-blur-xl lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-slate-800/80 bg-slate-900/85 px-4 py-5 backdrop-blur-xl lg:flex">
         <Link href="/" className="mb-6 px-1"><Logo light size="sm" /></Link>
         <button onClick={() => setPalette(true)} className="mb-5 flex h-9 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 text-sm text-slate-500 transition-colors hover:border-slate-700 hover:text-slate-300">
           <Search className="h-3.5 w-3.5" aria-hidden />Go to…<kbd className="ml-auto flex items-center gap-0.5 rounded border border-slate-700 px-1 text-[10px]"><Command className="h-2.5 w-2.5" />K</kbd></button>
@@ -141,7 +141,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
       </aside>
 
       {/* mobile top bar + drawer */}
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-slate-800/80 bg-[#070c24]/85 px-4 backdrop-blur-xl lg:hidden">
+      <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-slate-800/80 bg-slate-900/85 px-4 backdrop-blur-xl lg:hidden">
         <button onClick={() => setDrawer(true)} aria-label="Open menu" className="-ml-1 rounded-md p-1.5 text-slate-300 hover:bg-slate-800"><Menu className="h-5 w-5" /></button>
         <Link href="/"><Logo light size="sm" /></Link>
         {u.role === "SUPER_ADMIN" && <Badge tone="signal" className="ml-auto">Super admin</Badge>}
@@ -150,7 +150,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
         {drawer && (
           <motion.div className="fixed inset-0 z-50 bg-[#03050f]/70 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDrawer(false)}>
             <motion.aside initial={{ x: -280 }} animate={{ x: 0 }} exit={{ x: -280 }} transition={{ type: "spring", stiffness: 420, damping: 40 }} onClick={(e) => e.stopPropagation()}
-              className="flex h-full w-[272px] flex-col border-r border-slate-800 bg-[#070c24] px-4 py-4">
+              className="flex h-full w-[272px] flex-col border-r border-slate-800 bg-slate-900 px-4 py-4">
               <div className="mb-6 flex items-center justify-between"><Logo light size="sm" /><button onClick={() => setDrawer(false)} aria-label="Close menu" className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800"><X className="h-5 w-5" /></button></div>
               <SideNav items={items} path={path} onNavigate={() => setDrawer(false)} />
               <div className="mt-auto">{footer}</div>

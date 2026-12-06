@@ -83,13 +83,14 @@ export default function Home() {
         <motion.p initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.1, duration: 0.8 }} className="mt-6 max-w-[46ch] text-[15px] leading-relaxed text-slate-300">
           Candidates direct an AI that cannot see the problem, so they have to explain it well. Then HexaIQ plants a bug in their own code and switches the AI off.</motion.p>
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.3, duration: 0.8 }} className="mt-8 flex flex-wrap items-center gap-3">
-          <Pill /><Link href="/login?mode=join" className="inline-flex h-10 items-center rounded-full border border-white/12 bg-white/[0.04] px-5 text-[13px] font-medium text-slate-200 backdrop-blur transition hover:border-white/30 hover:text-white">Join with an invitation code</Link>
+          <Pill /><Link href="/contact?topic=sales" className="inline-flex h-10 items-center rounded-full border border-white/12 bg-white/[0.04] px-5 text-[13px] font-medium text-slate-200 backdrop-blur transition hover:border-white/30 hover:text-white">Book a demo</Link>
+          <Link href="/login?mode=join" className="text-[13px] font-medium text-slate-300 underline-offset-4 hover:text-white hover:underline">Join with an invitation code</Link>
         </motion.div>
       </div>
     </div>
   );
   return (
-    <div className="relative min-h-full overflow-x-clip bg-[#03040a] text-slate-100">
+    <div className="theme-dark relative min-h-full overflow-x-clip bg-[#03040a] text-slate-100">
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(60rem_40rem_at_15%_50%,rgba(91,108,255,0.10),transparent_70%),radial-gradient(50rem_30rem_at_90%_10%,rgba(167,139,250,0.07),transparent_70%)]" aria-hidden />
 
       {/* ---------------- nav ---------------- */}
@@ -99,6 +100,7 @@ export default function Home() {
           <nav className="hidden items-center gap-7 text-[10.5px] font-medium uppercase tracking-[0.2em] text-slate-400 md:flex" aria-label="Page">
             {([["Platform", "platform"], ["The problem", "problem"], ["Scoring", "scoring"], ["Product", "product"]] as const).map(([l, id]) => (
               <a key={l} href={`#${id}`} className="uppercase tracking-[0.2em] transition-colors hover:text-white">{l}</a>))}
+            <Link href="/contact" className="uppercase tracking-[0.2em] transition-colors hover:text-white">Contact</Link>
           </nav>
           <div className="flex items-center gap-2">
             <Link href="/login?mode=join" className="hidden text-[10.5px] font-medium uppercase tracking-[0.2em] text-slate-400 transition-colors hover:text-white sm:inline">Join with code</Link>
@@ -192,6 +194,7 @@ export default function Home() {
           <div className="mx-auto max-w-3xl px-5 py-32 text-center sm:px-8">
             <Reveal><div className="flex justify-center"><Eyebrow>Get started</Eyebrow></div><H2 text="See how your next hire works with AI." className="mx-auto" /></Reveal>
             <Reveal delay={0.12} className="mt-9 flex flex-wrap justify-center gap-3"><Pill big />
+              <Link href="/contact?topic=sales" className="inline-flex h-12 items-center rounded-full border border-white/12 bg-white/[0.04] px-6 text-[15px] font-medium text-slate-200 transition hover:border-white/30 hover:text-white">Talk to sales</Link>
               <Link href="/login?mode=join" className="inline-flex h-12 items-center rounded-full border border-white/12 bg-white/[0.04] px-6 text-[15px] font-medium text-slate-200 transition hover:border-white/30 hover:text-white">Join with your code</Link></Reveal>
           </div>
         </section>

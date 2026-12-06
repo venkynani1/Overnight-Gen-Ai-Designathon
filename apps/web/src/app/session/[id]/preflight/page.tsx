@@ -86,7 +86,7 @@ export default function Preflight() {
 
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {KEY.map((x) => (
-          <div key={x.k} className="edge-lit relative flex flex-col overflow-hidden rounded-[14px] border border-teal-400/25 bg-[linear-gradient(160deg,rgba(47,73,255,0.18),rgba(15,22,56,0.9)_70%)] px-4 py-4">
+          <div key={x.k} className="edge-lit relative flex flex-col overflow-hidden rounded-[14px] border border-teal-400/25 bg-[linear-gradient(160deg,rgba(47,73,255,0.18),rgba(255,255,255,0.95)_70%)] px-4 py-4">
             <dt className="order-2 mt-1 text-sm font-medium text-teal-200">{x.k}</dt>
             <dd className="order-1 font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] tabular-nums text-white">{x.v}</dd>
             <dd className="order-3 text-xs text-slate-400">{x.note}</dd>

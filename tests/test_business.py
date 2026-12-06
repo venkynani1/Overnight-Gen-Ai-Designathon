@@ -187,3 +187,34 @@ def test_sso_signs_in_existing_staff_only(admin, monkeypatch):
     state = r.headers["location"].split("state=")[1].split("&")[0]
     no = c2.c.get("/api/auth/sso/google/callback", params={"code": "x", "state": state}, follow_redirects=False)
     assert "sso_error=no_account" in no.headers["location"]
+
+
+def test_contact_form_feeds_the_enquiry_pipeline_and_a_won_sale_becomes_a_company(admin):
+    from test_billing import _super
+    sup = _super()
+    body = {"kind": "SALES", "name": "Meera Iyer", "email": "Meera@Acme-Hiring.example", "company": "Acme Hiring Pvt", "team_size": "51–200",
+            "message": "We hire 80 backend developers a year and want a demo.", "consent": True}
+    assert Api().post("/api/contact", {**body, "consent": False}).status_code == 422
+    r = Api().post("/api/contact", body)
+    assert r.status_code == 200 and r.json()["ref"].startswith("HXQ-") and len(r.json()["next_steps"]) == 4
+    bot = Api().post("/api/contact", {**body, "website": "spam.example"})
+    assert bot.status_code == 200                                     # answered normally, but nothing is kept
+    leads = sup.get("/api/super/leads?kind=SALES").json()["leads"]
+    mine = [x for x in leads if x["email"] == "meera@acme-hiring.example"]
+    assert len(mine) == 1 and mine[0]["status"] == "NEW" and mine[0]["company"] == "Acme Hiring Pvt"
+    lid = mine[0]["id"]
+    x = sup.patch(f"/api/super/leads/{lid}", {"status": "DEMO", "note": "Demo on Thursday"}).json()
+    assert x["status"] == "DEMO" and [n["text"] for n in x["notes"]][-2:] == ["Status: NEW → DEMO", "Demo on Thursday"]
+    assert sup.patch(f"/api/super/leads/{lid}", {"status": "RESOLVED"}).status_code == 422          # not a sales status
+    from forgeiq.billing import DEFAULT_PLAN
+    made = sup.post("/api/super/companies", {"name": "Acme Hiring Pvt", "contact_name": "Meera Iyer", "contact_email": "meera@acme-hiring.example",
+                                             "plan": DEFAULT_PLAN, "admin_name": "Meera Iyer", "admin_email": "meera@acme-hiring.example", "lead_id": lid})
+    assert made.status_code == 200, made.text
+    won = next(x for x in sup.get("/api/super/leads?kind=SALES").json()["leads"] if x["id"] == lid)
+    assert won["status"] == "WON" and won["customer"]["name"] == "Acme Hiring Pvt"
+    # a signed-in admin's support request is linked to their company and listed for them
+    me = admin.get("/api/auth/me").json()["user"]
+    admin.post("/api/contact", {"kind": "SUPPORT", "name": me["display_name"], "email": me["email"], "message": "A candidate cannot open the link.", "consent": True})
+    reqs = admin.get("/api/support/my-requests").json()
+    assert reqs and reqs[0]["kind_label"] == "Customer support" and reqs[0]["status"] == "NEW"
+    assert admin.get("/api/super/leads").status_code == 403

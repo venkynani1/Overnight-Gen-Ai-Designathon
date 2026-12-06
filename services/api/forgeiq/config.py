@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     microsoft_client_id: str = ""
     microsoft_client_secret: str = ""
     microsoft_tenant: str = "organizations"
+    sales_email: str = ""          # new sales and partnership enquiries are emailed here (when email is configured)
+    support_email: str = ""        # new support and privacy requests are emailed here
     setup_token: str = ""          # enables POST /api/setup (one-time schema + seed on hosted deployments)
     tasks_eager: bool = False
     check_quota: int = 20
