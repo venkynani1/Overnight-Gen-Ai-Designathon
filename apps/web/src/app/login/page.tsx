@@ -38,7 +38,8 @@ function Login() {
     <div className="app-canvas relative grid min-h-full lg:grid-cols-[1.1fr_1fr]">
       <div className="hex-lattice lattice-fade pointer-events-none absolute inset-0 opacity-[0.07]" aria-hidden />
       <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-slate-800/80 p-12 lg:flex">
-        <div className="pointer-events-none absolute -left-40 top-1/3 h-[28rem] w-[28rem] rounded-full bg-[#2f49ff]/25 blur-[120px]" aria-hidden />
+        <video className="pointer-events-none absolute left-0 top-1/2 h-full w-auto max-w-none -translate-y-1/2 opacity-55 mix-blend-screen [mask-image:linear-gradient(90deg,black_40%,transparent_95%)]" src="/landing/fan.mp4" poster="/landing/fan.jpg" muted loop playsInline autoPlay aria-hidden />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-ink/30 to-ink/70" aria-hidden />
         <Link href="/" className="relative w-fit"><Logo light /></Link>
         <div className="relative">
           <h1 className="max-w-[16ch] font-[family-name:var(--font-display)] text-[44px] font-semibold leading-[1.02] tracking-[-0.03em] text-white">Hire people who build with AI <span className="text-slate-500">and can fix what it breaks.</span></h1>
