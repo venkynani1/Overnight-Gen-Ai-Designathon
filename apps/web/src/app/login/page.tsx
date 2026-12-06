@@ -1,11 +1,12 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2 } from "lucide-react";
+import { motion } from "motion/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { api, ApiError, homeFor, setCsrf } from "@/lib/api";
 import { Logo } from "@/components/brand";
+import { ProductLoop } from "@/components/product-loop";
 import { Alert, Button, Field, inputCls } from "@/components/ui";
 
 function Login() {
@@ -34,53 +35,56 @@ function Login() {
     catch (x) { setErr((x as ApiError).message); } finally { setBusy(null); }
   };
   return (
-    <div className="grid min-h-full lg:grid-cols-2">
-      <aside className="relative hidden overflow-hidden bg-navy p-12 text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-teal-700/50 blur-3xl" aria-hidden />
-        <Link href="/" className="relative"><Logo light /></Link>
-        <div className="relative max-w-md">
-          <h1 className="text-4xl font-extrabold leading-tight tracking-tight">AI-powered talent intelligence for coding assessments</h1>
-          <ul className="mt-8 space-y-3 text-blue-100">{["Prompt-driven build with an AI assistant", "Validated bug injection and manual debugging", "Explainable 100-point score with evidence", "Excel score sheets in one click"].map((t) => (
-            <li key={t} className="flex items-center gap-3"><CheckCircle2 className="h-5 w-5 shrink-0 text-lime" aria-hidden />{t}</li>))}</ul>
+    <div className="app-canvas relative grid min-h-full lg:grid-cols-[1.1fr_1fr]">
+      <div className="hex-lattice lattice-fade pointer-events-none absolute inset-0 opacity-[0.07]" aria-hidden />
+      <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-slate-800/80 p-12 lg:flex">
+        <div className="pointer-events-none absolute -left-40 top-1/3 h-[28rem] w-[28rem] rounded-full bg-[#2f49ff]/25 blur-[120px]" aria-hidden />
+        <Link href="/" className="relative w-fit"><Logo light /></Link>
+        <div className="relative">
+          <h1 className="max-w-[16ch] font-[family-name:var(--font-display)] text-[44px] font-semibold leading-[1.02] tracking-[-0.03em] text-white">Hire people who build with AI <span className="text-slate-500">and can fix what it breaks.</span></h1>
+          <ProductLoop className="mt-10 max-w-[620px]" />
         </div>
-        <p className="relative text-xs text-blue-200/70">© Hexaware Technologies · Mavericks Gen AI Designathon</p>
+        <p className="relative text-xs text-slate-600">© Hexaware Technologies · Mavericks Gen AI Designathon · Team GSVS</p>
       </aside>
-      <main className="flex items-center justify-center bg-white px-6 py-12">
-        <div className="w-full max-w-sm">
-          <Link href="/" className="mb-10 inline-block lg:hidden"><Logo /></Link>
+      <main className="relative flex items-center justify-center px-6 py-12">
+        <motion.div className="w-full max-w-sm" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}>
+          <Link href="/" className="mb-10 inline-block lg:hidden"><Logo light /></Link>
           {invited && !staff ? (
             <div>
-              <h2 className="text-2xl font-bold tracking-tight text-navy">You're invited to an assessment</h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">No account or password is needed. This link is personal and works once. Press the button to read your instructions; the timer does not start yet.</p>
+              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-lime/30 bg-lime/10 px-3 py-1 text-xs font-medium text-lime"><span className="h-1.5 w-1.5 rounded-full bg-lime" style={{ animation: "signal 1.4s infinite" }} />Personal invitation</div>
+              <h2 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white">You&apos;re invited to an assessment</h2>
+              <p className="mt-3 text-sm leading-relaxed text-slate-400">No account or password is needed. This link is personal and works once. Press the button to read your instructions; the timer does not start yet.</p>
               {err && <Alert tone="error" className="mt-4">{err}</Alert>}
-              <form onSubmit={join} className="mt-6"><Button variant="primary" type="submit" busy={busy === "join"} className="h-11 w-full">Join assessment</Button></form>
-              <button type="button" className="mt-6 text-xs text-slate-500 underline" onClick={() => setStaff(true)}>Administrator? Sign in instead</button>
+              <form onSubmit={join} className="mt-7"><Button variant="primary" size="lg" type="submit" busy={busy === "join"} className="w-full">Join assessment</Button></form>
+              <button type="button" className="mt-6 text-xs text-slate-500 underline decoration-slate-700 underline-offset-4 hover:text-slate-300" onClick={() => setStaff(true)}>Administrator? Sign in instead</button>
             </div>
           ) : (
             <div>
-              <h2 className="text-2xl font-bold tracking-tight text-navy">{tab === "signin" ? "Welcome back" : "Join an assessment"}</h2>
-              <p className="mt-1 text-sm text-slate-600">{tab === "signin" ? "Sign in to your HexaIQ account." : "Enter the code from your invitation email."}</p>
-              <div role="tablist" className="mt-6 grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-sm font-medium">
+              <h2 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white">{tab === "signin" ? "Welcome back" : "Join an assessment"}</h2>
+              <p className="mt-2 text-sm text-slate-400">{tab === "signin" ? "Sign in to your HexaIQ account." : "Enter the code from your invitation email."}</p>
+              <div role="tablist" className="relative mt-7 grid grid-cols-2 rounded-[11px] border border-slate-800 bg-slate-950/70 p-1 text-sm font-medium">
                 {(["signin", "join"] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} type="button" onClick={() => { setTab(t); setErr(null); }}
-                  className={`rounded-md py-2 ${tab === t ? "bg-white text-navy shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>{t === "signin" ? "Sign in" : "Invitation code"}</button>)}
+                  className={`relative rounded-lg py-2 transition-colors ${tab === t ? "text-white" : "text-slate-500 hover:text-slate-300"}`}>
+                  {tab === t && <motion.span layoutId="login-tab" className="absolute inset-0 rounded-lg border border-slate-700 bg-slate-800" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
+                  <span className="relative">{t === "signin" ? "Sign in" : "Invitation code"}</span></button>)}
               </div>
               {err && <Alert tone="error" className="mt-4">{err}</Alert>}
               {tab === "signin" ? (
                 <form onSubmit={login} className="mt-6 space-y-4">
-                  <Field label="Email"><input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" placeholder="you@hexaware.com" /></Field>
-                  <Field label="Password"><input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></Field>
-                  <Button variant="primary" type="submit" busy={busy === "login"} className="h-11 w-full">Sign in</Button>
-                  <p className="text-center text-sm"><Link href="/forgot-password" className="text-teal-700 underline">Forgot password?</Link></p>
+                  <Field label="Email"><input className={inputCls + " h-11"} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" placeholder="you@hexaware.com" /></Field>
+                  <Field label="Password"><input className={inputCls + " h-11"} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></Field>
+                  <Button variant="primary" size="lg" type="submit" busy={busy === "login"} className="w-full">Sign in</Button>
+                  <p className="text-center text-sm"><Link href="/forgot-password" className="text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white">Forgot password?</Link></p>
                 </form>
               ) : (
                 <form onSubmit={join} className="mt-6 space-y-4">
-                  <Field label="Join code" hint="Single use; it opens your own session only."><input className={inputCls} value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" /></Field>
-                  <Button variant="primary" type="submit" busy={busy === "join"} className="h-11 w-full">Join</Button>
+                  <Field label="Join code" hint="Single use; it opens your own session only."><input className={inputCls + " h-11 font-mono tracking-wider"} value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" /></Field>
+                  <Button variant="primary" size="lg" type="submit" busy={busy === "join"} className="w-full">Join</Button>
                 </form>
               )}
             </div>
           )}
-        </div>
+        </motion.div>
       </main>
     </div>
   );

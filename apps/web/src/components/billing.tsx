@@ -43,8 +43,8 @@ export function PlanEditor({ plan, onChange }: { plan: Plan; onChange: (p: Plan)
       <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Billing model">
         {(["per_attempt", "usage", "hybrid"] as const).map((k) => (
           <button key={k} type="button" role="radio" aria-checked={plan.model === k} onClick={() => set("model", k)}
-            className={`rounded-lg border p-3 text-left text-sm ${plan.model === k ? "border-teal-700 bg-teal-50 ring-2 ring-teal-100" : "border-slate-200 bg-white hover:border-slate-300"}`}>
-            <div className="font-semibold text-navy">{MODEL_LABEL[k]}</div><div className="mt-0.5 text-xs text-slate-600">{MODEL_HELP[k]}</div></button>))}
+            className={`rounded-lg border p-3 text-left text-sm ${plan.model === k ? "border-teal-700 bg-teal-500/10 ring-2 ring-teal-500/25" : "border-slate-800 bg-slate-900 hover:border-slate-700"}`}>
+            <div className="font-semibold text-slate-50">{MODEL_LABEL[k]}</div><div className="mt-0.5 text-xs text-slate-400">{MODEL_HELP[k]}</div></button>))}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         {plan.model === "per_attempt" && <Field label="Price per attempt (₹)"><input className={inputCls} type="number" min={0} value={plan.price_per_attempt} onChange={(e) => set("price_per_attempt", num(e.target.value))} /></Field>}
@@ -64,8 +64,8 @@ export function PlanEditor({ plan, onChange }: { plan: Plan; onChange: (p: Plan)
 function PlanPreview({ plan }: { plan: Plan }) {
   const rows = [[50, 50 * 1.2], [200, 200 * 1.2], [1000, 1000 * 1.2]];
   return (
-    <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
-      <div className="mb-1 font-semibold text-slate-700">What a month would cost on this plan</div>
+    <div className="rounded-lg border border-dashed border-slate-700 bg-slate-950 p-3 text-xs text-slate-400">
+      <div className="mb-1 font-semibold text-slate-300">What a month would cost on this plan</div>
       <table className="w-full tabular-nums"><thead><tr className="text-left text-slate-500"><th className="font-medium">Attempts</th><th className="font-medium">Before GST</th><th className="font-medium">With GST</th></tr></thead>
         <tbody>{rows.map(([a, ai]) => { const b = previewBill(plan, a, ai); return <tr key={a}><td>{a}</td><td>{inr(b.subtotal)}</td><td>{inr(b.total)}</td></tr>; })}</tbody></table>
       {plan.model !== "per_attempt" && <p className="mt-1">AI cost assumed at about ₹1.20 per attempt for this preview; invoices use the metered cost.</p>}
@@ -76,15 +76,15 @@ function PlanPreview({ plan }: { plan: Plan }) {
 export function BillBreakdown({ estimate, title = "Estimated bill" }: { estimate: any; title?: string }) {
   return (
     <Card className="p-4">
-      <h3 className="mb-2 text-sm font-semibold text-navy">{title}</h3>
+      <h3 className="mb-2 text-sm font-semibold text-slate-50">{title}</h3>
       <table className="w-full text-sm"><tbody>
         {estimate.lines.map((l: any, i: number) => (
-          <tr key={i} className="border-b border-slate-100"><td className="py-1.5 pr-2">{l.description}</td>
+          <tr key={i} className="border-b border-slate-900"><td className="py-1.5 pr-2">{l.description}</td>
             <td className="py-1.5 text-right tabular-nums text-slate-500">{l.quantity !== 1 ? `${l.quantity} × ${inr(l.unit_price)}` : ""}</td>
             <td className="py-1.5 pl-3 text-right tabular-nums">{inr(l.amount)}</td></tr>))}
-        <tr><td className="pt-2 text-slate-600">Subtotal</td><td /><td className="pt-2 text-right tabular-nums">{inr(estimate.subtotal)}</td></tr>
-        <tr><td className="text-slate-600">GST ({estimate.tax_pct}%)</td><td /><td className="text-right tabular-nums">{inr(estimate.tax)}</td></tr>
-        <tr className="font-semibold text-navy"><td className="pt-1">Total</td><td /><td className="pt-1 text-right tabular-nums">{inr(estimate.total)}</td></tr>
+        <tr><td className="pt-2 text-slate-400">Subtotal</td><td /><td className="pt-2 text-right tabular-nums">{inr(estimate.subtotal)}</td></tr>
+        <tr><td className="text-slate-400">GST ({estimate.tax_pct}%)</td><td /><td className="text-right tabular-nums">{inr(estimate.tax)}</td></tr>
+        <tr className="font-semibold text-slate-50"><td className="pt-1">Total</td><td /><td className="pt-1 text-right tabular-nums">{inr(estimate.total)}</td></tr>
       </tbody></table>
     </Card>
   );

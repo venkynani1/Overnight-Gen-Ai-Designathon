@@ -6,7 +6,7 @@ const base = "http://localhost:3000", out = process.argv[2] || "/tmp/shots";
 fs.mkdirSync(out, { recursive: true }); fs.mkdirSync(out + "/gif", { recursive: true });
 const b = await chromium.launch({ channel: "chrome", args: ["--no-sandbox"] });
 const shot = async (p, name, full = false) => { await p.waitForTimeout(400); await p.screenshot({ path: `${out}/${name}.png`, fullPage: full }); console.log("shot", name); };
-const log = (p) => p.on("pageerror", (e) => console.log("PAGEERROR", e.message.slice(0, 200)));
+const log = (p) => { p.on("pageerror", (e) => console.log("PAGEERROR", e.message.slice(0, 300))); p.on("console", (m) => { if (m.type() === "error") console.log("CONSOLE", m.text().slice(0, 300)); }); };
 
 // ---------- admin: AI builder
 const a = await b.newPage({ viewport: { width: 1440, height: 900 } }); log(a);
@@ -76,7 +76,7 @@ await c.getByRole("dialog").getByRole("button", { name: "Start debug round" }).c
 await c.getByText("Debug round —").first().waitFor({ timeout: 240000 });
 await c.waitForTimeout(2000);
 await shot(c, "14-debug-round");
-await c.getByRole("button", { name: "Finish Assessment…" }).click();
+await c.getByRole("button", { name: /^Finish/ }).click();
 await shot(c, "15-finish-dialog");
 await c.getByRole("button", { name: "Finish and submit" }).click();
 await c.waitForURL(/result/); await c.getByText(/Average of/).waitFor();

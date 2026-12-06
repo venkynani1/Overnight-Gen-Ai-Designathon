@@ -28,8 +28,8 @@ export default function Account() {
     <Shell roles={["ADMIN", "EVALUATOR", "SUPER_ADMIN"]} title="Account">
       {first && <Alert tone="warn" className="mb-4 max-w-md" title="Choose your own password">You signed in with a temporary password from HexaIQ. Set your own password to continue; the temporary one stops working.</Alert>}
       <Card className="max-w-md p-6">
-        <h2 className="text-lg font-semibold text-navy">Change password</h2>
-        <p className="mt-1 text-sm text-slate-600">At least 8 characters, with upper- and lower-case letters and a number. Other devices will be signed out.</p>
+        <h2 className="text-lg font-semibold text-slate-50">Change password</h2>
+        <p className="mt-1 text-sm text-slate-400">At least 8 characters, with upper- and lower-case letters and a number. Other devices will be signed out.</p>
         <form onSubmit={submit} className="mt-5 space-y-4">
           {ok && <Alert tone="ok">{ok}</Alert>}
           {err && <Alert tone="error">{err}</Alert>}

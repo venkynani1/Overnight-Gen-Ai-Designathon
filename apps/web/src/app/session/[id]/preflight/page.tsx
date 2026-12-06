@@ -1,6 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useMe } from "@/components/shell";
@@ -76,23 +77,26 @@ export default function Preflight() {
     "The server keeps the time; reloading does not reset it. Code is saved automatically.",
   ];
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <div className="mb-1 flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold">{s.title}</h1><ModeBadge mode={s.mode} /></div>
-      <p className="mb-5 text-sm text-slate-600">{g ? g.problems.map((x: any) => x.title).join(", ") : s.challenge.title} · {s.languages.length > 1 ? `${s.languages.length} languages` : langLabel(s.languages[0])}. Read this before you start: the timer begins when you press Start.</p>
+    <div className="app-canvas relative min-h-full">
+    <div className="hex-lattice lattice-fade pointer-events-none absolute inset-0 opacity-[0.07]" aria-hidden />
+    <motion.div className="relative mx-auto max-w-5xl px-4 py-10 sm:px-6" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}>
+      <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/70 px-3 py-1 text-xs text-slate-300"><span className="h-1.5 w-1.5 rounded-full bg-lime" style={{ animation: "signal 1.4s infinite" }} />Before you start</div>
+      <div className="mb-2 flex flex-wrap items-center gap-3"><h1 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white sm:text-4xl">{s.title}</h1><ModeBadge mode={s.mode} /></div>
+      <p className="mb-7 max-w-3xl text-[15px] text-slate-400">{g ? g.problems.map((x: any) => x.title).join(", ") : s.challenge.title} · {s.languages.length > 1 ? `${s.languages.length} languages` : langLabel(s.languages[0])}. Read this before you start: the timer begins when you press Start.</p>
 
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {KEY.map((x) => (
-          <div key={x.k} className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-3">
-            <dd className="text-2xl font-semibold tabular-nums text-teal-950">{x.v}</dd>
-            <dt className="text-sm font-medium text-teal-900">{x.k}</dt>
-            <div className="text-xs text-teal-800/80">{x.note}</div>
+          <div key={x.k} className="edge-lit relative overflow-hidden rounded-[14px] border border-teal-400/25 bg-[linear-gradient(160deg,rgba(47,73,255,0.18),rgba(15,22,56,0.9)_70%)] px-4 py-4">
+            <dd className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] tabular-nums text-white">{x.v}</dd>
+            <dt className="mt-1 text-sm font-medium text-teal-200">{x.k}</dt>
+            <div className="text-xs text-slate-400">{x.note}</div>
           </div>
         ))}
       </dl>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[1.15fr_1fr]">
         <Card className="overflow-hidden p-0">
-          <img src="/onboarding-workspace.gif" alt="The assessment workspace: problem on the left, code editor in the middle, prompt box on the right. A prompt is sent and the code appears in the editor." className="block w-full bg-slate-900" width={960} height={540} />
+          <img src="/onboarding-workspace.gif" alt="The assessment workspace: problem on the left, code editor in the middle, prompt box on the right. A prompt is sent and the code appears in the editor." className="block w-full bg-ink" width={960} height={540} />
           <p className="px-4 py-2 text-xs text-slate-500">Problem on the left, your code in the middle, the prompt box on the right.</p>
         </Card>
         <Card className="px-4 py-3">
@@ -100,8 +104,8 @@ export default function Preflight() {
           <ol className="space-y-1.5">
             {STEPS.map(([step, action], i) => (
               <li key={step} className="grid grid-cols-[1.5rem_1fr] gap-x-2 text-sm">
-                <span className="grid h-6 w-6 place-items-center rounded-full bg-slate-900 text-xs font-semibold text-white">{i + 1}</span>
-                <span className="text-slate-800">{step}<span className="mt-0.5 block text-xs font-medium text-teal-700">{action}</span></span>
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[linear-gradient(135deg,#2f49ff,#7f8dff)] text-xs font-semibold text-white shadow-[0_0_14px_-2px_rgba(47,73,255,0.7)]">{i + 1}</span>
+                <span className="text-slate-200">{step}<span className="mt-0.5 block text-xs font-medium text-teal-300">{action}</span></span>
               </li>
             ))}
           </ol>
@@ -110,16 +114,16 @@ export default function Preflight() {
 
       <Card className="mt-4 px-5 py-4">
         <h2 className="mb-2 font-semibold">Assessment rules</h2>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-slate-800">{RULES.map((r) => <li key={r}>{r}</li>)}</ul>
-        <details className="mt-3 text-sm text-slate-700">
-          <summary className="cursor-pointer font-medium text-slate-800">Scoring and what is recorded</summary>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-slate-200">{RULES.map((r) => <li key={r}>{r}</li>)}</ul>
+        <details className="mt-3 text-sm text-slate-300">
+          <summary className="cursor-pointer font-medium text-slate-200">Scoring and what is recorded</summary>
           <p className="mt-2">Score out of 100: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20.{nProblems > 1 && " Each problem is scored, and your result is the average."} The AI cannot see the problem or the tests, so how clearly you describe the rules, inputs, edge cases and output is what Prompt Quality measures. Using the AI is expected and not penalised.{s.mode === "REPLAY" && <b> This session uses a scripted replay assistant, not a live model.</b>}</p>
           <p className="mt-2">{s.policy.expiry}</p>
           <p className="mt-2">{s.policy.recorded} Kept for {s.policy.retention_days} days; visible to this organisation’s administrators and evaluators.</p>
         </details>
       </Card>
       {s.proctoring?.enabled && (
-        <Card className="mt-4 border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+        <Card className="mt-4 border-sky-500/30 bg-sky-500/10 px-5 py-4 text-sm text-sky-100">
           <h2 className="font-semibold">Proctoring rules</h2><p className="mt-1">This assessment is monitored. Read what is checked, then give your consent.</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {s.proctoring.tab_switch && <li>Leaving this browser tab or window is detected and counted.</li>}
@@ -134,9 +138,9 @@ export default function Preflight() {
           </ul>
           <label className="mt-3 flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1" checked={consent} onChange={(e) => { setConsent(e.target.checked); if (!e.target.checked) { streamRef.current?.getTracks().forEach((t) => t.stop()); setMedia("idle"); setPhoto(""); } }} />I consent to this monitoring for the duration of the assessment.</label>
           {needsMedia && consent && (
-            <div className="mt-3 rounded-md border border-sky-200 bg-white p-3 text-slate-800">
+            <div className="mt-3 rounded-md border border-sky-500/30 bg-slate-900 p-3 text-slate-200">
               {media !== "ok" && <Button size="sm" variant="primary" onClick={enableMedia}>Allow {[(p.webcam || p.identity) && "camera", p.microphone && "microphone"].filter(Boolean).join(" and ")}</Button>}
-              {media === "denied" && <p className="mt-2 text-sm text-red-700">Access was blocked. Allow it in your browser's site settings, then press the button again. You cannot start without it.</p>}
+              {media === "denied" && <p className="mt-2 text-sm text-red-300">Access was blocked. Allow it in your browser's site settings, then press the button again. You cannot start without it.</p>}
               {media === "ok" && streamRef.current && (
                 <>
                   {p.identity && <input className={inputCls + " max-w-sm"} placeholder="Your full name" aria-label="Your full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />}
@@ -153,10 +157,11 @@ export default function Preflight() {
           <select className={inputCls + " max-w-xs"} value={lang || s.languages[0]} onChange={(e) => setLang(e.target.value)}>{s.languages.map((l: string) => <option key={l} value={l}>{langLabel(l)}</option>)}</select>
           <span className="mt-1 block text-xs text-slate-500">The starter code, runtime and assistant follow this choice. It cannot be changed after you start.</span></label></Card>
       )}
-      {s.deadline_to_start && <p className="mt-3 text-sm text-slate-600">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
+      {s.deadline_to_start && <p className="mt-3 text-sm text-slate-400">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
-      <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them.</label>
+      <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them.</label>
       <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
+    </motion.div>
     </div>
   );
 }

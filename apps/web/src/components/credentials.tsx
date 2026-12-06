@@ -8,7 +8,7 @@ export function Credentials({ c, onDone }: { c: any; onDone?: () => void }) {
   const text = `HexaIQ sign-in: ${typeof window !== "undefined" ? window.location.origin : ""}/login\nEmail: ${c.email}\nTemporary password: ${c.temporary_password}`;
   return (
     <Alert tone="ok" title="Login created: share these details securely">
-      <div className="mt-2 rounded-lg border border-emerald-200 bg-white p-3 font-mono text-xs text-slate-800" data-testid="credentials">
+      <div className="mt-2 rounded-lg border border-emerald-500/30 bg-slate-900 p-3 font-mono text-xs text-slate-200" data-testid="credentials">
         <div>Email: <b>{c.email}</b></div><div>Temporary password: <b>{c.temporary_password}</b></div></div>
       <p className="mt-2 text-xs">This password is shown only once. The admin must choose their own password at first sign-in.
         {c.email_status === "SENT" ? " The details were also emailed to them." : c.email_status === "NOT_CONFIGURED" ? " Email is not configured, so nothing was emailed." : ""}</p>

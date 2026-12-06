@@ -1,11 +1,34 @@
 @import "tailwindcss";
 
+/* ============================================================================================
+   HexaIQ design system — "signal on ink"
+   Dark-first. Surfaces are Hexaware navy pushed toward night; Hexaware electric blue is the light
+   source (focus, primary actions, glows); lime is the signal (AI working, live, passed) and is used
+   sparingly. The hexagon lattice is the structural motif.
+   ============================================================================================ */
 @theme {
-  --color-ink: #0a1a66;
-  --color-primary: #0d2af2;
-  --color-primary-hover: #0b22c4;
+  /* brand */
+  --color-ink: #060a1f;
   --color-navy: #0a1a66;
+  --color-primary: #2f49ff;
+  --color-primary-hover: #4a61ff;
   --color-lime: #d7f12c;
+  --color-signal: #d7f12c;
+  --color-danger: #ff5a6e;
+
+  /* neutral "slate" = ink-tinted scale (50 lightest … 950 darkest) */
+  --color-slate-50: #f4f6ff;
+  --color-slate-100: #e2e6fa;
+  --color-slate-200: #c5ccee;
+  --color-slate-300: #a9b1dd;
+  --color-slate-400: #8f99cb;
+  --color-slate-500: #7680b5;
+  --color-slate-600: #4a5585;
+  --color-slate-700: #283265;
+  --color-slate-800: #19214d;
+  --color-slate-900: #0f1638;
+  --color-slate-950: #0a1029;
+
   /* Hexaware brand blue replaces the default teal scale everywhere in the app */
   --color-teal-50: #eef1ff;
   --color-teal-100: #dfe4ff;
@@ -13,23 +36,108 @@
   --color-teal-300: #9ba7ff;
   --color-teal-400: #7f8dff;
   --color-teal-500: #4458f7;
-  --color-teal-600: #1f37f4;
-  --color-teal-700: #0d2af2;
-  --color-teal-800: #0b22c4;
+  --color-teal-600: #2f49ff;
+  --color-teal-700: #1f3af5;
+  --color-teal-800: #1430d8;
   --color-teal-900: #0a1a66;
   --color-teal-950: #060f40;
+
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-display: "Bricolage Grotesque Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* motion */
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-signal: signal 1.4s ease-in-out infinite;
+  --animate-rise: rise 0.5s var(--ease-out-quint) both;
 }
 
+@keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+@keyframes signal { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes hue { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+
 html, body { height: 100%; }
-body { background: #f6f7fb; color: #0f172a; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-:focus-visible { outline: 2px solid #0d2af2; outline-offset: 2px; }
-.reserved-stripes { background-image: repeating-linear-gradient(45deg, #d97706 0 4px, #fbbf24 4px 8px); }
-.md h1 { font-size: 1.05rem; font-weight: 700; margin: 0 0 .5rem; }
-.md p, .md ul, .md ol { margin: .5rem 0; line-height: 1.55; }
+html { color-scheme: dark; background: var(--color-ink); }
+body {
+  background: var(--color-ink); color: var(--color-slate-100); font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01", "ss03";
+}
+::selection { background: rgba(47, 73, 255, 0.45); color: #fff; }
+:focus-visible { outline: 2px solid #7f8dff; outline-offset: 2px; border-radius: 4px; }
+* { scrollbar-width: thin; scrollbar-color: #283265 transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: #283265; border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background: #3a4580; background-clip: content-box; border: 3px solid transparent; }
+input[type="checkbox"], input[type="radio"] { accent-color: #2f49ff; }
+select option { background: #0f1638; }
+
+/* ---- surfaces --------------------------------------------------------------------------- */
+/* The app canvas: a faint hexagon lattice lit from the top by the brand blue. */
+.app-canvas {
+  background:
+    radial-gradient(70rem 32rem at 50% -12rem, rgba(47, 73, 255, 0.20), transparent 70%),
+    radial-gradient(40rem 24rem at 100% 0%, rgba(215, 241, 44, 0.035), transparent 70%),
+    var(--color-ink);
+}
+.hex-lattice {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0l28 16v32L28 64 0 48V16z M28 64l28 16v17 M28 64L0 80v17' fill='none' stroke='%23a9b1dd' stroke-width='0.75'/%3E%3C/svg%3E");
+  background-size: 56px 97px;
+}
+.lattice-fade { mask-image: radial-gradient(60rem 28rem at 50% 0%, black, transparent 75%); }
+
+/* Card edge: a 1px top highlight so raised surfaces read as lit from above. */
+.edge-lit { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -12px rgba(0, 0, 0, 0.6); }
+.glow-primary { box-shadow: 0 0 0 1px rgba(127, 141, 255, 0.35), 0 8px 30px -6px rgba(47, 73, 255, 0.55); }
+.glow-signal { box-shadow: 0 0 0 1px rgba(215, 241, 44, 0.4), 0 0 24px -4px rgba(215, 241, 44, 0.45); }
+
+/* Animated gradient type (used once per page at most). */
+.text-aurora {
+  background: linear-gradient(100deg, #ffffff 0%, #c3cbff 22%, #7f8dff 42%, #d7f12c 58%, #c3cbff 78%, #ffffff 100%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: hue 9s linear infinite;
+}
+
+/* Loading skeleton */
+.skeleton {
+  background: linear-gradient(90deg, rgba(40, 50, 101, 0.55) 0%, rgba(74, 85, 133, 0.55) 50%, rgba(40, 50, 101, 0.55) 100%);
+  background-size: 200% 100%; animation: var(--animate-shimmer); border-radius: 6px;
+}
+
+/* AI working: a sweeping lime line */
+.ai-sweep { position: relative; overflow: hidden; }
+.ai-sweep::after {
+  content: ""; position: absolute; inset: auto 0 0 0; height: 2px;
+  background: linear-gradient(90deg, transparent, #d7f12c, transparent); animation: sweep 1.3s var(--ease-out-quint) infinite;
+}
+
+/* ---- statement markdown ----------------------------------------------------------------- */
+.md h1 { font-size: 1.05rem; font-weight: 700; margin: 0 0 .5rem; color: var(--color-slate-50); }
+.md p, .md ul, .md ol { margin: .5rem 0; line-height: 1.6; }
 .md ul { list-style: disc; padding-left: 1.25rem; } .md ol { list-style: decimal; padding-left: 1.25rem; }
-.md code { font-family: var(--font-mono); font-size: .82em; background: #e2e8f0; padding: .05rem .3rem; border-radius: .25rem; word-break: break-word; }
-.md strong { font-weight: 650; }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.md li::marker { color: var(--color-slate-500); }
+.md code { font-family: var(--font-mono); font-size: .8em; background: rgba(127, 141, 255, 0.12); color: #c3cbff; padding: .05rem .32rem; border-radius: .3rem; word-break: break-word; }
+.md strong { font-weight: 650; color: var(--color-slate-50); }
+
+.reserved-stripes { background-image: repeating-linear-gradient(45deg, #d97706 0 4px, #fbbf24 4px 8px); }
+
+/* Printed documents (invoices) stay on paper. */
+@media print { html, body { background: #fff !important; color: #0f172a; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
+
+/* ---- base: borders, tables -------------------------------------------------------------- */
+@layer base {
+  *, ::before, ::after, ::backdrop, ::file-selector-button { border-color: var(--color-slate-800); }
+  thead th { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; color: var(--color-slate-500); }
+  tbody tr { transition: background-color 0.15s; }
+  tbody tr:hover { background-color: rgba(127, 141, 255, 0.035); }
+  hr { border-color: var(--color-slate-800); }
+}
+/* Operators must read exactly as typed (">=" is never drawn as one glyph): no ligatures in code. */
+code, pre, kbd, .font-mono, .monaco-editor { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }

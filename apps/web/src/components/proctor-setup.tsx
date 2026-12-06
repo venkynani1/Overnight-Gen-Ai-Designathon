@@ -24,15 +24,15 @@ export function ProctorSetup({ stream, needCamera, needMic, onDone }: { stream: 
   const [mode, setMode] = useState<"automatic" | "manual">("automatic");
   useEffect(() => { if (step === "done") onDone({ selfie, checks: mode, audio: needMic }); }, [step]); // eslint-disable-line
   return (
-    <div className="mt-3 rounded-lg border border-slate-200 bg-white p-4 text-slate-800">
+    <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-4 text-slate-200">
       <ol className="mb-4 flex items-center gap-2 text-xs font-medium text-slate-500" aria-label="Setup steps">
-        {needCamera && <li className={step === "selfie" ? "text-navy" : "text-teal-700"}>1 · Selfie check</li>}
-        {needCamera && needMic && <li aria-hidden className="h-px w-8 bg-slate-300" />}
-        {needMic && <li className={step === "audio" ? "text-navy" : step === "done" ? "text-teal-700" : ""}>{needCamera ? "2" : "1"} · Audio check (mic &amp; speaker)</li>}
+        {needCamera && <li className={step === "selfie" ? "text-slate-50" : "text-teal-300"}>1 · Selfie check</li>}
+        {needCamera && needMic && <li aria-hidden className="h-px w-8 bg-slate-700" />}
+        {needMic && <li className={step === "audio" ? "text-slate-50" : step === "done" ? "text-teal-300" : ""}>{needCamera ? "2" : "1"} · Audio check (mic &amp; speaker)</li>}
       </ol>
       {step === "selfie" && <Selfie stream={stream} onDone={(img, m) => { setSelfie(img); setMode(m); setStep(needMic ? "audio" : "done"); }} />}
       {step === "audio" && <Audio stream={stream} onDone={() => setStep("done")} />}
-      {step === "done" && <div className="flex items-center gap-3 text-sm text-teal-800"><CheckCircle2 className="h-5 w-5" aria-hidden />Setup complete.{selfie && <img src={selfie} alt="Your selfie" className="h-12 rounded" />}</div>}
+      {step === "done" && <div className="flex items-center gap-3 text-sm text-teal-200"><CheckCircle2 className="h-5 w-5" aria-hidden />Setup complete.{selfie && <img src={selfie} alt="Your selfie" className="h-12 rounded" />}</div>}
     </div>
   );
 }
@@ -79,37 +79,37 @@ function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string,
   const passed = checks?.filter((c) => c.ok).length || 0;
   return (
     <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <div className="relative overflow-hidden rounded-lg bg-slate-900">
+      <div className="relative overflow-hidden rounded-lg bg-slate-100">
         <video ref={video} muted playsInline className="aspect-[4/3] w-full -scale-x-100 object-cover" aria-label="Your camera" />
         <svg viewBox="0 0 400 300" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
           <defs><mask id="oval"><rect width="400" height="300" fill="white" /><ellipse cx="200" cy="150" rx="78" ry="104" fill="black" /></mask></defs>
           <rect width="400" height="300" fill="rgba(10,26,102,0.45)" mask="url(#oval)" />
           <ellipse cx="200" cy="150" rx="78" ry="104" fill="none" strokeWidth="4" stroke={checks && passed === checks.length ? "#d7f12c" : "white"} strokeDasharray={checks && passed === checks.length ? "0" : "8 6"} />
         </svg>
-        {held > 0 && <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-lime px-3 py-1 text-xs font-semibold text-navy">Hold still… {Math.max(0, Math.ceil((1500 - held) / 500))}</div>}
+        {held > 0 && <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-lime px-3 py-1 text-xs font-semibold text-slate-50">Hold still… {Math.max(0, Math.ceil((1500 - held) / 500))}</div>}
       </div>
       <div className="text-sm">
-        <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold text-navy">Selfie check</h3><button type="button" className="text-xs font-medium text-teal-700 underline" onClick={() => setGuide(true)}>Selfie guidelines</button></div>
+        <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold text-slate-50">Selfie check</h3><button type="button" className="text-xs font-medium text-teal-300 underline" onClick={() => setGuide(true)}>Selfie guidelines</button></div>
         {state === "loading" && (<div className="space-y-2"><p className="text-slate-500">Loading the face check…</p>
-          {slow && (<><p className="text-amber-800">This is taking longer than usual; your network may be slowing the download. You can wait, or take the photo yourself and an evaluator will review it.</p>
+          {slow && (<><p className="text-amber-200">This is taking longer than usual; your network may be slowing the download. You can wait, or take the photo yourself and an evaluator will review it.</p>
             <Button size="sm" variant="secondary" onClick={() => capture("manual")}>Take selfie myself</Button></>)}</div>)}
-        {state === "failed" && (<div className="space-y-2"><p className="text-amber-800">The automatic face check could not load on this device. Follow the guidelines and take the photo yourself; an evaluator will review it.</p>
+        {state === "failed" && (<div className="space-y-2"><p className="text-amber-200">The automatic face check could not load on this device. Follow the guidelines and take the photo yourself; an evaluator will review it.</p>
           <Button size="sm" variant="primary" onClick={() => capture("manual")}>Take selfie</Button></div>)}
         {state === "ready" && (
           <>
             <ul className="space-y-1.5">{(checks || []).map((c) => (
-              <li key={c.id} className="flex items-start gap-2">{c.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden />}
-                <span><span className={c.ok ? "text-slate-700" : "font-medium text-slate-900"}>{c.label}</span>{!c.ok && <span className="block text-xs text-red-700">{c.hint}</span>}</span></li>))}
+              <li key={c.id} className="flex items-start gap-2">{c.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-300" aria-hidden /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden />}
+                <span><span className={c.ok ? "text-slate-300" : "font-medium text-slate-100"}>{c.label}</span>{!c.ok && <span className="block text-xs text-red-300">{c.hint}</span>}</span></li>))}
               {!checks && <li className="flex items-center gap-2 text-slate-500"><Circle className="h-4 w-4" aria-hidden />Looking for your face…</li>}</ul>
             <p className="mt-3 text-xs text-slate-500">The photo is taken automatically when every item is green. {passed}/{checks?.length || 8} done.</p>
           </>
         )}
       </div>
       <Dialog open={guide} onClose={() => setGuide(false)} title="Selfie guidelines" wide>
-        <p className="mb-3 text-sm text-slate-600">Follow these steps so your selfie is accepted the first time.</p>
+        <p className="mb-3 text-sm text-slate-400">Follow these steps so your selfie is accepted the first time.</p>
         <ol className="space-y-3">{GUIDE.map(([t, d, bad], i) => (
-          <li key={t} className="flex gap-3 rounded-lg border border-slate-200 p-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-teal-50 text-xs font-bold text-teal-700">{String(i + 1).padStart(2, "0")}</span>
-            <div className="text-sm"><div className="font-semibold text-navy">{t}</div><div className="text-slate-600">{d}</div><div className="mt-1 text-xs text-red-700">Not accepted: {bad}</div></div></li>))}</ol>
+          <li key={t} className="flex gap-3 rounded-lg border border-slate-800 p-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-teal-500/10 text-xs font-bold text-teal-300">{String(i + 1).padStart(2, "0")}</span>
+            <div className="text-sm"><div className="font-semibold text-slate-50">{t}</div><div className="text-slate-400">{d}</div><div className="mt-1 text-xs text-red-300">Not accepted: {bad}</div></div></li>))}</ol>
         <p className="mt-3 text-xs text-slate-500">Stay on this page while the photo is checked.</p>
         <div className="mt-3 flex justify-end"><Button variant="primary" onClick={() => setGuide(false)}>Back to selfie</Button></div>
       </Dialog>
@@ -140,23 +140,23 @@ function Audio({ stream, onDone }: { stream: MediaStream; onDone: () => void }) 
   };
   return (
     <div className="grid gap-4 md:grid-cols-2">
-      <div className="rounded-lg bg-slate-50 p-4 text-center">
-        <h3 className="mb-2 text-sm font-semibold text-navy">Microphone</h3>
-        {!rec ? <><p className="mb-3 text-sm text-slate-600">Press the mic button, then read the numbers out loud in a normal voice.</p>
-          <button type="button" onClick={() => setRec(true)} className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-white shadow ring-1 ring-slate-200 hover:ring-teal-500" aria-label="Start the microphone check"><Mic className="h-6 w-6 text-teal-700" aria-hidden /></button></>
+      <div className="rounded-lg bg-slate-950 p-4 text-center">
+        <h3 className="mb-2 text-sm font-semibold text-slate-50">Microphone</h3>
+        {!rec ? <><p className="mb-3 text-sm text-slate-400">Press the mic button, then read the numbers out loud in a normal voice.</p>
+          <button type="button" onClick={() => setRec(true)} className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-slate-900 shadow ring-1 ring-slate-800 hover:ring-teal-500" aria-label="Start the microphone check"><Mic className="h-6 w-6 text-teal-300" aria-hidden /></button></>
           : <>
-            <p className="text-sm text-slate-600">Please read these numbers out loud</p>
-            <p className="my-2 text-3xl font-bold tracking-widest text-navy">{digits}</p>
-            <div className="mx-auto h-2 w-48 overflow-hidden rounded bg-slate-200" role="img" aria-label="Microphone level"><div className="h-full bg-teal-600 transition-all" style={{ width: `${Math.round(level * 100)}%` }} /></div>
-            <p className={`mt-2 text-sm ${micOk ? "font-medium text-teal-800" : "text-slate-500"}`}>{micOk ? "✓ We can hear you" : "Listening…"}</p>
+            <p className="text-sm text-slate-400">Please read these numbers out loud</p>
+            <p className="my-2 text-3xl font-bold tracking-widest text-slate-50">{digits}</p>
+            <div className="mx-auto h-2 w-48 overflow-hidden rounded bg-slate-800" role="img" aria-label="Microphone level"><div className="h-full bg-teal-600 transition-all" style={{ width: `${Math.round(level * 100)}%` }} /></div>
+            <p className={`mt-2 text-sm ${micOk ? "font-medium text-teal-200" : "text-slate-500"}`}>{micOk ? "✓ We can hear you" : "Listening…"}</p>
           </>}
       </div>
-      <div className="rounded-lg bg-slate-50 p-4 text-center">
-        <h3 className="mb-2 text-sm font-semibold text-navy">Speaker</h3>
-        <p className="mb-3 text-sm text-slate-600">Play a short tone and confirm you heard it.</p>
+      <div className="rounded-lg bg-slate-950 p-4 text-center">
+        <h3 className="mb-2 text-sm font-semibold text-slate-50">Speaker</h3>
+        <p className="mb-3 text-sm text-slate-400">Play a short tone and confirm you heard it.</p>
         <Button size="sm" onClick={beep}><Volume2 className="h-4 w-4" aria-hidden />Play test sound</Button>
         {played && <div className="mt-3 flex justify-center gap-2"><Button size="sm" variant={heard ? "primary" : "secondary"} onClick={() => setHeard(true)}>I heard it</Button><Button size="sm" onClick={() => { setHeard(false); }}>I didn&apos;t hear it</Button></div>}
-        {heard === false && <p className="mt-2 text-xs text-red-700">Check your volume and output device, then play it again.</p>}
+        {heard === false && <p className="mt-2 text-xs text-red-300">Check your volume and output device, then play it again.</p>}
       </div>
       <div className="md:col-span-2 flex justify-end"><Button variant="primary" disabled={!micOk || !heard} reason={!micOk ? "Read the numbers out loud first" : "Confirm you heard the test sound"} onClick={onDone}>Continue</Button></div>
     </div>

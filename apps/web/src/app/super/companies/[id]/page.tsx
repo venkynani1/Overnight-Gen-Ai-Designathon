@@ -8,7 +8,7 @@ import { api, ApiError, inr, when } from "@/lib/api";
 import { BillBreakdown, INVOICE_TONE, MODEL_LABEL, MonthPicker, Plan, PlanEditor, planSummary, thisMonth } from "@/components/billing";
 import { Credentials } from "@/components/credentials";
 import { Shell } from "@/components/shell";
-import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Spinner, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Spinner, Tabs, Stagger, Stat } from "@/components/ui";
 
 type Tab = "usage" | "plan" | "people" | "invoices" | "details";
 
@@ -30,7 +30,7 @@ export default function Company() {
       {!c.is_platform && (suspended
         ? <Button onClick={() => act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "ACTIVE" } }), "Access restored. The company's staff can sign in again.")}><PlayCircle className="h-4 w-4" aria-hidden />Restore access</Button>
         : <Button variant="danger" onClick={() => { if (confirm(`Suspend ${c.name}? Their staff are signed out at once and cannot sign in; candidates cannot start new attempts.`)) act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "SUSPENDED" } }), "Suspended. Their staff have been signed out."); }}><PauseCircle className="h-4 w-4" aria-hidden />Suspend</Button>)}</>}>
-      <p className="-mt-4 mb-4 text-sm text-slate-600"><Link href="/super/companies" className="text-teal-800 underline">Companies</Link> · {MODEL_LABEL[c.plan.model]}: {planSummary(c.plan)}</p>
+      <p className="-mt-4 mb-4 text-sm text-slate-400"><Link href="/super/companies" className="text-teal-200 underline">Companies</Link> · {MODEL_LABEL[c.plan.model]}: {planSummary(c.plan)}</p>
       {msg && <Alert tone="ok" className="mb-3">{msg}</Alert>}
       {err && <Alert tone="error" className="mb-3">{err}</Alert>}
       <Tabs label="Company sections" value={tab} onChange={setTab} tabs={[{ id: "usage", label: "Usage & bill" }, { id: "plan", label: "Plan" }, { id: "people", label: `People (${c.staff.length})` },
@@ -54,17 +54,17 @@ function Usage({ c, month, setMonth, onInvoice, onErr }: any) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3"><MonthPicker value={month} onChange={setMonth} />
-        {invoiced ? <span className="text-sm text-slate-600">Invoiced as <Link className="font-mono text-teal-800 underline" href={`/invoice/${invoiced.id}`}>{invoiced.number}</Link></span>
+        {invoiced ? <span className="text-sm text-slate-400">Invoiced as <Link className="font-mono text-teal-200 underline" href={`/invoice/${invoiced.id}`}>{invoiced.number}</Link></span>
           : <Button variant="primary" busy={busy} onClick={gen}><FileText className="h-4 w-4" aria-hidden />Prepare invoice for {u.month}</Button>}</div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">{[["Attempts started", u.attempts], ["People", u.candidates], ["Completed", u.completed], ["Invited, not started", u.waiting_to_start],
+      <Stagger className="grid grid-cols-2 gap-3 md:grid-cols-5">{[["Attempts started", u.attempts], ["People", u.candidates], ["Completed", u.completed], ["Invited, not started", u.waiting_to_start],
         ["AI cost (metered)", inr(u.ai_cost)]].map(([k, v]) => (
-        <Card key={k as string} className="p-4"><div className="text-xs font-medium uppercase tracking-wide text-slate-500">{k}</div><div className="mt-1 text-xl font-semibold tabular-nums">{v as any}</div></Card>))}</div>
+        <Stat key={k as string} label={k as string} value={v as any} />))}</Stagger>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Card className="overflow-x-auto">
-          <div className="border-b px-4 py-3 text-sm font-semibold text-navy">By assessment · {u.month}</div>
-          <table className="w-full text-sm"><thead><tr className="border-b bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="p-2.5">Assessment</th><th className="text-right">Attempts</th><th className="text-right">People</th><th className="text-right">Completed</th><th className="text-right">Tokens</th><th className="p-2.5 text-right">AI cost</th></tr></thead>
+          <div className="border-b px-4 py-3 text-sm font-semibold text-slate-50">By assessment · {u.month}</div>
+          <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500"><th className="p-2.5">Assessment</th><th className="text-right">Attempts</th><th className="text-right">People</th><th className="text-right">Completed</th><th className="text-right">Tokens</th><th className="p-2.5 text-right">AI cost</th></tr></thead>
             <tbody>{u.by_assessment.length === 0 ? <tr><td colSpan={6} className="p-6 text-center text-slate-500">No attempts started in {u.month}.</td></tr> : u.by_assessment.map((a: any) => (
-              <tr key={a.assessment_id} className="border-b border-slate-100"><td className="p-2.5">{a.title}</td><td className="text-right tabular-nums">{a.attempts}</td><td className="text-right tabular-nums">{a.candidates}</td>
+              <tr key={a.assessment_id} className="border-b border-slate-900"><td className="p-2.5">{a.title}</td><td className="text-right tabular-nums">{a.attempts}</td><td className="text-right tabular-nums">{a.candidates}</td>
                 <td className="text-right tabular-nums">{a.completed}</td><td className="text-right tabular-nums">{a.tokens.toLocaleString("en-IN")}</td><td className="p-2.5 text-right tabular-nums">{inr(a.ai_cost)}</td></tr>))}</tbody></table>
           <p className="px-4 py-2 text-xs text-slate-500">{u.definition}</p>
         </Card>
@@ -91,11 +91,11 @@ function People({ c, onChange, onErr }: any) {
   const close = () => { setOpen(false); setMade(null); setF({ name: "", email: "", role: "ADMIN", send_email: false }); };
   return (
     <Card className="overflow-x-auto">
-      <div className="flex items-center justify-between border-b px-4 py-3"><span className="text-sm font-semibold text-navy">Company staff</span>
+      <div className="flex items-center justify-between border-b px-4 py-3"><span className="text-sm font-semibold text-slate-50">Company staff</span>
         <Button size="sm" variant="primary" onClick={() => setOpen(true)}><UserPlus className="h-3.5 w-3.5" aria-hidden />Add admin or evaluator</Button></div>
-      <table className="w-full text-sm"><thead><tr className="border-b bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="p-2.5">Name</th><th>Email</th><th>Role</th><th>Password</th><th /></tr></thead>
+      <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500"><th className="p-2.5">Name</th><th>Email</th><th>Role</th><th>Password</th><th /></tr></thead>
         <tbody>{c.staff.map((u: any) => (
-          <tr key={u.id} className="border-b border-slate-100"><td className="p-2.5 font-medium">{u.name}</td><td>{u.email}</td><td>{u.role === "ADMIN" ? "Admin" : "Evaluator"}</td>
+          <tr key={u.id} className="border-b border-slate-900"><td className="p-2.5 font-medium">{u.name}</td><td>{u.email}</td><td>{u.role === "ADMIN" ? "Admin" : "Evaluator"}</td>
             <td>{u.must_change_password ? <Badge tone="amber">Temporary, not yet changed</Badge> : <Badge tone="teal">Set by user</Badge>}</td>
             <td className="p-2.5 text-right"><Button size="sm" onClick={() => reset(u)}><KeyRound className="h-3.5 w-3.5" aria-hidden />New temporary password</Button></td></tr>))}</tbody></table>
       <Dialog open={open} onClose={close} title={made ? "Login details" : "Add a company user"}>
@@ -115,9 +115,9 @@ function People({ c, onChange, onErr }: any) {
 function Invoices({ c, act }: any) {
   return (
     <Card className="overflow-x-auto">
-      <table className="w-full text-sm"><thead><tr className="border-b bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="p-2.5">Invoice</th><th>Month</th><th>Status</th><th>Issued</th><th>Due</th><th className="text-right">Total</th><th className="p-2.5" /></tr></thead>
+      <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500"><th className="p-2.5">Invoice</th><th>Month</th><th>Status</th><th>Issued</th><th>Due</th><th className="text-right">Total</th><th className="p-2.5" /></tr></thead>
         <tbody>{c.invoices.length === 0 ? <tr><td colSpan={7} className="p-6 text-center text-slate-500">No invoices yet. Prepare one from Usage & bill.</td></tr> : c.invoices.map((i: any) => (
-          <tr key={i.id} className="border-b border-slate-100"><td className="p-2.5"><Link className="font-mono text-xs text-teal-800 underline" href={`/invoice/${i.id}`}>{i.number}</Link></td><td>{i.period}</td>
+          <tr key={i.id} className="border-b border-slate-900"><td className="p-2.5"><Link className="font-mono text-xs text-teal-200 underline" href={`/invoice/${i.id}`}>{i.number}</Link></td><td>{i.period}</td>
             <td><Badge tone={INVOICE_TONE[i.status]}>{i.status}</Badge>{i.payment_ref && <div className="text-xs text-slate-500">Ref {i.payment_ref}</div>}</td>
             <td className="text-xs">{i.issued_at ? when(i.issued_at) : "—"}</td><td className="text-xs">{i.due_at ? when(i.due_at) : "—"}</td><td className="text-right font-medium tabular-nums">{inr(i.total)}</td>
             <td className="space-x-1 p-2.5 text-right whitespace-nowrap">

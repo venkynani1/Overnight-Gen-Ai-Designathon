@@ -17,9 +17,9 @@ type Form = typeof BLANK;
 
 const Toggle = ({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => (
   <label className={clsx("flex items-start gap-2.5 text-sm", disabled && "opacity-50")}><input type="checkbox" className="mt-0.5 h-4 w-4 accent-teal-700" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-    <span><span className="font-medium text-slate-800">{label}</span>{hint && <span className="block text-xs text-slate-500">{hint}</span>}</span></label>
+    <span><span className="font-medium text-slate-200">{label}</span>{hint && <span className="block text-xs text-slate-500">{hint}</span>}</span></label>
 );
-const H = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{children}</h3>;
+const H = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 mt-1 text-[13px] font-medium text-slate-400">{children}</h3>;
 
 async function download(path: string, name: string) {
   const res = await fetch(`/api${path}`, { credentials: "include" });
@@ -77,26 +77,26 @@ export default function Assessments() {
   const chosen = problems.find((p) => p.v.id === f?.vid);
 
   return (
-    <Shell roles={["ADMIN"]} title="Assessments" actions={<div className="flex gap-2"><Link href="/admin/builder" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-teal-600 px-3 text-sm font-medium text-teal-800 hover:bg-teal-50">Build with AI</Link><Button variant="primary" onClick={openNew}><Plus className="h-4 w-4" aria-hidden />New assessment</Button></div>}>
+    <Shell roles={["ADMIN"]} title="Assessments" actions={<div className="flex gap-2"><Link href="/admin/builder" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-teal-600 px-3 text-sm font-medium text-teal-200 hover:bg-teal-500/10">Build with AI</Link><Button variant="primary" onClick={openNew}><Plus className="h-4 w-4" aria-hidden />New assessment</Button></div>}>
       {toast && <Alert tone="info" className="mb-4">{toast}</Alert>}
-      <div className="mb-3 flex items-center justify-between gap-3 text-sm text-slate-600"><span>An assessment has one or more problems and a debug round, with its own time, scoring, prompt allowance and proctoring. Everything can be edited later.</span>
+      <div className="mb-3 flex items-center justify-between gap-3 text-sm text-slate-400"><span>An assessment has one or more problems and a debug round, with its own time, scoring, prompt allowance and proctoring. Everything can be edited later.</span>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Show archived</label></div>
       {as.isLoading ? <Spinner /> : rows.length === 0 ? <Card className="p-10 text-center text-sm text-slate-500">No assessments yet. Press “New assessment”.</Card> : (
         <div className="grid gap-3 lg:grid-cols-2">{rows.map((a) => (
           <Card key={a.id} className={clsx("flex flex-col p-4", a.archived && "opacity-60")}>
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0"><div className="font-semibold text-slate-900">{a.title}</div><div className="text-xs text-slate-500">{(a.problems || []).length > 1 ? `${a.problems.length} problems + debug round: ${a.problems.join(", ")}` : `Problem: ${a.challenge}`}</div></div>
+            <div className="flex flex-col-reverse items-start justify-between gap-2 sm:flex-row">
+              <div className="min-w-0"><div className="font-semibold text-slate-100">{a.title}</div><div className="text-xs text-slate-500">{(a.problems || []).length > 1 ? `${a.problems.length} problems + debug round: ${a.problems.join(", ")}` : `Problem: ${a.challenge}`}</div></div>
               <div className="flex shrink-0 flex-wrap justify-end gap-1"><ModeBadge mode={a.mode} />{a.difficulty && <Badge>{a.difficulty}</Badge>}{a.proctoring?.enabled && <Badge tone="blue">proctored</Badge>}{a.archived && <Badge>archived</Badge>}</div>
             </div>
             <div className="mt-1 text-xs text-slate-500">{(a.languages || ["python"]).map((l: string) => LANG_LABEL[l] || l).join(" · ")}</div>
             <div className="mt-3 grid grid-cols-4 gap-2 text-center text-xs">{[["Duration", `${Math.round(a.time_limit_s / 60)} min`], ["Prompts", a.prompt_limit], ["Pass mark", `${a.pass_mark}%`], ["Candidates", `${a.sessions}`]].map(([k, v]) => (
-              <div key={k as string} className="rounded-md bg-slate-50 py-2"><div className="text-sm font-semibold text-slate-800">{v as any}</div><div className="text-slate-500">{k}</div></div>))}</div>
+              <div key={k as string} className="rounded-md bg-slate-950 py-2"><div className="text-sm font-semibold text-slate-200">{v as any}</div><div className="text-slate-500">{k}</div></div>))}</div>
             {(a.skill_tags?.length > 0 || a.deadline_at) && <div className="mt-2 text-xs text-slate-500">{a.skill_tags?.join(" · ")}{a.deadline_at ? `${a.skill_tags?.length ? " · " : ""}complete by ${when(a.deadline_at)}` : ""}</div>}
             {a.sessions > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(a.status_counts).map(([k, v]) => <span key={k} className="flex items-center gap-1"><StatusBadge s={k} /><span className="text-xs tabular-nums">{v as number}</span></span>)}</div>}
-            <div className="mt-auto flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+            <div className="mt-auto flex flex-wrap gap-1.5 border-t border-slate-900 pt-3">
               <Button size="sm" onClick={() => openEdit(a)}><Pencil className="h-3.5 w-3.5" aria-hidden />Edit</Button>
-              <Link href={`/admin/invitations?a=${a.id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 px-2.5 text-sm hover:bg-slate-50"><Mail className="h-3.5 w-3.5" aria-hidden />Invite</Link>
-              <Link href={`/admin/results?a=${a.id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 px-2.5 text-sm hover:bg-slate-50"><BarChart3 className="h-3.5 w-3.5" aria-hidden />Results</Link>
+              <Link href={`/admin/invitations?a=${a.id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-700 px-2.5 text-sm hover:bg-slate-950"><Mail className="h-3.5 w-3.5" aria-hidden />Invite</Link>
+              <Link href={`/admin/results?a=${a.id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-700 px-2.5 text-sm hover:bg-slate-950"><BarChart3 className="h-3.5 w-3.5" aria-hidden />Results</Link>
               <span className="ml-auto flex gap-1">
                 <Button size="sm" variant="ghost" title="Duplicate" onClick={() => act(() => api(`/assessments/${a.id}/duplicate`, { method: "POST" }), "Duplicated.")}><Copy className="h-3.5 w-3.5" aria-label="Duplicate" /></Button>
                 <Button size="sm" variant="ghost" title={a.archived ? "Restore" : "Archive"} onClick={() => act(() => api(`/assessments/${a.id}/archive`, { method: "POST" }), a.archived ? "Restored." : "Archived.")}><Archive className="h-3.5 w-3.5" aria-label="Archive" /></Button>
@@ -121,9 +121,9 @@ export default function Assessments() {
                     <Button size="sm" variant="ghost" title="Remove problem" onClick={() => { const more = f.more.filter((_, j) => j !== i); set({ more, langs: langsFor(f.vid, more) }); }}><Trash2 className="h-3.5 w-3.5" aria-label="Remove problem" /></Button>
                   </div>))}
                 {f.more.length < 4 && problems.length > f.more.length + 1 && <Button size="sm" className="mt-2" onClick={() => { const next = problems.find(({ v }) => v.id !== f.vid && !f.more.includes(v.id)); if (next) { const more = [...f.more, next.v.id]; set({ more, langs: langsFor(f.vid, more) }); } }}><Plus className="h-3.5 w-3.5" aria-hidden />Add another problem</Button>}
-                {f.more.length > 0 && <p className="mt-2 rounded bg-teal-50 p-2 text-xs text-teal-900">Candidates build all {f.more.length + 1} problems with the AI in one sitting, then one debug round plants a bug in each solution that passed. The prompt allowance applies per problem; the duration covers everything.</p>}
+                {f.more.length > 0 && <p className="mt-2 rounded bg-teal-500/10 p-2 text-xs text-teal-200">Candidates build all {f.more.length + 1} problems with the AI in one sitting, then one debug round plants a bug in each solution that passed. The prompt allowance applies per problem; the duration covers everything.</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                  <span className="text-slate-600">Or add your own:</span>
+                  <span className="text-slate-400">Or add your own:</span>
                   <Button size="sm" onClick={() => download("/problem-template.xlsx", "hexaiq-problem-template.xlsx").catch(() => note("Download failed."))}><Download className="h-3.5 w-3.5" aria-hidden />Download problem template</Button>
                   <input ref={fileRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => { const x = e.target.files?.[0]; if (x) onUpload(x); e.target.value = ""; }} />
                   <Button size="sm" busy={uploading} onClick={() => fileRef.current?.click()}><Upload className="h-3.5 w-3.5" aria-hidden />Upload filled template</Button>
@@ -153,17 +153,17 @@ export default function Assessments() {
               <Field label="Pass mark (out of 100)"><input className={inputCls} type="number" min={0} max={100} value={f.pass} onChange={(e) => set({ pass: +e.target.value })} /></Field>
               <Field label="Prompt allowance" hint="Requests a candidate may send to the AI assistant">
                 <div className="flex gap-1.5">{PROMPT_PRESETS.map((n) => <button key={n} type="button" onClick={() => set({ prompts: n })} aria-pressed={f.prompts === n}
-                  className={clsx("rounded-md border px-3 py-1.5 text-sm", f.prompts === n ? "border-teal-700 bg-teal-50 font-medium" : "border-slate-300")}>{n}</button>)}
+                  className={clsx("rounded-md border px-3 py-1.5 text-sm", f.prompts === n ? "border-teal-700 bg-teal-500/10 font-medium" : "border-slate-700")}>{n}</button>)}
                   <input aria-label="Custom prompt allowance" className={inputCls + " w-20"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></div></Field>
               <Field label="Advisory token target (optional)" hint="Guidance only — never blocks or changes marks"><input className={inputCls} type="number" min={0} step={1000} value={f.target} onChange={(e) => set({ target: e.target.value })} placeholder="e.g. 60000" /></Field>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-2">
-                <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Scoring rubric (out of 100, set by the designathon brief)</div>
-                <ul className="space-y-1 text-xs text-slate-600">{RUBRIC.map(([t, n, d]) => <li key={t}><span className="font-semibold text-navy">{t} · {n}</span> — {d}</li>)}</ul></div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 sm:col-span-2">
+                <div className="mb-1.5 text-[13px] font-medium text-slate-400">Scoring rubric (out of 100, set by the designathon brief)</div>
+                <ul className="space-y-1 text-xs text-slate-400">{RUBRIC.map(([t, n, d]) => <li key={t}><span className="font-semibold text-slate-50">{t} · {n}</span> — {d}</li>)}</ul></div>
             </section>
             <section>
               <H>Proctoring</H>
               <Toggle label="Enable proctoring" hint="Candidates are told exactly what is monitored and must consent before starting." checked={f.proctor.enabled} onChange={(v) => set({ proctor: { ...f.proctor, enabled: v } })} />
-              <div className="mt-2 grid gap-2 border-l-2 border-slate-200 pl-4 sm:grid-cols-2">
+              <div className="mt-2 grid gap-2 border-l-2 border-slate-800 pl-4 sm:grid-cols-2">
                 <Toggle disabled={!f.proctor.enabled} label="Detect leaving the tab" checked={f.proctor.tab_switch} onChange={(v) => set({ proctor: { ...f.proctor, tab_switch: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Require full screen" checked={f.proctor.fullscreen} onChange={(v) => set({ proctor: { ...f.proctor, fullscreen: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Camera on (not recorded)" checked={f.proctor.webcam} onChange={(v) => set({ proctor: { ...f.proctor, webcam: v } })} />
@@ -174,7 +174,7 @@ export default function Assessments() {
               </div>
             </section>
             {err && <Alert tone="error">{err}</Alert>}
-            <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
+            <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-4">
               <span className="text-xs text-slate-500">{f.id ? "Changes apply to candidates who have not started yet." : "Next: invite candidates from the Invitations section."}</span>
               <div className="flex gap-2"><Button onClick={() => setF(null)}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.title.trim() || f.title.trim().length < 3 || (!f.id && !f.vid)} reason="Enter a name and choose a problem" onClick={save}>{f.id ? "Save changes" : "Create assessment"}</Button></div>
             </div>
@@ -182,7 +182,7 @@ export default function Assessments() {
         )}
       </Dialog>
       <Dialog open={!!confirmDel} onClose={() => setConfirmDel(null)} title="Delete this assessment?">
-        <p className="text-sm text-slate-700">“{confirmDel?.title}” and its unused invitations will be permanently removed.</p>
+        <p className="text-sm text-slate-300">“{confirmDel?.title}” and its unused invitations will be permanently removed.</p>
         <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setConfirmDel(null)}>Cancel</Button><Button variant="danger" onClick={() => { const a = confirmDel; setConfirmDel(null); act(() => api(`/assessments/${a.id}`, { method: "DELETE" }), "Deleted."); }}>Delete</Button></div>
       </Dialog>
     </Shell>

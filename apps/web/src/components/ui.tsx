@@ -1,88 +1,104 @@
 "use client";
-// Small shadcn/ui-style primitives (hand-authored: Tailwind classes + accessible markup).
+// HexaIQ primitives: Tailwind + accessible markup, motion from `motion/react` (respects reduced-motion via MotionConfig).
 import clsx from "clsx";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-react";
-import React, { useEffect, useId, useRef } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import React, { useEffect, useId, useRef, useSyncExternalStore } from "react";
 
-type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger"; size?: "sm" | "md"; busy?: boolean; reason?: string };
+type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" | "signal"; size?: "sm" | "md" | "lg"; busy?: boolean; reason?: string };
 export function Button({ variant = "secondary", size = "md", busy, reason, className, children, disabled, ...p }: BtnProps) {
   return (
     <button {...p} disabled={disabled || busy} title={disabled && reason ? reason : p.title}
-      className={clsx("inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        size === "sm" ? "h-8 px-3 text-xs" : "h-10 px-4 text-sm",
-        variant === "primary" && "bg-teal-700 text-white shadow-sm hover:bg-teal-800",
-        variant === "secondary" && "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50",
-        variant === "ghost" && "text-slate-700 hover:bg-slate-100",
-        variant === "danger" && "bg-red-700 text-white hover:bg-red-800", className)}>
+      className={clsx("group/btn relative inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] font-medium",
+        "transition-[background-color,border-color,color,box-shadow,transform] duration-200 ease-[var(--ease-out-quint)] active:scale-[0.97]",
+        "disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100",
+        size === "sm" ? "h-8 px-3 text-xs" : size === "lg" ? "h-12 px-6 text-[15px]" : "h-10 px-4 text-sm",
+        variant === "primary" && "bg-[linear-gradient(180deg,#3d57ff,#2440f2)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_2px_rgba(0,0,0,0.5)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_0_1px_rgba(127,141,255,0.45),0_8px_28px_-8px_rgba(47,73,255,0.8)] enabled:hover:brightness-110",
+        variant === "secondary" && "border border-slate-700 bg-slate-900/80 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] enabled:hover:border-slate-600 enabled:hover:bg-slate-800",
+        variant === "ghost" && "text-slate-300 enabled:hover:bg-slate-800/80 enabled:hover:text-slate-50",
+        variant === "danger" && "bg-[#e5334b] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] enabled:hover:bg-[#f0475e]",
+        variant === "signal" && "bg-lime font-semibold text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] enabled:hover:shadow-[0_0_0_1px_rgba(215,241,44,0.5),0_8px_28px_-8px_rgba(215,241,44,0.7)]", className)}>
       {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}{children}
     </button>
   );
 }
 
 export function Card({ className, children, ...p }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div {...p} className={clsx("rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(10,26,102,0.06)]", className)}>{children}</div>;
+  return <div {...p} className={clsx("edge-lit rounded-[14px] border border-slate-800 bg-slate-900", className)}>{children}</div>;
 }
 
 const TONES: Record<string, string> = {
-  slate: "bg-slate-100 text-slate-700 border-slate-200", teal: "bg-emerald-50 text-emerald-800 border-emerald-200", amber: "bg-amber-50 text-amber-900 border-amber-300",
-  red: "bg-red-50 text-red-800 border-red-200", blue: "bg-sky-50 text-sky-800 border-sky-200", violet: "bg-violet-50 text-violet-800 border-violet-200",
+  slate: "bg-slate-800/70 text-slate-300 border-slate-700", teal: "bg-emerald-400/10 text-emerald-300 border-emerald-400/25", amber: "bg-amber-400/10 text-amber-200 border-amber-400/30",
+  red: "bg-red-400/10 text-red-300 border-red-400/30", blue: "bg-sky-400/10 text-sky-300 border-sky-400/25", violet: "bg-violet-400/10 text-violet-300 border-violet-400/30",
+  signal: "bg-lime/10 text-lime border-lime/30", brand: "bg-teal-500/15 text-teal-200 border-teal-400/30",
 };
 export function Badge({ tone = "slate", children, className, title }: { tone?: keyof typeof TONES | string; children: React.ReactNode; className?: string; title?: string }) {
-  return <span title={title} className={clsx("inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide", TONES[tone] || TONES.slate, className)}>{children}</span>;
+  return <span title={title} className={clsx("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-semibold tracking-wide", TONES[tone] || TONES.slate, className)}>{children}</span>;
 }
 
 export function ModeBadge({ mode }: { mode: string }) {
-  if (mode === "LIVE") return <Badge tone="teal" title="Live AI provider">Live AI</Badge>;
+  if (mode === "LIVE") return <Badge tone="signal" title="Live AI provider"><span className="h-1.5 w-1.5 rounded-full bg-lime" style={{ animation: "signal 1.4s ease-in-out infinite" }} aria-hidden />Live AI</Badge>;
   if (mode === "TEST") return <Badge tone="red" title="Automated-test fixtures. Not a live model.">Test fixtures</Badge>;
-  if (mode === "REPLAY") return <Badge tone="amber" title="Scripted replay assistant. Not a live model; token figures are estimates.">Replay — scripted assistant</Badge>;
+  if (mode === "REPLAY") return <Badge tone="amber" title="Scripted replay assistant. Not a live model; token figures are estimates.">Replay · scripted assistant</Badge>;
   return <Badge tone="violet" title="Authored demonstration data, not measured sessions.">Synthetic demo data</Badge>;
 }
 
 export function Alert({ tone = "info", title, children, className }: { tone?: "info" | "warn" | "error" | "ok"; title?: string; children?: React.ReactNode; className?: string }) {
   const Icon = tone === "warn" ? AlertTriangle : tone === "error" ? XCircle : tone === "ok" ? CheckCircle2 : Info;
   return (
-    <div role={tone === "error" || tone === "warn" ? "alert" : "status"}
-      className={clsx("flex gap-2 rounded-md border p-2.5 text-sm", tone === "info" && "border-sky-200 bg-sky-50 text-sky-900", tone === "warn" && "border-amber-300 bg-amber-50 text-amber-900",
-        tone === "error" && "border-red-300 bg-red-50 text-red-900", tone === "ok" && "border-teal-200 bg-teal-50 text-teal-900", className)}>
-      <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      <div className="min-w-0">{title && <div className="font-semibold">{title}</div>}{children}</div>
-    </div>
+    <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+      role={tone === "error" || tone === "warn" ? "alert" : "status"}
+      className={clsx("flex gap-2.5 rounded-[10px] border px-3 py-2.5 text-sm",
+        tone === "info" && "border-sky-400/25 bg-sky-400/[0.07] text-sky-100", tone === "warn" && "border-amber-400/30 bg-amber-400/[0.08] text-amber-100",
+        tone === "error" && "border-red-400/35 bg-red-400/[0.08] text-red-100", tone === "ok" && "border-teal-400/30 bg-teal-500/10 text-teal-50", className)}>
+      <Icon className={clsx("mt-0.5 h-4 w-4 shrink-0", tone === "info" && "text-sky-300", tone === "warn" && "text-amber-300", tone === "error" && "text-red-300", tone === "ok" && "text-lime")} aria-hidden />
+      <div className="min-w-0">{title && <div className="font-semibold text-white">{title}</div>}{children}</div>
+    </motion.div>
   );
 }
 
 export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
-  // Keep the latest onClose in a ref so the effect below depends ONLY on `open`. Previously the effect also depended on
-  // `onClose` (a new function on every parent render), so each keystroke re-ran it and moved focus to the dialog container.
+  // Keep the latest onClose in a ref so the effect below depends ONLY on `open` (focus must not jump while typing).
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const k = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", k);
-    const first = ref.current?.querySelector<HTMLElement>("input, textarea, select, button:not([aria-label='Close dialog'])");
-    (first ?? ref.current)?.focus();
-    return () => window.removeEventListener("keydown", k);
+    const t = setTimeout(() => {
+      const first = ref.current?.querySelector<HTMLElement>("input, textarea, select, button:not([aria-label='Close dialog'])");
+      (first ?? ref.current)?.focus();
+    }, 30);
+    return () => { window.removeEventListener("keydown", k); clearTimeout(t); };
   }, [open]);
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={id}
-        className={clsx("flex max-h-[90vh] w-full flex-col rounded-lg bg-white shadow-xl", wide ? "max-w-4xl" : "max-w-lg")}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-          <h2 id={id} className="text-base font-semibold">{title}</h2>
-          <button onClick={onClose} aria-label="Close dialog" className="rounded p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
-        </div>
-        <div className="overflow-auto p-4">{children}</div>
-      </div>
-    </div>
+    <AnimatePresence>
+      {open && (
+        <motion.div key="overlay" className="fixed inset-0 z-50 flex items-end justify-center bg-[#03050f]/70 p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
+          onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+          <motion.div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={id}
+            initial={{ opacity: 0, y: 18, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }}
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            className={clsx("edge-lit flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-slate-700 bg-slate-900 text-slate-100 sm:rounded-2xl", wide ? "sm:max-w-4xl" : "sm:max-w-lg")}>
+            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+              <h2 id={id} className="font-[family-name:var(--font-display)] text-[17px] font-semibold tracking-[-0.01em] text-white">{title}</h2>
+              <button onClick={onClose} aria-label="Close dialog" className="rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="overflow-auto p-5">{children}</div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange, dark, label }: { tabs: { id: T; label: React.ReactNode }[]; value: T; onChange: (v: T) => void; dark?: boolean; label: string }) {
+  const group = useId();
   return (
-    <div role="tablist" aria-label={label} className={clsx("flex gap-1 overflow-x-auto border-b px-2", dark ? "border-slate-700" : "border-slate-200")}
+    <div role="tablist" aria-label={label} className={clsx("flex gap-1 overflow-x-auto border-b px-2", dark ? "border-slate-700/70" : "border-slate-800")}
       onKeyDown={(e) => {
         const i = tabs.findIndex((t) => t.id === value);
         if (e.key === "ArrowRight") onChange(tabs[(i + 1) % tabs.length].id);
@@ -90,10 +106,9 @@ export function Tabs<T extends string>({ tabs, value, onChange, dark, label }: {
       }}>
       {tabs.map((t) => (
         <button key={t.id} role="tab" aria-selected={value === t.id} tabIndex={value === t.id ? 0 : -1} onClick={() => onChange(t.id)}
-          className={clsx("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium", value === t.id
-            ? dark ? "border-teal-400 text-white" : "border-teal-700 text-teal-800"
-            : dark ? "border-transparent text-slate-400 hover:text-slate-200" : "border-transparent text-slate-600 hover:text-slate-900")}>
+          className={clsx("relative whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors", value === t.id ? "text-white" : "text-slate-400 hover:text-slate-200")}>
           {t.label}
+          {value === t.id && <motion.span layoutId={`tab-${group}`} className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-[linear-gradient(90deg,#7f8dff,#d7f12c)]" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
         </button>
       ))}
     </div>
@@ -101,10 +116,58 @@ export function Tabs<T extends string>({ tabs, value, onChange, dark, label }: {
 }
 
 export const Field = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
-  <label className="block text-sm"><span className="mb-1 block font-medium text-slate-700">{label}</span>{children}{hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}</label>
+  <label className="block text-sm"><span className="mb-1.5 block text-[13px] font-medium text-slate-200">{label}</span>{children}{hint && <span className="mt-1.5 block text-xs text-slate-500">{hint}</span>}</label>
 );
-export const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100";
-export const Spinner = ({ label = "Loading…" }: { label?: string }) => <div role="status" className="flex items-center gap-2 p-6 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{label}</div>;
+export const inputCls = "w-full rounded-[9px] border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-slate-50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] placeholder:text-slate-600 transition-[border-color,box-shadow] duration-200 hover:border-slate-600 focus:border-teal-400 focus:outline-none focus:ring-[3px] focus:ring-teal-500/25 disabled:opacity-60";
+
+/** Loading state: a skeleton block layout, with the label for screen readers. */
+export const Spinner = ({ label = "Loading…" }: { label?: string }) => (
+  <div role="status" className="space-y-3 p-6" aria-label={label}>
+    <div className="flex items-center gap-2 text-sm text-slate-400"><span className="flex gap-1" aria-hidden>{[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 rounded-full bg-teal-400" style={{ animation: `signal 1s ${i * 0.15}s ease-in-out infinite` }} />)}</span>{label}</div>
+    <div className="skeleton h-3 w-2/3" /><div className="skeleton h-3 w-1/2" /><div className="skeleton h-3 w-3/5" />
+  </div>
+);
+export const Skeleton = ({ className }: { className?: string }) => <div className={clsx("skeleton", className)} aria-hidden />;
+
+/** Section reveal: fades up when scrolled into view (once). */
+export function Reveal({ children, delay = 0, className, as = "div" }: { children: React.ReactNode; delay?: number; className?: string; as?: "div" | "section" | "li" }) {
+  const M = motion[as];
+  return <M className={className} initial={{ opacity: 0, y: 22 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }}
+    transition={{ duration: 0.7, delay, ease: [0.22, 1, 0.36, 1] }}>{children}</M>;
+}
+
+/** Staggered list entrance for dashboard grids. */
+export const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.05 } } };
+export const rise = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] as const } } };
+
+// ---------------------------------------------------------------------------------------- toasts
+type Toast = { id: number; tone: "ok" | "info" | "warn" | "error"; text: string };
+let toasts: Toast[] = []; let seq = 0; const subs = new Set<() => void>();
+const emit = () => subs.forEach((f) => f());
+export function toast(text: string, tone: Toast["tone"] = "ok", ms = 4500) {
+  const t = { id: ++seq, tone, text }; toasts = [...toasts.slice(-3), t]; emit();
+  setTimeout(() => { toasts = toasts.filter((x) => x.id !== t.id); emit(); }, ms);
+}
+export function Toaster() {
+  const list = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => toasts, () => toasts);
+  return (
+    <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-[80] flex flex-col items-center gap-2 px-4">
+      <AnimatePresence initial={false}>
+        {list.map((t) => {
+          const Icon = t.tone === "warn" ? AlertTriangle : t.tone === "error" ? XCircle : t.tone === "info" ? Info : CheckCircle2;
+          return (
+            <motion.div key={t.id} layout initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ type: "spring", stiffness: 480, damping: 36 }} role="status"
+              className="pointer-events-auto flex max-w-md items-start gap-2.5 rounded-xl border border-slate-700 bg-slate-900/95 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.8)] backdrop-blur">
+              <Icon className={clsx("mt-0.5 h-4 w-4 shrink-0", t.tone === "warn" && "text-amber-300", t.tone === "error" && "text-red-300", t.tone === "info" && "text-sky-300", t.tone === "ok" && "text-lime")} aria-hidden />
+              <span>{t.text}</span>
+              <button aria-label="Dismiss" className="ml-1 shrink-0 text-slate-500 hover:text-white" onClick={() => { toasts = toasts.filter((x) => x.id !== t.id); emit(); }}><X className="h-4 w-4" /></button>
+            </motion.div>);
+        })}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 /** Minimal, safe renderer for the challenge statement (headings, bold, inline code, lists). No raw HTML. */
 export function Markdown({ text }: { text: string }) {
@@ -112,14 +175,31 @@ export function Markdown({ text }: { text: string }) {
     p.startsWith("`") ? <code key={`${k}-${i}`}>{p.slice(1, -1)}</code> : p.startsWith("**") ? <strong key={`${k}-${i}`}>{p.slice(2, -2)}</strong> : <React.Fragment key={`${k}-${i}`}>{p}</React.Fragment>);
   const blocks: React.ReactNode[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
-  const flush = () => { if (list) { const L = list.ordered ? "ol" : "ul"; blocks.push(<L key={blocks.length}>{list.items.map((it, i) => <li key={i}>{inline(it, i)}</li>)}</L>); list = null; } };
+  const flush = () => { if (list) { const L = list.ordered ? "ol" : "ul"; blocks.push(<L key={`l${blocks.length}`}>{list.items.map((it, i) => <li key={i}>{inline(it, i)}</li>)}</L>); list = null; } };
   text.split("\n").forEach((line, i) => {
     const ol = line.match(/^\d+\.\s+(.*)/), ul = line.match(/^- (.*)/);
     if (ol || ul) { const ordered = !!ol; if (!list || list.ordered !== ordered) { flush(); list = { ordered, items: [] }; } list.items.push((ol || ul)![1]); return; }
     flush();
-    if (line.startsWith("# ")) blocks.push(<h1 key={i}>{line.slice(2)}</h1>);
-    else if (line.trim()) blocks.push(<p key={i}>{inline(line, i)}</p>);
+    if (line.startsWith("# ")) blocks.push(<h1 key={`h${i}`}>{line.slice(2)}</h1>);
+    else if (line.trim()) blocks.push(<p key={`p${i}`}>{inline(line, i)}</p>);
   });
   flush();
-  return <div className="md text-sm text-slate-800">{blocks}</div>;
+  return <div className="md text-sm text-slate-300">{blocks}</div>;
+}
+
+/** A headline number: display numerals, a plain label, one line of context. */
+export function Stat({ label, value, sub, accent, className }: { label: string; value: React.ReactNode; sub?: React.ReactNode; accent?: "signal" | "brand" | "warn"; className?: string }) {
+  return (
+    <motion.div variants={rise} className={clsx("edge-lit group relative overflow-hidden rounded-[14px] border border-slate-800 bg-slate-900 p-4 transition-colors hover:border-slate-700", className)}>
+      <span className={clsx("absolute inset-x-0 top-0 h-px opacity-0 transition-opacity group-hover:opacity-100",
+        accent === "signal" ? "bg-[linear-gradient(90deg,transparent,#d7f12c,transparent)]" : accent === "warn" ? "bg-[linear-gradient(90deg,transparent,#ffb84d,transparent)]" : "bg-[linear-gradient(90deg,transparent,#7f8dff,transparent)]")} aria-hidden />
+      <div className="text-[13px] font-medium text-slate-400">{label}</div>
+      <div className="mt-1.5 font-[family-name:var(--font-display)] text-[28px] font-semibold leading-none tracking-[-0.02em] text-white tabular-nums">{value}</div>
+      {sub && <div className="mt-1.5 text-xs text-slate-500">{sub}</div>}
+    </motion.div>
+  );
+}
+/** Wrap a grid of Stats (or any `rise` children) to stagger them in. */
+export function Stagger({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <motion.div variants={stagger} initial="hidden" animate="show" className={className}>{children}</motion.div>;
 }

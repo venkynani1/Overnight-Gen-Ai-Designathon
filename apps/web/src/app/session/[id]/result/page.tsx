@@ -17,28 +17,28 @@ export default function Result() {
   const pending = ["SUBMITTED", "EXPIRED", "SCORING"].includes(r.status);
   if (r.group) return <GroupResult r={r} />;
   return (
-    <div className="mx-auto max-w-2xl px-4 py-10">
-      <div className="mb-4 flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold">Submission received</h1><StatusBadge s={r.status} /><ModeBadge mode={r.mode} /></div>
+    <div className="app-canvas min-h-full"><div className="mx-auto max-w-2xl px-4 py-12">
+      <div className="mb-4 flex flex-wrap items-center gap-2"><h1 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white">Submission received</h1><StatusBadge s={r.status} /><ModeBadge mode={r.mode} /></div>
       {pending && <Card className="p-5"><Spinner label="Evaluating your final code on the official tests and preparing the scorecard…" /></Card>}
       {r.interruption_note && <Alert tone="warn">{r.interruption_note}</Alert>}
       {r.scorecard && (
         <Card className="p-5">
-          <div className="flex items-baseline justify-between"><span className="text-sm text-slate-600">Total</span><span className="text-3xl font-semibold tabular-nums">{r.scorecard.total}<span className="text-base font-normal text-slate-500"> / 100</span></span></div>
+          <div className="flex items-baseline justify-between"><span className="text-sm text-slate-400">Total</span><span className="font-[family-name:var(--font-display)] text-5xl font-semibold tracking-[-0.03em] text-white tabular-nums">{r.scorecard.total}<span className="text-base font-normal text-slate-500"> / 100</span></span></div>
           <ul className="mt-4 space-y-3">
             {Object.entries(LABEL).map(([k, label]) => {
               const c = r.scorecard.components[k]; if (!c) return null;
               return (
                 <li key={k}><div className="mb-1 flex justify-between text-sm"><span>{label}{k === "DEBUG_TEST_CASES" && r.debug_state !== "ATTEMPTED" && <span className="text-slate-500"> — debug {r.debug_state === "UNAVAILABLE" ? "unavailable (platform)" : "not reached"}</span>}</span><span className="tabular-nums">{c.points} / {c.max}</span></div>
-                  <div className="h-2 overflow-hidden rounded bg-slate-200" role="img" aria-label={`${label}: ${c.points} of ${c.max}`}><div className="h-full bg-teal-600" style={{ width: `${(100 * c.points) / c.max}%` }} /></div></li>
+                  <div className="h-2 overflow-hidden rounded bg-slate-800" role="img" aria-label={`${label}: ${c.points} of ${c.max}`}><div className="h-full bg-[linear-gradient(90deg,#2f49ff,#7f8dff)]" style={{ width: `${(100 * c.points) / c.max}%` }} /></div></li>
               );
             })}
           </ul>
           <p className="mt-4 text-xs text-slate-500">{r.scorecard.note} Hidden test details and evaluator notes are not shown here.</p>
         </Card>
       )}
-      {r.prompts && <p className="mt-4 text-sm text-slate-600">Prompts used: {r.prompts.used} of {r.prompts.limit} (reported separately; not part of the score).</p>}
-      <Link href="/candidate" className="mt-6 inline-block text-sm text-teal-800 underline">Back to my assessments</Link>
-    </div>
+      {r.prompts && <p className="mt-4 text-sm text-slate-400">Prompts used: {r.prompts.used} of {r.prompts.limit} (reported separately; not part of the score).</p>}
+      <Link href="/candidate" className="mt-6 inline-block text-sm text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white">Back to my assessments</Link>
+    </div></div>
   );
 }
 
@@ -49,7 +49,7 @@ function Bars({ r }: { r: any }) {
         const c = r.scorecard.components[k]; if (!c) return null;
         return (
           <li key={k}><div className="mb-1 flex justify-between text-xs"><span>{label}{k === "DEBUG_TEST_CASES" && r.debug_state !== "ATTEMPTED" && <span className="text-slate-500"> — debug {r.debug_state === "UNAVAILABLE" ? "unavailable (platform)" : "not reached"}</span>}</span><span className="tabular-nums">{c.points} / {c.max}</span></div>
-            <div className="h-1.5 overflow-hidden rounded bg-slate-200" role="img" aria-label={`${label}: ${c.points} of ${c.max}`}><div className="h-full bg-teal-600" style={{ width: `${(100 * c.points) / c.max}%` }} /></div></li>
+            <div className="h-1.5 overflow-hidden rounded bg-slate-800" role="img" aria-label={`${label}: ${c.points} of ${c.max}`}><div className="h-full bg-[linear-gradient(90deg,#2f49ff,#7f8dff)]" style={{ width: `${(100 * c.points) / c.max}%` }} /></div></li>
         );
       })}
     </ul>
@@ -59,11 +59,11 @@ function Bars({ r }: { r: any }) {
 function GroupResult({ r }: { r: any }) {
   const g = r.group;
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10">
-      <div className="mb-4 flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold">Submission received</h1><ModeBadge mode={r.mode} /></div>
+    <div className="app-canvas min-h-full"><div className="mx-auto max-w-3xl px-4 py-12">
+      <div className="mb-4 flex flex-wrap items-center gap-2"><h1 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white">Submission received</h1><ModeBadge mode={r.mode} /></div>
       <Card className="flex items-baseline justify-between p-5">
-        <span className="text-sm text-slate-600">Average of {g.problem_count} problems</span>
-        {g.average !== null ? <span className="text-3xl font-semibold tabular-nums">{g.average}<span className="text-base font-normal text-slate-500"> / 100</span></span>
+        <span className="text-sm text-slate-400">Average of {g.problem_count} problems</span>
+        {g.average !== null ? <span className="font-[family-name:var(--font-display)] text-5xl font-semibold tracking-[-0.03em] text-white tabular-nums">{g.average}<span className="text-base font-normal text-slate-500"> / 100</span></span>
           : <Spinner label="Scoring your problems…" />}
       </Card>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -78,7 +78,7 @@ function GroupResult({ r }: { r: any }) {
         ))}
       </div>
       <p className="mt-4 text-xs text-slate-500">Scores are provisional until an evaluator reviews them. Hidden test details and evaluator notes are not shown here.</p>
-      <Link href="/candidate" className="mt-6 inline-block text-sm text-teal-800 underline">Back to my assessments</Link>
-    </div>
+      <Link href="/candidate" className="mt-6 inline-block text-sm text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white">Back to my assessments</Link>
+    </div></div>
   );
 }

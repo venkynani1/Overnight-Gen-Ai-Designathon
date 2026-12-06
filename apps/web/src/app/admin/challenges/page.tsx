@@ -22,7 +22,7 @@ export default function Challenges() {
             <div className="flex items-start justify-between gap-2"><div><div className="font-medium">{c.title}</div><div className="text-xs text-slate-500">{c.slug} · {c.difficulty} · Python</div></div>
               <Button size="sm" onClick={() => newVersion(c.id)} title="Published versions are immutable; edits go into a new draft version">New version</Button></div>
             <ul className="mt-3 space-y-1">{c.versions.map((v: any) => (
-              <li key={v.id} className="flex items-center gap-2 text-sm"><Link className="text-teal-800 underline" href={`/admin/challenges/${v.id}`}>Version {v.version}</Link>
+              <li key={v.id} className="flex items-center gap-2 text-sm"><Link className="text-teal-200 underline" href={`/admin/challenges/${v.id}`}>Version {v.version}</Link>
                 <Badge tone={v.status === "PUBLISHED" ? "teal" : "amber"}>{v.status}</Badge><span className="text-xs text-slate-500">{v.tests} tests{v.validated ? " · validated on runner" : ""}</span></li>
             ))}</ul>
           </Card>

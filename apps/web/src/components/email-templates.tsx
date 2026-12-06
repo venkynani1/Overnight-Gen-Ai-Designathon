@@ -35,17 +35,17 @@ export function EmailTemplates() {
           <Field label="Template name"><input className={inputCls} value={t.name} onChange={(e) => setT({ ...t, name: e.target.value })} /></Field>
           <Field label="Subject"><input className={inputCls} value={t.subject} onChange={(e) => setT({ ...t, subject: e.target.value })} /></Field>
           <Field label="Body" hint="Greeting, instructions, duration, deadline and the link. Blank lines start a new paragraph."><textarea className={inputCls + " font-mono text-xs"} rows={16} value={t.body} onChange={(e) => setT({ ...t, body: e.target.value })} /></Field>
-          <div><div className="mb-1 text-xs font-medium text-slate-600">Insert a placeholder</div><div className="flex flex-wrap gap-1.5">{q.data.placeholders.map((p: string) => <button key={p} type="button" onClick={() => insert(p)} className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] hover:bg-slate-100">{`{{${p}}}`}</button>)}</div></div>
+          <div><div className="mb-1 text-xs font-medium text-slate-400">Insert a placeholder</div><div className="flex flex-wrap gap-1.5">{q.data.placeholders.map((p: string) => <button key={p} type="button" onClick={() => insert(p)} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] hover:bg-slate-900">{`{{${p}}}`}</button>)}</div></div>
           <Field label="Support contact"><input className={inputCls} value={t.support_contact} onChange={(e) => setT({ ...t, support_contact: e.target.value })} placeholder="talent-support@yourcompany.com" /></Field>
           <Field label="Footer (confidentiality notice)"><textarea className={inputCls} rows={3} value={t.footer} onChange={(e) => setT({ ...t, footer: e.target.value })} /></Field>
-          {t.id && !t.is_default && <Button variant="ghost" className="!text-red-700" onClick={remove}>Delete this template</Button>}
+          {t.id && !t.is_default && <Button variant="ghost" className="!text-red-300" onClick={remove}>Delete this template</Button>}
         </Card>
         <div>
-          <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-700">Preview <Badge>sample candidate</Badge></div>
+          <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-300">Preview <Badge>sample candidate</Badge></div>
           {pv ? (<Card className="overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3 text-sm"><span className="text-slate-500">Subject: </span><span className="font-medium">{pv.subject}</span></div>
+            <div className="border-b border-slate-800 px-4 py-3 text-sm"><span className="text-slate-500">Subject: </span><span className="font-medium">{pv.subject}</span></div>
             {pv.unresolved_placeholders.length > 0 && <Alert tone="warn" className="m-3">Unknown placeholder(s) will be sent as written: {pv.unresolved_placeholders.map((p: string) => `{{${p}}}`).join(", ")}</Alert>}
-            <iframe title="Email preview" sandbox="" srcDoc={pv.html} className="h-[640px] w-full bg-slate-100" />
+            <iframe title="Email preview" sandbox="" srcDoc={pv.html} className="h-[640px] w-full bg-slate-900" />
           </Card>) : <Card className="p-6 text-sm text-slate-500">Fill in a name, subject and body to see the preview.</Card>}
         </div>
       </div>

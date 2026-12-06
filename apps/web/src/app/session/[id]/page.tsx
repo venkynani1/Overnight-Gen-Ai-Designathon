@@ -1,7 +1,8 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, Loader2, Maximize2, Minimize2, Moon, Play, Send, ShieldCheck, Sun, Wifi, WifiOff, X } from "lucide-react";
+import { AlertTriangle, Bot, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, ListChecks, Loader2, Lock, Moon, PanelLeft, Play, Send, ShieldCheck, Sun, Terminal, Wifi, WifiOff, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
@@ -9,7 +10,7 @@ import { LANGS } from "@/lib/langs";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { useMe } from "@/components/shell";
-import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spinner, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spinner, Tabs, toast as pushToast } from "@/components/ui";
 
 const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai.failed", "ai.rejected", "budget.updated", "budget.warning", "budget.exception",
   "run.queued", "run.completed", "build.passed", "stage.transitioning", "stage.changed", "deadline.expired", "session.submitted", "session.interrupted",
@@ -87,7 +88,7 @@ function WorkspaceView() {
   const pendingKey = useRef<string | null>(null);
   const [running, setRunning] = useState<string | null>(null);
   const [tab, setTab] = useState<"public" | "check" | "output" | "history">("public");
-  const [toast, setToast] = useState<{ tone: "info" | "warn" | "ok"; text: string } | null>(null);
+  const setToast = useCallback((t: { tone: "info" | "warn" | "ok"; text: string } | null) => { if (t) pushToast(t.text, t.tone, t.tone === "warn" ? 7000 : 4500); }, []);
   const [roundOpen, setRoundOpen] = useState(false);
   const [roundBusy, setRoundBusy] = useState<{ done: number; total: number } | null>(null);
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -129,7 +130,6 @@ function WorkspaceView() {
   const remaining = s?.deadline_at ? (Date.parse(s.deadline_at) - (now + offset.current)) / 1000 : 0;
   useEffect(() => { if (active && s?.deadline_at && remaining <= 0) qc.invalidateQueries({ queryKey: ["session", id] }); }, [remaining <= 0, active]); // eslint-disable-line
 
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.tone === "warn" ? 7000 : 4500); return () => clearTimeout(t); }, [toast]);
   // Every 5 prompts: a reminder of how many are used and left.
   const alerted = useRef<number | null>(null);
   useEffect(() => {
@@ -350,7 +350,7 @@ function WorkspaceView() {
     "assessment.json": JSON.stringify({ language: s.language, runtime: s.runtime_label, entrypoint: "solve(payload)", stage: s.stage, limits: { cpu_seconds: 2, wall_seconds: 4, memory_mb: 256, network: "disabled" },
       prompts: s.prompts, tests: "repeatable within the time limit" }, null, 2),
   } : {};
-  if (!s || !loadedRef.current) return sq.error ? <Alert tone="error" className="m-6">{(sq.error as Error).message}</Alert> : <Spinner label="Loading workspace…" />;
+  if (!s || !loadedRef.current) return <div className="app-canvas grid h-screen place-items-center">{sq.error ? <Alert tone="error" className="m-6">{(sq.error as Error).message}</Alert> : <div className="w-72"><Spinner label="Opening your workspace…" /></div>}</div>;
   const build = s.stage === "BUILD";
   const pr = s.prompts as { limit: number; used: number; pending: number; remaining: number };
   const noPrompts = pr.remaining <= 0;
@@ -362,52 +362,63 @@ function WorkspaceView() {
   const SaveIcon = saveState === "saved" ? Check : saveState === "saving" ? Loader2 : saveState === "offline" ? CloudOff : AlertTriangle;
   const saveText = { saved: "Saved", saving: "Saving…", dirty: "Unsaved changes", offline: "Offline — not saved", conflict: "Conflict" }[saveState];
 
+  const pct = Math.max(0, Math.min(1, remaining / Math.max(1, s.time_limit_s)));
+  const steps = build
+    ? [["Prompt", pr.used > 0], ["Code", s.code_origin === "GENERATED" || s.code_revision > 1], ["Tests", !!lastPublic], ["Submit", !!s.build_passed]] as const
+    : [["Read the failure", !!lastPublic], ["Fix by hand", s.code_origin === "MANUAL"], ["Tests pass", !!lastPublic?.all_passed], ["Finish", false]] as const;
+  const generating = !!(stream || s.active_request_id);
+
   return (
-    <div className="flex h-screen select-none flex-col bg-slate-900 text-slate-100"
+    <div className="flex h-[100dvh] select-none flex-col bg-ink text-slate-100"
       onCopyCapture={(e) => { if ((e.target as HTMLElement).id !== "prompt") { e.preventDefault(); blockedCopy("copy"); } }}
       onCutCapture={(e) => { if ((e.target as HTMLElement).id !== "prompt") { e.preventDefault(); blockedCopy("cut"); } }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).id !== "prompt") e.preventDefault(); }}>
       {/* ---------- header ---------- */}
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-700 bg-slate-950 px-3 py-2 text-sm">
-        <span className="font-bold">Hexa<span className="text-teal-400">IQ</span></span>
+      <header className="relative flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 bg-[#070c24] px-3 py-2 text-sm">
+        <span className="flex items-center gap-2 font-[family-name:var(--font-display)] text-[15px] font-semibold"><span className="grid h-6 w-6 place-items-center rounded-md bg-[linear-gradient(135deg,#2f49ff,#7f8dff)] text-[10px] font-bold">IQ</span><span className="hidden sm:inline">Hexa<span className="text-lime">IQ</span></span></span>
+        <span className="hidden h-4 w-px bg-slate-700 sm:block" aria-hidden />
         <span className="max-w-[16rem] truncate text-slate-300" title={s.title}>{s.title}</span>
-        <Badge tone={s.stage === "BUILD" ? "blue" : "violet"}>{s.stage} stage</Badge>
-        {s.mode !== "LIVE" && <span className="text-[11px] text-amber-300" title="The assistant gives scripted, labelled answers in this environment.">{s.mode === "REPLAY" ? "demo assistant" : s.mode.toLowerCase()}</span>}
-        <span className={clsx("ml-auto flex items-center gap-1.5 rounded px-2 py-0.5 font-mono text-base tabular-nums", low ? "bg-red-900 text-red-100" : "text-slate-100")} role="timer" aria-label="Time remaining">
-          {low && <AlertTriangle className="h-4 w-4" aria-hidden />}{clock(remaining)}<span className="font-sans text-xs text-slate-400">left</span>
+        <span className={clsx("inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold", build ? "border-teal-400/35 bg-teal-500/15 text-teal-100" : "border-violet-400/40 bg-violet-400/15 text-violet-100")}>
+          {build ? <Bot className="h-3 w-3" /> : <Lock className="h-3 w-3" />}{build ? "Build" : "Debug"} stage</span>
+        {s.mode !== "LIVE" && <span className="hidden text-[11px] text-amber-300/90 md:inline" title="The assistant gives scripted, labelled answers in this environment.">{s.mode === "REPLAY" ? "demo assistant" : s.mode.toLowerCase()}</span>}
+        <span className="ml-auto flex items-center gap-3">
+          <span className={clsx("hidden items-center gap-1 text-xs lg:flex", saveState === "saved" ? "text-slate-500" : saveState === "saving" ? "text-slate-300" : "text-amber-300")} aria-live="polite">
+            <SaveIcon className={clsx("h-3.5 w-3.5", saveState === "saving" && "animate-spin")} aria-hidden />{saveText} · rev {revRef.current}</span>
+          {conn !== "live" && (
+            <span className={clsx("flex items-center gap-1 text-xs", conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
+              {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}</span>)}
+          <span data-testid="prompt-count" className={clsx("hidden rounded-md border px-2 py-1 text-xs tabular-nums sm:inline", noPrompts ? "border-amber-400/40 bg-amber-400/10 text-amber-100" : "border-slate-700 bg-slate-900 text-slate-300")} title="One accepted request to the assistant uses one prompt, whatever its length. Tests use none.">
+            <b className="text-white">{pr.remaining}</b> of {pr.limit} prompts left</span>
+          <span role="timer" aria-label="Time remaining" className={clsx("relative flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 font-mono text-[15px] font-medium tabular-nums",
+            low ? "border-red-400/50 bg-red-500/15 text-red-100" : "border-slate-700 bg-slate-900 text-white")}>
+            <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden className="-rotate-90"><circle cx="11" cy="11" r="8.5" fill="none" stroke="#283265" strokeWidth="3" />
+              <circle cx="11" cy="11" r="8.5" fill="none" stroke={low ? "#ff5a6e" : "#d7f12c"} strokeWidth="3" strokeLinecap="round" strokeDasharray={`${53.4 * pct} 53.4`} className="transition-[stroke-dasharray] duration-1000 ease-linear" /></svg>
+            {clock(remaining)}</span>
+          {g && g.round === "BUILD" && <Button size="sm" disabled={!!roundBusy} onClick={() => setRoundOpen(true)}>Start debug round…</Button>}
+          <Button size="sm" variant="primary" disabled={!active && !g} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Finish<span className="hidden sm:inline">&nbsp;assessment</span>…</Button>
         </span>
-        <span className={clsx("flex items-center gap-1 text-xs", saveState === "saved" ? "text-slate-400" : saveState === "saving" ? "text-slate-300" : "text-amber-300")} aria-live="polite">
-          <SaveIcon className={clsx("h-3.5 w-3.5", saveState === "saving" && "animate-spin")} aria-hidden />{saveText} · rev {revRef.current}
-        </span>
-        <span data-testid="prompt-count" className={clsx("rounded px-2 py-0.5 text-xs tabular-nums", noPrompts ? "bg-amber-900 text-amber-100" : "bg-slate-800 text-slate-200")} title="One accepted request to the assistant uses one prompt, whatever its length. Tests, applying a suggestion and the verification note use none.">
-          <b>{pr.remaining}</b> of {pr.limit} prompts left
-        </span>
-        {conn !== "live" && (
-          <span className={clsx("flex items-center gap-1 text-xs", conn === "offline" ? "text-red-300" : "text-amber-300")} aria-live="polite">
-          {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}
-        </span>
-        )}
-        {g && g.round === "BUILD" && <Button size="sm" disabled={!!roundBusy} onClick={() => setRoundOpen(true)}>Start debug round…</Button>}
-        <Button size="sm" variant="primary" disabled={!active && !g} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Finish Assessment…</Button>
+        {generating && <span className="ai-sweep absolute inset-x-0 -bottom-px h-px" aria-hidden />}
       </header>
       {g && (
-        <nav aria-label="Problems" className="flex items-center gap-1 overflow-x-auto border-b border-slate-700 bg-slate-950 px-2 text-sm">
+        <nav aria-label="Problems" className="flex items-center gap-1 overflow-x-auto border-b border-slate-800 bg-[#070c24] px-2 text-sm">
           {g.problems.map((p: any) => {
             const done = !LIVE.includes(p.status);
+            const here = p.id === id;
             return (
-              <button key={p.id} onClick={() => goto(p.id)} aria-current={p.id === id ? "page" : undefined} disabled={done}
-                className={clsx("flex shrink-0 items-center gap-2 border-b-2 px-3 py-2", p.id === id ? "border-teal-400 text-white" : "border-transparent text-slate-400 hover:text-slate-200", done && "cursor-not-allowed opacity-60")}>
-                <span className={clsx("grid h-5 w-5 place-items-center rounded-full text-[11px] font-semibold", p.build_passed ? "bg-teal-500 text-slate-950" : p.id === id ? "bg-slate-200 text-slate-900" : "bg-slate-700 text-slate-200")}>{p.build_passed ? <Check className="h-3 w-3" aria-hidden /> : p.index + 1}</span>
+              <button key={p.id} onClick={() => goto(p.id)} aria-current={here ? "page" : undefined} disabled={done}
+                className={clsx("relative flex shrink-0 items-center gap-2 px-3 py-2.5 transition-colors", here ? "text-white" : "text-slate-400 hover:text-slate-200", done && "cursor-not-allowed opacity-50")}>
+                <span className={clsx("grid h-5 w-5 place-items-center rounded-md text-[11px] font-semibold", p.build_passed ? "bg-lime text-ink" : here ? "bg-white text-ink" : "bg-slate-800 text-slate-300")}>{p.build_passed ? <Check className="h-3 w-3" aria-hidden /> : p.index + 1}</span>
                 <span className="max-w-[14rem] truncate">{p.title}</span>
                 <span className="text-[11px] text-slate-500">{p.stage === "DEBUG" ? "debug" : p.status === "TRANSITIONING" ? "preparing" : done ? "submitted" : p.build_passed ? "build passed" : `${p.prompts_used} prompt${p.prompts_used === 1 ? "" : "s"}`}</span>
+                {here && <motion.span layoutId="problem-tab" className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-[linear-gradient(90deg,#7f8dff,#d7f12c)]" />}
               </button>);
           })}
-          <span className="ml-auto shrink-0 pr-2 text-[11px] text-slate-500">{g.round === "BUILD" ? "Build each problem with prompts, then start the debug round" : g.round === "DEBUG" ? "Debug round: fix each problem by hand" : g.round === "PREPARING" ? "Preparing the debug round…" : ""}</span>
+          <span className="ml-auto hidden shrink-0 pr-2 text-[11px] text-slate-500 md:inline">{g.round === "BUILD" ? "Build each problem with prompts, then start the debug round" : g.round === "DEBUG" ? "Debug round: fix each problem by hand" : g.round === "PREPARING" ? "Preparing the debug round…" : ""}</span>
         </nav>
       )}
 
       {(notice || conflict || needFullscreen || s.status !== "ACTIVE" || roundBusy || frozen) && (
-        <div className="space-y-2 border-b border-slate-700 bg-slate-900 px-3 py-2">
+        <div className="space-y-2 border-b border-slate-800 bg-[#070c24] px-3 py-2">
           {roundBusy && <Alert tone="info" title="Starting the debug round"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Planting one defect in each passed solution: {roundBusy.done} of {roundBusy.total} ready. The clock is paused while this happens.</span></Alert>}
           {!roundBusy && s.status === "TRANSITIONING" && <Alert tone="ok" title="BUILD submitted — every official test passed"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Your BUILD code and marks are frozen. A small defect is being planted and checked for the DEBUG stage. The clock is paused while this happens.</span></Alert>}
           {frozen && s.status === "ACTIVE" && <Alert tone="ok" title="This problem's BUILD passed and is frozen">Every official test passed. {g.problems.some((p: any) => !p.build_passed && LIVE.includes(p.status)) ? "Move on to the next problem; when you are ready, start the debug round for all problems together." : "All problems have passed. Start the debug round when you are ready."}</Alert>}
@@ -425,201 +436,238 @@ function WorkspaceView() {
         </div>
       )}
 
-      <div className="border-b border-slate-700 lg:hidden"><Tabs dark label="Workspace panels" value={pane} onChange={setPane} tabs={[{ id: "task", label: "Task" }, { id: "code", label: "Code & tests" }, { id: "ai", label: "Assistant" }]} /></div>
+      <div className="border-b border-slate-800 bg-[#070c24] lg:hidden"><Tabs dark label="Workspace panels" value={pane} onChange={setPane} tabs={[{ id: "task", label: "Problem" }, { id: "code", label: "Code & tests" }, { id: "ai", label: build ? "Assistant" : "Assistant (off)" }]} /></div>
 
       <div className="flex min-h-0 flex-1">
         {/* ---------- left: task ---------- */}
         {!focus && (
-          <aside className={clsx("min-w-0 shrink-0 flex-col overflow-auto bg-slate-50 text-slate-900 lg:flex", pane === "task" ? "flex w-full" : "hidden")} style={{ width: undefined, flexBasis: undefined }} aria-label="Task">
-            <div className="lg:hidden" />
-            <div className="space-y-4 p-4" style={{ width: "100%" }}>
+          <aside className={clsx("min-w-0 shrink-0 flex-col overflow-auto border-r border-slate-800 bg-[#080d26] lg:flex", pane === "task" ? "flex w-full" : "hidden")} aria-label="Task">
+            <div className="space-y-5 p-5">
               {s.stage === "DEBUG" && s.debug && (
-                <Alert tone="warn" title={`Debug round — ${s.debug.variant_label}`}>
-                  {s.debug.note} {s.debug.public_failing_test ? <>Public test <b>{s.debug.public_failing_test}</b> currently fails.</> : <>A hidden test currently fails: use the problem's rules to work out which case is wrong.</>}
-                </Alert>
+                <div className="relative overflow-hidden rounded-xl border border-violet-400/35 bg-[linear-gradient(135deg,rgba(167,139,250,0.14),rgba(255,90,110,0.08))] p-3.5 text-sm">
+                  <div className="flex items-center gap-2 font-semibold text-white"><Lock className="h-4 w-4 text-violet-300" />Debug round — {s.debug.variant_label}</div>
+                  <p className="mt-1.5 text-violet-100/90">{s.debug.note} {s.debug.public_failing_test ? <>Public test <b className="font-mono text-white">{s.debug.public_failing_test}</b> currently fails.</> : <>A hidden test currently fails: use the problem&apos;s rules to work out which case is wrong.</>}</p>
+                </div>
               )}
-              {g && <div className="text-xs font-semibold text-teal-700">Problem {g.problem_index + 1} of {g.problem_count}</div>}
-              <Markdown text={s.challenge.statement_md} />
               <div>
-                <h2 className="mb-1 text-sm font-semibold">Public tests ({s.stage})</h2>
-                <ul className="space-y-2">
-                  {s.challenge.public_tests.map((t: any) => (
-                    <li key={t.key} className="rounded border border-slate-200 bg-white p-2 text-xs">
-                      <div className="font-semibold">{t.key} · {t.name}</div>
-                      <details className="mt-1"><summary className="cursor-pointer text-slate-600">Input and expected output</summary>
-                        <pre className="mt-1 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-slate-700">in:  {JSON.stringify(t.input)}{"\n"}out: {JSON.stringify(t.expected)}</pre></details>
-                    </li>
-                  ))}
+                {g && <div className="mb-2 text-xs font-medium text-teal-300">Problem {g.problem_index + 1} of {g.problem_count}</div>}
+                <Markdown text={s.challenge.statement_md} />
+              </div>
+              <div>
+                <h2 className="mb-2 flex items-center gap-2 text-[13px] font-medium text-slate-300"><ListChecks className="h-4 w-4 text-slate-500" />Public tests</h2>
+                <ul className="space-y-1.5">
+                  {s.challenge.public_tests.map((t: any) => {
+                    const r = lastPublic?.public?.find((x: any) => x.key === t.key);
+                    return (
+                      <li key={t.key} className="rounded-lg border border-slate-800 bg-slate-900/60 text-xs">
+                        <details className="group">
+                          <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-2">
+                            <span className={clsx("h-2 w-2 shrink-0 rounded-full", !r ? "bg-slate-600" : r.outcome === "PASS" ? "bg-[#3ddc97]" : "bg-danger")} aria-label={!r ? "not run" : r.outcome === "PASS" ? "passing" : "failing"} />
+                            <span className="font-mono font-semibold text-slate-200">{t.key}</span><span className="truncate text-slate-400">{t.name}</span>
+                            <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-open:rotate-90" /></summary>
+                          <pre className="overflow-auto whitespace-pre-wrap break-all border-t border-slate-800 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-slate-400"><span className="text-slate-600">in  </span>{JSON.stringify(t.input)}{"\n"}<span className="text-slate-600">out </span>{JSON.stringify(t.expected)}</pre>
+                        </details>
+                      </li>);
+                  })}
                 </ul>
               </div>
-              <p className="text-xs text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. The number of prompts you use is reported separately and does not change the score.</p>
+              <p className="text-xs leading-relaxed text-slate-500">Score: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. The number of prompts you use is reported separately and does not change the score.</p>
             </div>
           </aside>
         )}
-        {!focus && <div role="separator" aria-orientation="vertical" aria-label="Resize task panel" onMouseDown={drag("left")} className="hidden w-1 cursor-col-resize bg-slate-700 hover:bg-teal-500 lg:block" />}
+        {!focus && <div role="separator" aria-orientation="vertical" aria-label="Resize task panel" onMouseDown={drag("left")} className="group relative hidden w-px cursor-col-resize bg-slate-800 lg:block"><span className="absolute inset-y-0 -left-1 -right-1 transition-colors group-hover:bg-teal-500/40" /></div>}
         <style>{`@media (min-width:1024px){aside[aria-label="Task"]{width:${widths.left}px!important}aside[aria-label="Assistant"]{width:${widths.right}px!important}}`}</style>
 
         {/* ---------- centre: editor + results ---------- */}
         <section className={clsx("min-w-0 flex-1 flex-col lg:flex", pane === "code" ? "flex" : "hidden")} aria-label="Code and tests">
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
-            <span className="rounded bg-slate-700 px-1.5 py-0.5 text-slate-200">{s.runtime_label || "Python"}</span>
-            <span className="text-slate-400">{ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "Edited"}</span>
-            <Badge tone={frozen ? "teal" : build ? "blue" : "violet"}>{frozen ? "BUILD passed — frozen" : build ? "Read-only — code comes from your prompts" : "Manual editing — assistant off"}</Badge>
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-[#0a1029] px-2.5 py-1.5 text-xs">
+            <button onClick={() => setFocus((v) => !v)} className="hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:block" title={focus ? "Show the side panels" : "Focus on the code"} aria-label={focus ? "Show the side panels" : "Focus on the code"}><PanelLeft className="h-4 w-4" /></button>
+            <ol className="hidden items-center gap-1 md:flex" aria-label="Progress">
+              {steps.map(([label, done], i) => (
+                <li key={label} className="flex items-center gap-1">
+                  {i > 0 && <span className={clsx("h-px w-4", done ? "bg-lime/60" : "bg-slate-700")} aria-hidden />}
+                  <span className={clsx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors", done ? "bg-lime/10 text-lime" : "text-slate-500")}>
+                    {done ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-slate-600" />}{label}</span>
+                </li>))}
+            </ol>
+            <span className={clsx("ml-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium", frozen ? "border-lime/30 bg-lime/10 text-lime" : build ? "border-slate-700 text-slate-400" : "border-violet-400/35 bg-violet-400/10 text-violet-200")}>
+              {frozen ? "Build passed — frozen" : build ? "Read-only — code comes from your prompts" : "Manual editing — assistant off"}</span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <button className="flex items-center gap-1 rounded px-1.5 py-1 text-slate-300 hover:bg-slate-700" onClick={() => setTheme((t) => (t === "vs-dark" ? "light" : "vs-dark"))} title="Switch editor theme">{theme === "vs-dark" ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}Theme</button>
+              <button className="flex items-center gap-1 rounded-md px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white" onClick={() => setTheme((t) => (t === "vs-dark" ? "light" : "vs-dark"))} title="Switch editor theme">{theme === "vs-dark" ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}<span className="hidden xl:inline">Theme</span></button>
               <Button size="sm" className={clsx(needPrompt && "opacity-50")} aria-disabled={needPrompt || undefined} disabled={!active || !!running} busy={running === "PUBLIC"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => (needPrompt ? firstPromptToast() : runTests("PUBLIC"))}><Play className="h-3.5 w-3.5" aria-hidden />Run Tests</Button>
               {build && !frozen && <Button size="sm" variant="primary" className={clsx(needPrompt && "opacity-50")} aria-disabled={needPrompt || undefined} disabled={!active || !!running} busy={running === "CHECK"} reason={!active ? "Session is not active" : "A run is in progress"} onClick={() => (needPrompt ? firstPromptToast() : setBuildOpen(true))}><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Submit BUILD</Button>}
             </div>
           </div>
-          <div className="flex min-h-0 flex-[3]">
-            <nav aria-label="Explorer" className="hidden">
-              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Explorer</div>
-              {TREE.map((n) => n.folder ? (
-                <div key={n.folder}>
-                  <button className="flex w-full items-center gap-1 px-2 py-0.5 text-slate-300 hover:bg-slate-800" aria-expanded={!!folders[n.folder]} onClick={() => setFolders((f) => ({ ...f, [n.folder!]: !f[n.folder!] }))}>
-                    {folders[n.folder] ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}<Folder className="h-3.5 w-3.5 text-sky-400" aria-hidden />{n.folder}</button>
-                  {folders[n.folder] && n.files!.map((f) => <FileRow key={f} path={f} depth active={file === f} onOpen={openFile} label={f === "src/solution.py" ? mainName : undefined} />)}
-                </div>) : <FileRow key={n.file} path={n.file!} active={file === n.file} onOpen={openFile} />)}
-            </nav>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-700 bg-slate-900 text-[13px] [&>*:not(:first-child)]:hidden">
-                {openFiles.map((f) => (
-                  <div key={f} role="tab" aria-selected={file === f} className={clsx("flex shrink-0 items-center gap-1.5 border-r border-slate-700 px-3 py-1.5", file === f ? "border-t-2 border-t-teal-400 bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200")}>
-                    <button onClick={() => setFile(f)}>{f === "src/solution.py" ? mainName : f.split("/").pop()}{f === "src/solution.py" && saveState !== "saved" ? " ●" : ""}</button>
-                    {f !== "src/solution.py" && <button aria-label={`Close ${f}`} onClick={() => { setOpenFiles((o) => o.filter((x) => x !== f)); if (file === f) setFile("src/solution.py"); }}><X className="h-3 w-3" /></button>}
-                  </div>))}
-                {file !== "src/solution.py" && <span className="ml-auto self-center px-3 text-[11px] text-slate-500">read-only</span>}
-              </div>
-              <div className="min-h-0 flex-1">{file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active || build} fontSize={fontSize} locked onBlocked={blockedCopy}
-            onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={lang.monaco} path={`src/${mainName}`} theme={theme} /> : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly locked onBlocked={blockedCopy} fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}</div></div></div>
-          <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-700 bg-slate-900">
-            <Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: "BUILD submission" }, { id: "output", label: "Terminal output" }, { id: "history", label: "Revision history" }]} />
-            <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
-              {running && <div className="mb-2 flex items-center gap-2 text-slate-300"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Running in the isolated sandbox…</div>}
-              {tab === "public" && (!lastPublic ? <p className="text-slate-400">No run yet in this stage. Run the public tests to see detailed feedback.</p> : lastPublic.infra_error ? <Alert tone="warn">{lastPublic.infra_error}</Alert> : (
-                <ul className="space-y-2">
-                  <li className="text-xs text-slate-400">Code {lastPublic.code_sha} · {when(lastPublic.created_at)}</li>
+          <div className="flex min-h-0 flex-[3] flex-col">
+            <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-800 bg-[#080d26] text-[12.5px]">
+              {[["src/solution.py", mainName, FileCode2], ["README.md", "problem.md", FileText], ["tests/public_tests.json", "public_tests.json", FileJson]].map(([f, name, Icon]: any) => (
+                <button key={f} role="tab" aria-selected={file === f} onClick={() => openFile(f)}
+                  className={clsx("relative flex shrink-0 items-center gap-1.5 border-r border-slate-800 px-3.5 py-2 transition-colors", file === f ? "bg-[#0a1029] text-white" : "text-slate-500 hover:text-slate-300")}>
+                  {file === f && <span className="absolute inset-x-0 top-0 h-[2px] bg-[linear-gradient(90deg,#7f8dff,#d7f12c)]" aria-hidden />}
+                  <Icon className={clsx("h-3.5 w-3.5", f === "src/solution.py" ? "text-teal-300" : "text-slate-500")} aria-hidden />{name}{f === "src/solution.py" && saveState !== "saved" ? <span className="text-amber-300"> ●</span> : ""}
+                  {f !== "src/solution.py" && <span className="text-[10px] text-slate-600">read-only</span>}
+                </button>))}
+              <span className="ml-auto self-center px-3 text-[11px] text-slate-500">{ORIGIN_LABEL[s.code_origin] && !dirtyRef.current ? ORIGIN_LABEL[s.code_origin] : "Edited"} · {s.runtime_label || "Python"}</span>
+            </div>
+            <div className={clsx("relative min-h-0 flex-1", generating && "ai-sweep")}>
+              {file === "src/solution.py" ? <CodeEditor value={code} onChange={onEdit} readOnly={!active || build} fontSize={fontSize} locked onBlocked={blockedCopy}
+                onLargePaste={(chars, lines) => report("large_paste", { chars, lines, target: "editor" })} language={lang.monaco} path={`src/${mainName}`} theme={theme} />
+                : <CodeEditor key={file} value={virtual[file] ?? ""} onChange={() => {}} readOnly locked onBlocked={blockedCopy} fontSize={fontSize} language={file.endsWith(".json") ? "json" : "markdown"} path={file} theme={theme} />}
+              <AnimatePresence>{generating && (
+                <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="pointer-events-none absolute bottom-3 right-4 flex items-center gap-2 rounded-full border border-lime/30 bg-[#0a1029]/90 px-3 py-1.5 text-xs text-lime backdrop-blur">
+                  <span className="flex gap-0.5">{[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 rounded-full bg-lime" style={{ animation: `signal 0.9s ${i * 0.15}s ease-in-out infinite` }} />)}</span>Writing code into the editor</motion.div>)}
+              </AnimatePresence>
+            </div>
+          </div>
+          <div className="flex min-h-0 flex-[2] flex-col border-t border-slate-800 bg-[#080d26]">
+            <div className="flex items-center"><div className="min-w-0 flex-1"><Tabs dark label="Results" value={tab} onChange={setTab} tabs={[{ id: "public", label: "Test results" }, { id: "check", label: build ? "BUILD submission" : "Submission" }, { id: "output", label: <span className="inline-flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" />Output</span> }, { id: "history", label: "Revisions" }]} /></div>
+              {lastPublic && !lastPublic.infra_error && <span className={clsx("mr-3 shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums", lastPublic.public.every((t: any) => t.outcome === "PASS") ? "bg-[#3ddc97]/15 text-[#5ee6aa]" : "bg-danger/15 text-[#ff8a99]")}>{lastPublic.public.filter((t: any) => t.outcome === "PASS").length}/{lastPublic.public.length} public</span>}</div>
+            <div role="tabpanel" className="relative min-h-0 flex-1 overflow-auto p-3 text-sm">
+              {running && <div className="mb-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60"><div className="flex items-center gap-2 px-3 py-2 text-slate-300"><Loader2 className="h-4 w-4 animate-spin text-teal-300" aria-hidden />{running === "CHECK" ? "Running every official test in an isolated sandbox…" : "Running the public tests in an isolated sandbox…"}</div><div className="ai-sweep h-px" /></div>}
+              {tab === "public" && (!lastPublic ? (
+                <div className="flex h-full min-h-[120px] flex-col items-center justify-center gap-2 text-center text-slate-500"><Play className="h-6 w-6 text-slate-600" /><p>{needPrompt ? "Send your first prompt, then run the public tests to see detailed feedback." : "No run yet in this stage. Run the public tests to see detailed feedback."}</p></div>
+              ) : lastPublic.infra_error ? <Alert tone="warn">{lastPublic.infra_error}</Alert> : (
+                <motion.ul key={lastPublic.id} initial="hidden" animate="show" variants={{ hidden: {}, show: { transition: { staggerChildren: 0.04 } } }} className="space-y-1.5">
+                  <li className="pb-1 text-xs text-slate-500">Code {lastPublic.code_sha} · {when(lastPublic.created_at)}</li>
                   {lastPublic.public.map((t: any) => (
-                    <li key={t.key} className="rounded border border-slate-700 bg-slate-800 p-2">
-                      <div className="flex flex-wrap items-center gap-2"><Badge tone={OUTCOME_TONE[t.outcome]}>{t.outcome === "PASS" ? "✓ pass" : `✗ ${t.outcome.replace(/_/g, " ").toLowerCase()}`}</Badge><span className="font-medium">{t.key}</span><span className="text-slate-400">{t.name}</span><span className="ml-auto text-xs text-slate-500">{t.duration_ms} ms</span></div>
+                    <motion.li key={t.key} variants={{ hidden: { opacity: 0, x: -6 }, show: { opacity: 1, x: 0 } }} className={clsx("rounded-lg border bg-slate-900/60 px-3 py-2", t.outcome === "PASS" ? "border-slate-800" : "border-danger/30")}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={clsx("grid h-5 w-5 place-items-center rounded-md", t.outcome === "PASS" ? "bg-[#3ddc97]/15 text-[#5ee6aa]" : "bg-danger/15 text-[#ff8a99]")}>{t.outcome === "PASS" ? <Check className="h-3 w-3" strokeWidth={3} /> : <X className="h-3 w-3" strokeWidth={3} />}</span>
+                        <span className="font-mono font-medium text-slate-100">{t.key}</span><span className="text-slate-400">{t.name}</span>
+                        {t.outcome !== "PASS" && <Badge tone={OUTCOME_TONE[t.outcome]}>{t.outcome.replace(/_/g, " ").toLowerCase()}</Badge>}
+                        <span className="ml-auto font-mono text-[11px] text-slate-600">{t.duration_ms} ms</span></div>
                       {t.outcome !== "PASS" && (
-                        <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-300">expected: {JSON.stringify(t.expected)}{"\n"}actual:   {t.actual === null ? "(no valid result)" : JSON.stringify(t.actual)}{t.stderr ? `\n${t.stderr.trim().split("\n").slice(-3).join("\n")}` : ""}</pre>
+                        <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#060a1f] p-2.5 font-mono text-[11.5px] leading-relaxed text-slate-300"><span className="text-[#5ee6aa]">expected </span>{JSON.stringify(t.expected)}{"\n"}<span className="text-[#ff8a99]">actual   </span>{t.actual === null ? "(no valid result)" : JSON.stringify(t.actual)}{t.stderr ? <span className="text-slate-500">{`\n${t.stderr.trim().split("\n").slice(-3).join("\n")}`}</span> : ""}</pre>
                       )}
-                    </li>
+                    </motion.li>
                   ))}
-                </ul>
+                </motion.ul>
               ))}
-              {tab === "check" && (!lastCheck ? <p className="text-slate-400">{build ? (g ? "“Submit BUILD” runs every official BUILD test. If all pass, this problem is frozen; the debug round starts for all problems together." : "“Submit BUILD” runs every official BUILD test. If any fail you keep working; if all pass, your BUILD is frozen and the DEBUG stage opens automatically.") : "Your BUILD submission passed. Use Run Tests while you repair the code, then Finish Assessment."}</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2"><Badge tone={lastCheck.all_passed ? "teal" : "amber"}>{lastCheck.all_passed ? "✓ all official tests pass" : "✗ not all tests pass — keep working and submit BUILD again"}</Badge><span className="text-xs text-slate-400">code {lastCheck.code_sha} · {when(lastCheck.created_at)}</span></div>
-                  <p>Public: {lastCheck.public.filter((t: any) => t.outcome === "PASS").length} of {lastCheck.public.length} pass. Hidden: <b>{lastCheck.hidden_aggregate.passed} of {lastCheck.hidden_aggregate.total}</b> pass.</p>
-                  <p className="text-xs text-slate-400">Hidden test inputs, outputs and errors are never shown. Use the statement’s rules to reason about what is missing.</p>
+              {tab === "check" && (!lastCheck ? <p className="text-slate-500">{build ? (g ? "“Submit BUILD” runs every official BUILD test. If all pass, this problem is frozen; the debug round starts for all problems together." : "“Submit BUILD” runs every official BUILD test. If any fail you keep working; if all pass, your BUILD is frozen and the DEBUG stage opens automatically.") : "Your BUILD submission passed. Use Run Tests while you repair the code, then Finish Assessment."}</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2"><Badge tone={lastCheck.all_passed ? "signal" : "amber"}>{lastCheck.all_passed ? "✓ all official tests pass" : "✗ not all tests pass — keep working and submit BUILD again"}</Badge><span className="text-xs text-slate-500">code {lastCheck.code_sha} · {when(lastCheck.created_at)}</span></div>
+                  <div className="grid max-w-md grid-cols-2 gap-2">
+                    {[["Public", lastCheck.public.filter((t: any) => t.outcome === "PASS").length, lastCheck.public.length], ["Hidden", lastCheck.hidden_aggregate.passed, lastCheck.hidden_aggregate.total]].map(([k, a, b]: any) => (
+                      <div key={k} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3"><div className="text-xs text-slate-500">{k}</div><div className="font-[family-name:var(--font-display)] text-2xl font-semibold tabular-nums text-white">{a}<span className="text-base text-slate-500"> / {b}</span></div>
+                        <div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-800"><div className={a === b ? "h-full bg-lime" : "h-full bg-amber-400"} style={{ width: `${(100 * a) / Math.max(1, b)}%` }} /></div></div>))}
+                  </div>
+                  <p className="text-xs text-slate-500">Hidden test inputs, outputs and errors are never shown. Use the statement’s rules to reason about what is missing.</p>
                 </div>
               ))}
-              {tab === "output" && (!lastPublic || lastPublic.infra_error ? <p className="text-slate-400">Program output of public tests appears here.</p> : (
-                <div className="space-y-2">{lastPublic.public.map((t: any) => (
-                  <div key={t.key}><div className="text-xs font-semibold text-slate-300">{t.key}</div><pre className="overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-xs text-slate-300">{(t.stdout || "").trim() || "(no stdout)"}{t.stderr ? `\n--- stderr ---\n${t.stderr.trim()}` : ""}</pre></div>
+              {tab === "output" && (!lastPublic || lastPublic.infra_error ? <p className="font-mono text-xs text-slate-500">$ waiting for a run…</p> : (
+                <div className="space-y-2 font-mono text-xs">{lastPublic.public.map((t: any) => (
+                  <div key={t.key}><div className="text-slate-500"><span className="text-lime">$</span> run {t.key}</div><pre className="overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#060a1f] p-2.5 text-slate-300">{(t.stdout || "").trim() || "(no stdout)"}{t.stderr ? <span className="text-[#ff8a99]">{`\n--- stderr ---\n${t.stderr.trim()}`}</span> : ""}</pre></div>
                 ))}</div>
               ))}
               {tab === "history" && (
-                <ol className="space-y-1.5">
+                <ol className="relative space-y-1.5 border-l border-slate-800 pl-4">
                   {[...(nq.data || [])].reverse().map((sn) => (
-                    <li key={sn.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs">
-                      <span className="font-mono text-slate-200">rev {sn.revision}</span><Badge tone={sn.origin === "GENERATED" ? "blue" : sn.origin === "MUTATED" || sn.origin === "PREPARED_VARIANT" ? "violet" : "slate"}>{ORIGIN_LABEL[sn.origin]}</Badge>
-                      <span className="text-slate-400">{sn.stage} · {when(sn.created_at)} · {sn.sha}</span>
+                    <li key={sn.id} className="relative flex flex-wrap items-center gap-2 text-xs">
+                      <span className={clsx("absolute -left-[21px] h-2.5 w-2.5 rounded-full border-2 border-[#080d26]", sn.origin === "GENERATED" ? "bg-teal-400" : sn.origin === "MUTATED" || sn.origin === "PREPARED_VARIANT" ? "bg-violet-400" : "bg-slate-500")} aria-hidden />
+                      <span className="font-mono text-slate-200">rev {sn.revision}</span><span className="text-slate-300">{ORIGIN_LABEL[sn.origin]}</span>
+                      <span className="text-slate-500">{sn.stage} · {when(sn.created_at)} · {sn.sha}</span>
                     </li>
                   ))}
-                  <li className="pt-1 text-xs text-slate-500">History is a record for you and the evaluators. Earlier versions cannot be restored.</li>
+                  <li className="pt-1 text-xs text-slate-600">History is a record for you and the evaluators. Earlier versions cannot be restored.</li>
                 </ol>
               )}
             </div>
           </div>
         </section>
 
-        {!focus && <div role="separator" aria-orientation="vertical" aria-label="Resize assistant panel" onMouseDown={drag("right")} className="hidden w-1 cursor-col-resize bg-slate-700 hover:bg-teal-500 lg:block" />}
+        {!focus && <div role="separator" aria-orientation="vertical" aria-label="Resize assistant panel" onMouseDown={drag("right")} className="group relative hidden w-px cursor-col-resize bg-slate-800 lg:block"><span className="absolute inset-y-0 -left-1 -right-1 transition-colors group-hover:bg-teal-500/40" /></div>}
         {/* ---------- right: assistant ---------- */}
         {!focus && (
-          <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-800 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
-            {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded bg-black object-cover" aria-label="Your camera preview" />
-              <span><span className="inline-flex items-center gap-1 font-medium text-slate-200"><span className="h-2 w-2 rounded-full bg-red-500" aria-hidden />Proctored</span><br /><span aria-live="polite">{monitorStatus}</span></span></div>}
-            <div className="border-b border-slate-700 p-3 text-xs">
-              <div className="flex items-baseline justify-between"><span className="text-base font-semibold text-slate-100">{pr.remaining} <span className="text-sm font-normal text-slate-400">prompts left</span></span><span className="text-slate-400">{pr.used} used{pr.pending ? ` · ${pr.pending} in progress` : ""} of {pr.limit}</span></div>
-              <div data-testid="prompt-meter" className="mt-1.5 h-2 w-full overflow-hidden rounded bg-slate-600" role="img" aria-label={`${pr.remaining} of ${pr.limit} prompts left`}><div className={pr.remaining <= Math.ceil(pr.limit * 0.1) ? "h-full bg-red-400" : pr.remaining <= Math.ceil(pr.limit * 0.2) ? "h-full bg-amber-400" : "h-full bg-teal-500"} style={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} /></div>
-              {build && !noPrompts && pr.remaining <= Math.ceil(pr.limit * 0.2) && <div role="status" className="mt-1.5 text-amber-200">Only {pr.remaining} prompt{pr.remaining === 1 ? "" : "s"} left. Make each request specific: name the failing test and the change you want.</div>}
-              {!build && <div role="note" className="mt-2 rounded border border-violet-400 bg-violet-950 p-2 text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
-              {build && noPrompts && <div role="alert" className="mt-2 rounded border border-amber-400 bg-amber-950 p-2 text-amber-100">All {pr.limit} prompts are used. You can still run tests and submit.</div>}
+          <aside className={clsx("min-w-0 shrink-0 flex-col bg-[#080d26] lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
+            {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2.5 border-b border-slate-800 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded-md bg-black object-cover ring-1 ring-slate-700" aria-label="Your camera preview" />
+              <span><span className="inline-flex items-center gap-1 font-medium text-slate-200"><span className="h-2 w-2 rounded-full bg-danger" style={{ animation: "signal 1.6s infinite" }} aria-hidden />Proctored</span><br /><span aria-live="polite">{monitorStatus}</span></span></div>}
+            <div className="border-b border-slate-800 p-3.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span className={clsx("grid h-7 w-7 place-items-center rounded-lg", build ? "bg-lime/15 text-lime" : "bg-slate-800 text-slate-500")}>{build ? <Bot className="h-4 w-4" /> : <Lock className="h-4 w-4" />}</span>
+                <div className="leading-tight"><div className="text-[13px] font-semibold text-white">{build ? "Assistant" : "Assistant switched off"}</div><div className="text-slate-500">{build ? "Writes code into the editor" : "Fix the bug by hand"}</div></div>
+                <div className="ml-auto text-right leading-tight"><div className="font-[family-name:var(--font-display)] text-lg font-semibold tabular-nums text-white">{pr.remaining}</div><div className="text-slate-500">of {pr.limit} left</div></div>
+              </div>
+              <div data-testid="prompt-meter" className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800" role="img" aria-label={`${pr.remaining} of ${pr.limit} prompts left`}>
+                <motion.div className={pr.remaining <= Math.ceil(pr.limit * 0.1) ? "h-full bg-danger" : pr.remaining <= Math.ceil(pr.limit * 0.2) ? "h-full bg-amber-400" : "h-full bg-[linear-gradient(90deg,#2f49ff,#7f8dff)]"} animate={{ width: `${Math.min(100, (100 * (pr.used + pr.pending)) / Math.max(1, pr.limit))}%` }} transition={{ duration: 0.6 }} /></div>
+              {build && !noPrompts && pr.remaining <= Math.ceil(pr.limit * 0.2) && <div role="status" className="mt-2 text-amber-200">Only {pr.remaining} prompt{pr.remaining === 1 ? "" : "s"} left. Make each request complete and specific.</div>}
+              {build && noPrompts && <div role="alert" className="mt-2 rounded-lg border border-amber-400/40 bg-amber-400/10 p-2 text-amber-100">All {pr.limit} prompts are used. You can still run tests and submit.</div>}
             </div>
-            <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm" aria-live="polite">
-              {s.mode === "REPLAY" && <Alert tone="warn">Scripted replay assistant — not a live model. It reacts only to what your requests ask for.</Alert>}
-              {!mq.data?.length && !stream && (
-                <div className="space-y-2 text-slate-400">
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-auto p-3.5 text-sm" aria-live="polite">
+              {s.mode === "REPLAY" && <div className="rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-1.5 text-xs text-amber-200">Scripted replay assistant — not a live model. It reacts only to what your requests ask for.</div>}
+              {!build && <div role="note" className="rounded-lg border border-violet-400/30 bg-violet-400/10 p-2.5 text-xs text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
+              {!mq.data?.length && !stream && build && (
+                <div className="rounded-xl border border-dashed border-slate-700 p-4 text-[13px] text-slate-400">
+                  <Bot className="mb-2 h-5 w-5 text-lime" />
                   <p>The assistant writes code straight into the editor. It does not reply in words, and it cannot see the problem statement or your earlier prompts.</p>
-                  <p>Describe the complete requirement in each prompt. Run Tests becomes available after your first prompt.</p>
+                  <p className="mt-2">Describe the complete requirement in each prompt. Run Tests becomes available after your first prompt.</p>
                 </div>
               )}
               {(() => { let n = 0; return (mq.data || []).filter((m) => m.kind !== "DRAFT").map((m) => m.role === "candidate" ? (
-                <div key={m.id} className="rounded-lg border border-slate-600 bg-slate-900 p-2.5">
-                  <div className="mb-1 text-[11px] text-slate-400">Prompt {++n}{m.stage === "DEBUG" ? " · DEBUG" : ""}</div>
-                  <div className="whitespace-pre-wrap break-words text-slate-100">{m.text}</div>
-                </div>
+                <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl border border-slate-700/80 bg-slate-900 p-3">
+                  <div className="mb-1 flex items-center gap-2 text-[11px] text-slate-500"><span className="rounded bg-slate-800 px-1.5 py-px font-mono text-slate-300">#{++n}</span>Prompt{m.stage === "DEBUG" ? " · DEBUG" : ""}</div>
+                  <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-100">{m.text}</div>
+                </motion.div>
               ) : (
-                <div key={m.id} className="-mt-1.5 flex items-center gap-1.5 px-1 text-xs">
-                  {m.evidence?.applied ? <><Check className="h-3.5 w-3.5 text-teal-300" aria-hidden /><span className="text-slate-300">Code updated</span><span className="text-emerald-300">+{m.evidence.applied.added}</span><span className="text-rose-300">−{m.evidence.applied.removed}</span><span className="text-slate-500">rev {m.evidence.applied.revision}</span></>
-                    : m.applied_revision ? <><Check className="h-3.5 w-3.5 text-teal-300" aria-hidden /><span className="text-slate-300">Code updated · rev {m.applied_revision}</span></>
-                    : m.evidence?.late ? <span className="text-slate-400">Arrived after time expired — not applied.</span>
+                <motion.div key={m.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="-mt-1 flex items-center gap-1.5 px-1 text-xs">
+                  {m.evidence?.applied ? <><Check className="h-3.5 w-3.5 text-lime" aria-hidden /><span className="text-slate-300">Code updated</span><span className="font-mono text-[#5ee6aa]">+{m.evidence.applied.added}</span><span className="font-mono text-[#ff8a99]">−{m.evidence.applied.removed}</span><span className="text-slate-600">rev {m.evidence.applied.revision}</span></>
+                    : m.applied_revision ? <><Check className="h-3.5 w-3.5 text-lime" aria-hidden /><span className="text-slate-300">Code updated · rev {m.applied_revision}</span></>
+                    : m.evidence?.late ? <span className="text-slate-500">Arrived after time expired — not applied.</span>
                     : m.evidence?.patch_error || !m.code_artifact ? <><AlertTriangle className="h-3.5 w-3.5 text-amber-300" aria-hidden /><span className="text-amber-200">No code applied. Rewrite the prompt with the full requirement.</span></>
-                    : <span className="text-slate-400">Code generated (not applied).</span>}
-                </div>
+                    : <span className="text-slate-500">Code generated (not applied).</span>}
+                </motion.div>
               )); })()}
-              {(stream || s.active_request_id) && (
-                <div className="flex items-center gap-2 px-1 text-xs text-slate-300"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Writing code into the editor…</div>
+              {generating && (
+                <div className="flex items-center gap-2 px-1 text-xs text-lime"><span className="flex gap-0.5">{[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 rounded-full bg-lime" style={{ animation: `signal 0.9s ${i * 0.15}s ease-in-out infinite` }} />)}</span>Writing code into the editor…</div>
               )}
               <div ref={chatEnd} />
             </div>
-            <div className="border-t border-slate-700 p-3">
+            <div className="border-t border-slate-800 p-3.5">
               {preview?.hints?.length > 0 && (
                 <ul className="mb-2 space-y-1">{preview.hints.map((h: any) => (
-                  <li key={h.id} className={clsx("flex gap-1.5 rounded border p-1.5 text-xs", h.severity === "warn" ? "border-amber-500 bg-amber-950 text-amber-100" : "border-sky-600 bg-sky-950 text-sky-100")}><Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{h.text}</li>
+                  <li key={h.id} className={clsx("flex gap-1.5 rounded-lg border p-1.5 text-xs", h.severity === "warn" ? "border-amber-400/35 bg-amber-400/[0.08] text-amber-100" : "border-sky-400/30 bg-sky-400/[0.07] text-sky-100")}><Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{h.text}</li>
                 ))}</ul>
               )}
               <label className="sr-only" htmlFor="prompt">Request to the assistant</label>
-              <textarea id="prompt" rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active || !build} maxLength={8000}
-                onPaste={blocked("paste_blocked")} onDrop={blocked("drop_blocked")} onDragOver={(e) => e.preventDefault()}
-                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts && !frozen) send(); }}
-                placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : frozen ? "This problem's BUILD is submitted." : "Describe the complete requirement: inputs, output and every rule…"}
-                className="w-full select-text resize-none rounded-md border border-slate-600 bg-slate-900 p-2 text-sm text-slate-100 placeholder:text-slate-500" />
+              <div className={clsx("rounded-xl border bg-slate-950 transition-[border-color,box-shadow] focus-within:border-teal-400 focus-within:shadow-[0_0_0_3px_rgba(68,88,247,0.25)]", generating ? "border-lime/40" : "border-slate-700")}>
+                <textarea id="prompt" rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active || !build} maxLength={8000}
+                  onPaste={blocked("paste_blocked")} onDrop={blocked("drop_blocked")} onDragOver={(e) => e.preventDefault()}
+                  onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts && !frozen) send(); }}
+                  placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : frozen ? "This problem's BUILD is submitted." : "Describe the complete requirement: inputs, output and every rule…"}
+                  className="block w-full select-text resize-none rounded-t-xl bg-transparent p-3 text-[13px] leading-relaxed text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:cursor-not-allowed" />
+                <div className="flex items-center gap-2 border-t border-slate-800 px-2.5 py-2">
+                  <span className="text-[11px] text-slate-600">{prompt.length > 0 ? `${prompt.length.toLocaleString()} chars · ` : ""}1 prompt per send</span>
+                  <span className="ml-auto hidden text-[11px] text-slate-600 sm:inline">Ctrl/⌘+Enter</span>
+                  <Button variant="primary" size="sm" busy={sending} onClick={send}
+                    disabled={!active || !build || frozen || !prompt.trim() || !!s.active_request_id || noPrompts}
+                    reason={!active ? "Session is not active" : !build ? "The assistant is off in the DEBUG stage" : frozen ? "This problem's BUILD is submitted" : s.active_request_id ? "The assistant is still writing code" : noPrompts ? "All prompts are used" : "Type a request first"}>
+                    <Send className="h-3.5 w-3.5" aria-hidden />Send</Button>
+                </div>
+              </div>
               {build && !frozen && (
-                <div className="mt-1.5 space-y-1 text-[11px] leading-snug text-slate-400">
-                  <p><b className="text-slate-300">Earlier prompts are not sent to the AI again.</b> Include the full requirement every time. Your last prompt stays in the box so you can extend it. Pasting is switched off.</p>
-                  <details><summary className="cursor-pointer text-slate-300">Prompting tips</summary>
+                <div className="mt-2 space-y-1 text-[11px] leading-snug text-slate-500">
+                  <p><b className="font-medium text-slate-300">Earlier prompts are not sent to the AI again.</b> Include the full requirement every time. Your last prompt stays in the box so you can extend it. Pasting is switched off.</p>
+                  <details className="group"><summary className="flex cursor-pointer list-none items-center gap-1 text-slate-400 hover:text-slate-200"><ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />Prompting tips</summary>
                     <ul className="ml-4 mt-1 list-disc space-y-0.5">{TIPS.map((t) => <li key={t}>{t}</li>)}</ul></details>
                 </div>
               )}
               {preview?.error && <div className="mt-1 text-xs text-amber-300">{preview.error}</div>}
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Button variant="primary" size="sm" busy={sending} onClick={send}
-                  disabled={!active || !build || frozen || !prompt.trim() || !!s.active_request_id || noPrompts}
-                  reason={!active ? "Session is not active" : !build ? "The assistant is off in the DEBUG stage" : frozen ? "This problem's BUILD is submitted" : s.active_request_id ? "The assistant is still writing code" : noPrompts ? "All prompts are used" : "Type a request first"}>
-                  <Send className="h-3.5 w-3.5" aria-hidden />Send</Button>
-                <span className="text-[11px] text-slate-500">1 prompt per send</span><span className="ml-auto text-[11px] text-slate-500">Ctrl/⌘+Enter to send</span>
-              </div>
             </div>
           </aside>
         )}
       </div>
 
       <Dialog open={buildOpen} onClose={() => setBuildOpen(false)} title="Submit BUILD?">
-        <div className="space-y-3 text-sm text-slate-700">
+        <div className="space-y-3 text-sm text-slate-300">
           <p>This runs every official BUILD test on your current code (revision {revRef.current}).</p>
-          <ul className="ml-5 list-disc space-y-1"><li>If any test fails, nothing is frozen and you keep working.</li>
-            {g ? <li>If all pass, this problem&apos;s code and BUILD marks are frozen. The debug round starts for all problems together when you choose <b>Start debug round</b>.</li>
+          <ul className="ml-5 list-disc space-y-1 marker:text-slate-600"><li>If any test fails, nothing is frozen and you keep working.</li>
+            {g ? <li>If all pass, this problem&apos;s code and BUILD marks are frozen. The debug round starts for all problems together when you choose <b className="text-white">Start debug round</b>.</li>
               : <li>If all pass, your code and BUILD marks are frozen, and the DEBUG stage starts automatically: the assistant is switched off and you repair a defect by hand.</li>}</ul>
           <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setBuildOpen(false)}>Keep working</Button><Button variant="primary" onClick={() => { setBuildOpen(false); runTests("CHECK"); }}>Submit BUILD</Button></div>
         </div>
       </Dialog>
 
       <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Finish the assessment?">
-        <div className="space-y-3 text-sm text-slate-700">
+        <div className="space-y-3 text-sm text-slate-300">
           {g ? <Alert tone="warn">This is final. The latest saved code of every open problem ({g.problems.filter((p: any) => p.status === "ACTIVE").length} of {g.problem_count}) is evaluated and the assessment closes.{g.round === "BUILD" && " The debug round has not started, so it will be marked as not reached."}</Alert>
             : <Alert tone="warn">This is final. Your current saved code (revision {revRef.current}) will be evaluated and the workspace becomes read-only.{s.stage === "BUILD" && " Your BUILD has not passed yet, so the DEBUG stage will be marked as not reached. Use Submit BUILD first if you want to continue."}</Alert>}
           {s.stage === "DEBUG" && (<>
@@ -634,27 +682,18 @@ function WorkspaceView() {
 
       {g && (
         <Dialog open={roundOpen} onClose={() => setRoundOpen(false)} title="Start the debug round?">
-          <div className="space-y-3 text-sm text-slate-700">
+          <div className="space-y-3 text-sm text-slate-300">
             <p>BUILD closes for every problem. Each solution that passed gets one small defect, and you fix it by hand with the assistant switched off.</p>
             <ul className="space-y-1.5">{g.problems.map((p: any) => (
-              <li key={p.id} className="flex items-center gap-2 rounded border border-slate-200 px-2 py-1.5">
-                <span className="font-medium">{p.index + 1}. {p.title}</span>
-                <span className={clsx("ml-auto text-xs", p.build_passed ? "text-teal-700" : "text-amber-700")}>{p.build_passed ? "passed — goes to debug" : "not passed — submitted as it is"}</span>
+              <li key={p.id} className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+                <span className="font-medium text-white">{p.index + 1}. {p.title}</span>
+                <span className={clsx("ml-auto text-xs", p.build_passed ? "text-lime" : "text-amber-300")}>{p.build_passed ? "passed — goes to debug" : "not passed — submitted as it is"}</span>
               </li>))}</ul>
             {!g.problems.some((p: any) => p.build_passed) && <Alert tone="warn">No problem has passed Submit BUILD yet, so there is nothing to debug. Pass at least one, or finish the assessment.</Alert>}
             <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setRoundOpen(false)}>Keep building</Button>
               <Button variant="primary" disabled={!g.problems.some((p: any) => p.build_passed)} reason="Pass Submit BUILD on at least one problem first" onClick={startRound}>Start debug round</Button></div>
           </div>
         </Dialog>
-      )}
-
-      {toast && (
-        <div role="status" aria-live="polite" className={clsx("fixed bottom-4 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-start gap-2 rounded-lg px-4 py-3 text-sm shadow-lg",
-          toast.tone === "warn" ? "bg-amber-100 text-amber-950" : toast.tone === "ok" ? "bg-teal-100 text-teal-950" : "bg-slate-100 text-slate-900")}>
-          {toast.tone === "warn" ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
-          <span>{toast.text}</span>
-          <button aria-label="Dismiss" className="ml-1 shrink-0 opacity-60 hover:opacity-100" onClick={() => setToast(null)}><X className="h-4 w-4" /></button>
-        </div>
       )}
     </div>
   );

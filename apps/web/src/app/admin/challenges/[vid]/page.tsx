@@ -45,7 +45,7 @@ export default function Authoring() {
           {step === "statement" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Field label="Public statement (Markdown)" hint="Shown to candidates and pinned to every AI request. State the solve(payload) input/output contract."><textarea className={mono} rows={24} readOnly={!draft} value={d.statement_md} onChange={(e) => setD({ ...d, statement_md: e.target.value })} /></Field>
-              <div><div className="mb-1 text-sm font-medium text-slate-700">Candidate preview</div><div className="rounded-md border border-slate-200 bg-slate-50 p-3"><Markdown text={d.statement_md} /></div>
+              <div><div className="mb-1 text-sm font-medium text-slate-300">Candidate preview</div><div className="rounded-md border border-slate-800 bg-slate-950 p-3"><Markdown text={d.statement_md} /></div>
                 <div className="mt-4"><Field label="Starter code"><textarea className={mono} rows={5} readOnly={!draft} value={d.starter_code} onChange={(e) => setD({ ...d, starter_code: e.target.value })} /></Field></div>
                 <div className="mt-3"><Field label="Language" hint="Only implemented runtimes are selectable."><select className={inputCls} disabled value="python"><option value="python">Python (ready)</option><option disabled>JavaScript — not implemented</option><option disabled>Java — not implemented</option></select></Field></div></div>
             </div>
@@ -53,9 +53,9 @@ export default function Authoring() {
           {step === "tests" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <div>
-                <div className="mb-2 text-sm text-slate-700">{["BUILD", "DEBUG"].map((su) => <span key={su} className="mr-4">{su}: <b>{tests.filter((t) => t.suite === su && t.visibility === "PUBLIC").length}</b> public, <b>{tests.filter((t) => t.suite === su && t.visibility === "HIDDEN").length}</b> hidden</span>)}</div>
-                <div className="max-h-[32rem] overflow-auto rounded border border-slate-200"><table className="w-full text-xs"><thead className="sticky top-0 bg-slate-100 text-left"><tr><th className="p-1.5">Suite</th><th>Key</th><th>Visibility</th><th>Weight</th><th>Tags</th><th>Name</th></tr></thead>
-                  <tbody>{tests.map((t) => <tr key={t.suite + t.key} className="border-t border-slate-100"><td className="p-1.5">{t.suite}</td><td className="font-mono">{t.key}</td><td><Badge tone={t.visibility === "PUBLIC" ? "blue" : "slate"}>{t.visibility}</Badge></td><td>{t.weight}</td><td>{(t.tags || []).join(", ")}</td><td>{t.name}</td></tr>)}</tbody></table></div>
+                <div className="mb-2 text-sm text-slate-300">{["BUILD", "DEBUG"].map((su) => <span key={su} className="mr-4">{su}: <b>{tests.filter((t) => t.suite === su && t.visibility === "PUBLIC").length}</b> public, <b>{tests.filter((t) => t.suite === su && t.visibility === "HIDDEN").length}</b> hidden</span>)}</div>
+                <div className="max-h-[32rem] overflow-auto rounded border border-slate-800"><table className="w-full text-xs"><thead className="sticky top-0 bg-slate-900 text-left"><tr><th className="p-1.5">Suite</th><th>Key</th><th>Visibility</th><th>Weight</th><th>Tags</th><th>Name</th></tr></thead>
+                  <tbody>{tests.map((t) => <tr key={t.suite + t.key} className="border-t border-slate-900"><td className="p-1.5">{t.suite}</td><td className="font-mono">{t.key}</td><td><Badge tone={t.visibility === "PUBLIC" ? "blue" : "slate"}>{t.visibility}</Badge></td><td>{t.weight}</td><td>{(t.tags || []).join(", ")}</td><td>{t.name}</td></tr>)}</tbody></table></div>
                 <p className="mt-2 text-xs text-slate-500">DEBUG tests tagged <code>defect</code> must fail on the injected bug; tests tagged <code>stable</code> must keep passing. Weights are fixed before any session starts.</p>
               </div>
               <Field label="Test cases (JSON)" hint="suite, visibility, key, name, input, expected, weight, tags. Hidden tests are private to administrators and evaluators."><textarea className={mono} rows={30} readOnly={!draft} value={testsText} onChange={(e) => setTestsText(e.target.value)} spellCheck={false} /></Field>
@@ -73,21 +73,21 @@ export default function Authoring() {
               <Field label="Default token budget" hint="Processed input + output tokens of candidate workspace requests."><input className={inputCls} type="number" min={1000} readOnly={!draft} value={d.token_budget} onChange={(e) => setD({ ...d, token_budget: e.target.value })} /></Field>
               <Field label="Warning thresholds (% of budget)" hint="Comma separated, e.g. 70, 90"><input className={inputCls} readOnly={!draft} value={d.warn_thresholds.map((t: number) => Math.round(t * 100)).join(", ")} onChange={(e) => setD({ ...d, warn_thresholds: e.target.value.split(",").map((x) => +x.trim() / 100).filter((x) => x > 0 && x < 1) })} /></Field>
               <Field label="AI policy"><input className={inputCls} readOnly value={`AI enabled in: ${Object.entries(d.ai_policy || {}).filter(([, v]) => v).map(([k]) => k).join(", ")}`} /></Field>
-              <div className="sm:col-span-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
+              <div className="sm:col-span-2 rounded-md border border-slate-800 bg-slate-950 p-3 text-sm">
                 <div className="font-semibold">Scoring rubric ({d.rubric_version}) — fixed weights</div>
                 <p className="mt-1">Prompt Quality 40 (4 dimensions × 10, anchors 0/2/5/8/10) · Prompt Improvement 10 (3+3+2+2) · Test Cases 30 · Debug Test Cases 20.</p>
-                <ul className="mt-2 list-disc pl-5 text-xs text-slate-700">{["task_output_clarity", "constraints_edge_cases", "appropriate_guidance", "verification_awareness"].map((k) => <li key={k}><b>{k.replace(/_/g, " ")}:</b> {d.rubric?.anchors?.[k]}</li>)}</ul>
+                <ul className="mt-2 list-disc pl-5 text-xs text-slate-300">{["task_output_clarity", "constraints_edge_cases", "appropriate_guidance", "verification_awareness"].map((k) => <li key={k}><b>{k.replace(/_/g, " ")}:</b> {d.rubric?.anchors?.[k]}</li>)}</ul>
                 <p className="mt-2 text-xs text-slate-500">Token usage, integrity signals and reflections are separate analytics and never change the total.</p>
               </div>
             </div>
           )}
           {step === "publish" && (
             <div className="space-y-3">
-              <p className="text-sm text-slate-700">Validation runs the reference solution and every bug recipe on the isolated runner. Publishing requires a passing report for the current content.</p>
+              <p className="text-sm text-slate-300">Validation runs the reference solution and every bug recipe on the isolated runner. Publishing requires a passing report for the current content.</p>
               <div className="flex gap-2"><Button busy={busy === "validate"} disabled={!draft} reason="Already published" onClick={validate}>Run validation</Button>
                 <Button variant="primary" busy={busy === "publish"} disabled={!draft || !rep?.ok} reason={!draft ? "Already published" : "Run a passing validation first"} onClick={publish}>Publish immutable version</Button></div>
               {rep && (
-                <div className="rounded-md border border-slate-200 p-3 text-sm">
+                <div className="rounded-md border border-slate-800 p-3 text-sm">
                   <div className="mb-2 flex items-center gap-2"><Badge tone={rep.ok ? "teal" : "red"}>{rep.ok ? "✓ validation passed" : "✗ validation failed"}</Badge><span className="text-xs text-slate-500">{rep.validated_at} · runner: {rep.runner?.runtime_label || rep.runner?.reason}</span></div>
                   {rep.errors.map((e: string) => <Alert key={e} tone="error" className="mb-2">{e}</Alert>)}
                   {rep.checks?.reference && <div>Reference solution: {rep.checks.reference.passed}/{rep.checks.reference.total} tests pass. Starter passes {rep.checks.starter_build_passes} BUILD tests.</div>}

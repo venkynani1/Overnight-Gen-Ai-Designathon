@@ -22,7 +22,7 @@ export function ProctorEvidence({ sid }: { sid: string }) {
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap gap-4">
-        {d.identity.photo && <figure><img src={d.identity.photo} alt="Identity selfie" className="h-32 rounded-lg border" /><figcaption className="mt-1 text-xs text-slate-600">Identity selfie · {d.identity.name || "no name typed"}</figcaption></figure>}
+        {d.identity.photo && <figure><img src={d.identity.photo} alt="Identity selfie" className="h-32 rounded-lg border" /><figcaption className="mt-1 text-xs text-slate-400">Identity selfie · {d.identity.name || "no name typed"}</figcaption></figure>}
         <div>
           <div className="mb-1 font-semibold">Signals ({d.violations} counted towards the warning limit of {d.proctoring.max_warnings ?? 3})</div>
           <div className="flex flex-wrap gap-1.5">{Object.entries(d.counts).filter(([k]) => LABEL[k]).map(([k, n]: any) => <Badge key={k} tone={counted.has(k) ? "red" : "amber"}>{LABEL[k]} × {n}</Badge>)}
@@ -34,9 +34,9 @@ export function ProctorEvidence({ sid }: { sid: string }) {
         <h3 className="mb-2 font-semibold">Flagged moments ({flagged.length})</h3>
         {flagged.length === 0 ? <p className="text-slate-500">No photo was flagged.</p> : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{flagged.map((s: any) => (
-            <button key={s.id} type="button" onClick={() => setOpen(s)} className="overflow-hidden rounded-lg border border-red-200 bg-red-50 text-left">
+            <button key={s.id} type="button" onClick={() => setOpen(s)} className="overflow-hidden rounded-lg border border-red-500/30 bg-red-500/10 text-left">
               <img src={s.image} alt={LABEL[s.event_type] || s.event_type} className="aspect-[4/3] w-full object-cover" />
-              <div className="p-2 text-xs"><div className="font-semibold text-red-800">{LABEL[s.event_type] || s.event_type}</div><div className="text-slate-600">{when(s.at)}</div></div></button>))}</div>)}
+              <div className="p-2 text-xs"><div className="font-semibold text-red-200">{LABEL[s.event_type] || s.event_type}</div><div className="text-slate-400">{when(s.at)}</div></div></button>))}</div>)}
       </div>
       <div>
         <h3 className="mb-2 font-semibold">Periodic photos ({periodic.length})</h3>

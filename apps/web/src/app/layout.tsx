@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/bricolage-grotesque";
+import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import Providers from "./providers";
 
-export const metadata: Metadata = { title: "HexaIQ", description: "AI-powered talent intelligence for coding assessments" };
+export const metadata: Metadata = { title: "HexaIQ — hire people who build with AI", description: "AI-assisted coding assessments: candidates build with an AI that cannot see the problem, then fix a planted bug by hand." };
+export const viewport = { themeColor: "#060a1f", colorScheme: "dark" as const };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

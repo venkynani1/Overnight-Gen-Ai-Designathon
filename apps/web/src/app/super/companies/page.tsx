@@ -27,7 +27,7 @@ function NewCompany({ open, onClose, onCreated }: { open: boolean; onClose: () =
       {made ? <Credentials c={made.admin} onDone={close} /> : (
         <form onSubmit={submit} className="space-y-5">
           {err && <Alert tone="error">{err}</Alert>}
-          <section><h3 className="mb-2 text-sm font-semibold text-navy">Company</h3>
+          <section><h3 className="mb-2 text-sm font-semibold text-slate-50">Company</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Company name"><input className={inputCls} required minLength={2} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Acme Technologies" /></Field>
               <Field label="GSTIN" hint="Optional, printed on invoices"><input className={inputCls} value={f.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} /></Field>
@@ -35,8 +35,8 @@ function NewCompany({ open, onClose, onCreated }: { open: boolean; onClose: () =
               <Field label="Billing email"><input className={inputCls} type="email" value={f.contact_email} onChange={(e) => set("contact_email", e.target.value)} /></Field>
               <div className="sm:col-span-2"><Field label="Billing address"><textarea className={inputCls} rows={2} value={f.billing_address} onChange={(e) => set("billing_address", e.target.value)} /></Field></div>
             </div></section>
-          <section><h3 className="mb-2 text-sm font-semibold text-navy">Billing plan</h3><PlanEditor plan={plan} onChange={setPlan} /></section>
-          <section><h3 className="mb-2 text-sm font-semibold text-navy">Their first admin login</h3>
+          <section><h3 className="mb-2 text-sm font-semibold text-slate-50">Billing plan</h3><PlanEditor plan={plan} onChange={setPlan} /></section>
+          <section><h3 className="mb-2 text-sm font-semibold text-slate-50">Their first admin login</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Admin name"><input className={inputCls} required minLength={2} value={f.admin_name} onChange={(e) => set("admin_name", e.target.value)} /></Field>
               <Field label="Admin email"><input className={inputCls} required type="email" value={f.admin_email} onChange={(e) => set("admin_email", e.target.value)} /></Field>
@@ -62,11 +62,11 @@ function Companies() {
       <NewCompany open={open} onClose={() => setOpen(false)} onCreated={() => qc.invalidateQueries({ queryKey: ["super-companies"] })} />
       {!q.data ? <Spinner /> : (
         <Card className="overflow-x-auto">
-          <table className="w-full text-sm"><thead><tr className="border-b bg-slate-50 text-left text-xs uppercase text-slate-500">
+          <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500">
             <th className="p-2.5">Company</th><th>Status</th><th>Plan</th><th className="text-right">Assessments</th><th className="text-right">Attempts · {q.data.month}</th><th className="text-right">People</th><th className="p-2.5 text-right">Billable (before GST)</th></tr></thead>
             <tbody>{q.data.companies.length === 0 ? <tr><td colSpan={7} className="p-8 text-center text-slate-500">No companies yet. Press New company to onboard the first one.</td></tr> : q.data.companies.map((c: any) => (
-              <tr key={c.id} className="border-b border-slate-100 hover:bg-slate-50/60">
-                <td className="p-2.5"><Link href={`/super/companies/${c.id}`} className="font-medium text-teal-800 underline">{c.name}</Link><div className="text-xs text-slate-500">{c.contact_email || "no billing email"} · {c.admins} staff</div></td>
+              <tr key={c.id} className="border-b border-slate-900 hover:bg-slate-950/60">
+                <td className="p-2.5"><Link href={`/super/companies/${c.id}`} className="font-medium text-teal-200 underline">{c.name}</Link><div className="text-xs text-slate-500">{c.contact_email || "no billing email"} · {c.admins} staff</div></td>
                 <td><Badge tone={c.status === "ACTIVE" ? "teal" : "red"}>{c.status === "ACTIVE" ? "Active" : "Suspended"}</Badge></td>
                 <td><div className="font-medium">{MODEL_LABEL[c.plan.model]}</div><div className="max-w-xs text-xs text-slate-500">{planSummary(c.plan)}</div></td>
                 <td className="text-right tabular-nums">{c.assessments}</td><td className="text-right tabular-nums">{c.usage.attempts}</td><td className="text-right tabular-nums">{c.usage.candidates}</td>

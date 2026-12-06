@@ -31,7 +31,7 @@ export default function InvoicePage() {
             <div className="mt-1 font-mono text-sm">{i.number}</div><div className="mt-1"><Badge tone={INVOICE_TONE[i.status]}>{i.status}</Badge></div></div>
         </header>
         <section className="grid grid-cols-2 gap-6 py-6 text-sm">
-          <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Bill to</div>
+          <div><div className="text-[13px] font-medium text-slate-400">Bill to</div>
             <div className="mt-1 font-semibold">{i.bill_to.name}</div>{i.bill_to.contact_name && <div>{i.bill_to.contact_name}</div>}{i.bill_to.contact_email && <div>{i.bill_to.contact_email}</div>}
             {i.bill_to.address && <div className="whitespace-pre-line text-slate-600">{i.bill_to.address}</div>}{i.bill_to.gstin && <div className="mt-1">GSTIN: {i.bill_to.gstin}</div>}</div>
           <div className="text-right"><dl className="inline-grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-left">
@@ -39,7 +39,7 @@ export default function InvoicePage() {
             <dt className="text-slate-500">Issued</dt><dd>{d(i.issued_at)}</dd><dt className="text-slate-500">Due</dt><dd>{d(i.due_at)}</dd>
             {i.paid_at && <><dt className="text-slate-500">Paid</dt><dd>{d(i.paid_at)}{i.payment_ref ? ` · ${i.payment_ref}` : ""}</dd></>}</dl></div>
         </section>
-        <table className="w-full text-sm"><thead><tr className="border-y border-slate-200 bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="p-2">Description</th><th className="p-2 text-right">Qty</th><th className="p-2 text-right">Rate</th><th className="p-2 text-right">Amount</th></tr></thead>
+        <table className="w-full text-sm"><thead><tr className="border-y border-slate-200 bg-slate-50 text-left text-xs text-slate-500"><th className="p-2">Description</th><th className="p-2 text-right">Qty</th><th className="p-2 text-right">Rate</th><th className="p-2 text-right">Amount</th></tr></thead>
           <tbody>{i.lines.map((l: any, n: number) => (
             <tr key={n} className="border-b border-slate-100"><td className="p-2">{l.description}</td><td className="p-2 text-right tabular-nums">{l.quantity}</td><td className="p-2 text-right tabular-nums">{inr(l.unit_price)}</td><td className="p-2 text-right tabular-nums">{inr(l.amount)}</td></tr>))}</tbody></table>
         <div className="ml-auto mt-4 w-72 text-sm">

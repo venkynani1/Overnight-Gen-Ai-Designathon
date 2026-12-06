@@ -19,16 +19,16 @@ export default function ContextInspector() {
   const d = dq.data;
   const max = d ? Math.max(1, d.estimate.before, d.estimate.after) : 1;
   return (
-    <Shell roles={["ADMIN", "EVALUATOR"]} title="Context Optimisation Inspector" actions={<Link className="text-sm text-teal-800 underline" href={`/review/session/${sid}`}>Back to the scorecard</Link>}>
-      <div className="mb-3 flex items-center gap-2 text-sm text-slate-600"><ModeBadge mode={lq.data.mode} /></div>
+    <Shell roles={["ADMIN", "EVALUATOR"]} title="Context Optimisation Inspector" actions={<Link className="text-sm text-teal-200 underline" href={`/review/session/${sid}`}>Back to the scorecard</Link>}>
+      <div className="mb-3 flex items-center gap-2 text-sm text-slate-400"><ModeBadge mode={lq.data.mode} /></div>
       <Alert tone="info" className="mb-4">{lq.data.label}</Alert>
       {!lq.data.requests.length ? <Alert tone="warn">No stored request contexts for this session. Authored synthetic histories carry token figures only, so there is nothing to inspect.</Alert> : (
         <div className="grid gap-4 xl:grid-cols-5">
           <Card className="overflow-x-auto xl:col-span-2">
-            <table className="w-full text-sm"><thead><tr className="border-b bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="p-2">Prompt</th><th className="text-right">Full history</th><th className="text-right">Optimised</th><th className="text-right">Reduction</th><th className="p-2 text-right">Removed</th></tr></thead>
+            <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500"><th className="p-2">Prompt</th><th className="text-right">Full history</th><th className="text-right">Optimised</th><th className="text-right">Reduction</th><th className="p-2 text-right">Removed</th></tr></thead>
               <tbody>{lq.data.requests.map((r: any) => (
-                <tr key={r.request_id} onClick={() => setRid(r.request_id)} aria-selected={cur === r.request_id} className={`cursor-pointer border-b border-slate-100 ${cur === r.request_id ? "bg-teal-50" : "hover:bg-slate-50"}`}>
-                  <td className="p-2"><button className="font-medium text-teal-800 underline">#{r.n}</button> <span className="text-xs text-slate-500">{r.response_mode === "PATCH" ? "patch" : "full file"}</span></td>
+                <tr key={r.request_id} onClick={() => setRid(r.request_id)} aria-selected={cur === r.request_id} className={`cursor-pointer border-b border-slate-900 ${cur === r.request_id ? "bg-teal-500/10" : "hover:bg-slate-950"}`}>
+                  <td className="p-2"><button className="font-medium text-teal-200 underline">#{r.n}</button> <span className="text-xs text-slate-500">{r.response_mode === "PATCH" ? "patch" : "full file"}</span></td>
                   <td className="text-right tabular-nums">{n(r.full_history_estimate)}</td><td className="text-right tabular-nums">{n(r.optimized_estimate)}</td>
                   <td className={`text-right tabular-nums ${r.reduction_percent <= 0 ? "text-slate-500" : ""}`}>{r.reduction_percent}%</td><td className="p-2 text-right tabular-nums">{r.removed_messages}</td></tr>))}</tbody></table>
             <p className="p-2 text-xs text-slate-500">Estimated input tokens. A zero or negative reduction is normal on early requests and is shown as it is.</p>
@@ -37,14 +37,14 @@ export default function ContextInspector() {
             {!d ? <Spinner /> : (<>
               <Card className="p-4">
                 <div className="mb-2 flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold">Request construction</h2><Badge tone="blue">{d.request.response_mode === "PATCH" ? "Response mode: patch" : "Response mode: full replacement"}</Badge><Badge tone="slate">{d.request.model}</Badge></div>
-                {[["Full-history baseline (not sent)", d.estimate.before, "bg-slate-400"], ["Optimised context (sent)", d.estimate.after, "bg-teal-600"]].map(([label, v, c]: any) => (
+                {[["Full-history baseline (not sent)", d.estimate.before, "bg-slate-600"], ["Optimised context (sent)", d.estimate.after, "bg-teal-600"]].map(([label, v, c]: any) => (
                   <div key={label} className="mb-2"><div className="flex justify-between text-sm"><span>{label}</span><span className="tabular-nums">{n(v)} est. input tokens</span></div>
-                    <div className="mt-1 h-3 rounded bg-slate-100"><div className={`h-full rounded ${c}`} style={{ width: `${(100 * v) / max}%` }} /></div></div>))}
+                    <div className="mt-1 h-3 rounded bg-slate-900"><div className={`h-full rounded ${c}`} style={{ width: `${(100 * v) / max}%` }} /></div></div>))}
                 <p className="text-sm">Estimated input avoided: <b className="tabular-nums">{n(d.estimate.avoided)}</b> tokens ({d.estimate.reduction_percent}%). <span className="text-xs text-slate-500">Method: {d.estimate.method}. {d.label}</span></p>
               </Card>
               <Card className="p-4">
                 <h2 className="mb-2 text-sm font-semibold">What was sent</h2>
-                <table className="w-full text-sm"><tbody>{d.optimized.parts.map((p: any, i: number) => <tr key={i} className="border-b border-slate-100"><td className="py-1">{p.part}</td><td className="text-right tabular-nums">{n(p.estimated_tokens)}</td></tr>)}</tbody></table>
+                <table className="w-full text-sm"><tbody>{d.optimized.parts.map((p: any, i: number) => <tr key={i} className="border-b border-slate-900"><td className="py-1">{p.part}</td><td className="text-right tabular-nums">{n(p.estimated_tokens)}</td></tr>)}</tbody></table>
                 <dl className="mt-3 grid grid-cols-[12rem_1fr] gap-y-1 text-sm">
                   <dt className="text-slate-500">Included code revision</dt><dd>rev {d.included_code.revision} · {d.included_code.sha} · {d.included_code.lines} lines</dd>
                   <dt className="text-slate-500">Public test feedback</dt><dd>Not sent. The assistant never sees the problem statement or any test.</dd>
@@ -54,13 +54,13 @@ export default function ContextInspector() {
               </Card>
               <div className="grid gap-4 md:grid-cols-2">
                 <Card className="p-4"><h2 className="mb-2 text-sm font-semibold">Retained recent messages ({d.retained_messages.length})</h2>
-                  {d.retained_messages.length ? <ul className="space-y-1.5 text-xs">{d.retained_messages.map((m: any) => <li key={m.ordinal} className="rounded border border-slate-200 p-1.5"><b>{m.role}</b> · ≈{m.estimated_tokens} tokens<div className="text-slate-600">{m.excerpt}</div></li>)}</ul> : <p className="text-sm text-slate-500">None — this was an early request.</p>}</Card>
+                  {d.retained_messages.length ? <ul className="space-y-1.5 text-xs">{d.retained_messages.map((m: any) => <li key={m.ordinal} className="rounded border border-slate-800 p-1.5"><b>{m.role}</b> · ≈{m.estimated_tokens} tokens<div className="text-slate-400">{m.excerpt}</div></li>)}</ul> : <p className="text-sm text-slate-500">None — this was an early request.</p>}</Card>
                 <Card className="p-4"><h2 className="mb-2 text-sm font-semibold">Removed obsolete context ({d.removed_messages.length})</h2>
-                  {d.removed_messages.length ? <ul className="space-y-1.5 text-xs">{d.removed_messages.map((m: any) => <li key={m.ordinal} className="rounded border border-slate-200 p-1.5"><b>{m.role}</b> · ≈{m.estimated_tokens} tokens<div className="text-slate-600">{m.excerpt}</div></li>)}</ul> : <p className="text-sm text-slate-500">Nothing was removed for this request.</p>}
+                  {d.removed_messages.length ? <ul className="space-y-1.5 text-xs">{d.removed_messages.map((m: any) => <li key={m.ordinal} className="rounded border border-slate-800 p-1.5"><b>{m.role}</b> · ≈{m.estimated_tokens} tokens<div className="text-slate-400">{m.excerpt}</div></li>)}</ul> : <p className="text-sm text-slate-500">Nothing was removed for this request.</p>}
                   <p className="mt-2 text-xs text-slate-500">Removed messages stay in the database for evaluation; a short summary of earlier requests is sent instead.</p></Card>
               </div>
-              <details className="rounded-md border border-slate-200 bg-white p-3 text-sm"><summary className="cursor-pointer font-semibold">Exact outbound request</summary>
-                <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-slate-900 p-2 text-xs text-slate-100">{d.optimized.outbound.system}{"\n\n"}{d.optimized.outbound.messages.map((m: any) => `--- ${m.role} ---\n${m.content}`).join("\n\n")}</pre></details>
+              <details className="rounded-md border border-slate-800 bg-slate-900 p-3 text-sm"><summary className="cursor-pointer font-semibold">Exact outbound request</summary>
+                <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-slate-100 p-2 text-xs text-slate-900">{d.optimized.outbound.system}{"\n\n"}{d.optimized.outbound.messages.map((m: any) => `--- ${m.role} ---\n${m.content}`).join("\n\n")}</pre></details>
             </>)}
           </div>
         </div>)}

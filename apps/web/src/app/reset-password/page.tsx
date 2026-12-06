@@ -22,7 +22,7 @@ function Reset() {
   if (!token) return <AuthFrame title="Reset link missing"><Alert tone="error">Open the link from your email, or <Link className="underline" href="/forgot-password">request a new one</Link>.</Alert></AuthFrame>;
   return (
     <AuthFrame title="Choose a new password" sub="At least 8 characters, with upper- and lower-case letters and a number.">
-      {done ? <><Alert tone="ok">{done}</Alert><Link href="/login" className="mt-4 inline-block text-sm font-medium text-teal-700 underline">Go to sign in</Link></> : (
+      {done ? <><Alert tone="ok">{done}</Alert><Link href="/login" className="mt-4 inline-block text-sm font-medium text-teal-300 underline">Go to sign in</Link></> : (
         <form onSubmit={submit} className="space-y-4">
           {err && <Alert tone="error">{err}</Alert>}
           <Field label="New password"><input className={inputCls} type="password" required minLength={8} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" /></Field>
