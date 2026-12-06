@@ -22,7 +22,7 @@ function FileRow({ path, depth, active, onOpen, label }: { path: string; depth?:
   return <button onClick={() => onOpen(path)} aria-current={active ? "true" : undefined} className={clsx("flex w-full items-center gap-1.5 py-0.5 pr-2 text-left", depth ? "pl-7" : "pl-3", active ? "bg-slate-700 text-white" : "text-slate-300 hover:bg-slate-800")}>
     <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />{label || path.split("/").pop()}</button>;
 }
-const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "AI suggestion applied", MANUAL: "Manual debug edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
+const ORIGIN_LABEL: Record<string, string> = { STARTER: "Starter", GENERATED: "Generated from your prompt", MANUAL: "Manual debug edit", MUTATED: "Debug defect injected by platform", PREPARED_VARIANT: "Prepared debug variant", RESTORED: "Restored" };
 
 /** Advisory token analytics. Never blocks, never uses prompts, never changes marks. */
 function TokenIntel({ ti }: { ti: any }) {

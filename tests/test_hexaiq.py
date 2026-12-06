@@ -281,7 +281,7 @@ def test_ai_builder_asks_drafts_with_computed_outputs_and_creates_a_multi_proble
     for i in range(2):
         d = admin.post("/api/builder/draft", {"spec": spec, "index": i, "avoid": [x["title"] for x in drafts]}).json()
         assert d["ok"], d
-        assert d["counts"]["public"] == 2 and d["counts"]["hidden"] == 3
+        assert d["counts"]["asked_public"] == 2 and d["counts"]["asked_hidden"] == 3 and d["counts"]["public"] >= 1 and d["counts"]["hidden"] >= 1
         assert all(t["expected"] is not None for t in d["problem"]["tests"])   # computed by running the reference
         drafts.append(d["problem"])
     assert drafts[0]["title"] != drafts[1]["title"]

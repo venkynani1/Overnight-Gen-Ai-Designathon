@@ -73,7 +73,7 @@ export default function Builder() {
   return (
     <Shell roles={["ADMIN"]} title="Build an assessment with AI"
       actions={<Link href="/admin/assessments" className="inline-flex h-9 items-center rounded-md border border-slate-300 px-3 text-sm hover:bg-slate-50">Create manually instead</Link>}>
-      {mode === "SCRIPTED" && <Alert tone="warn" className="mb-4">Demo builder: no AI model is connected in this environment, so a scripted helper asks the questions and drafts from the built-in sample problems.</Alert>}
+      {mode === "SCRIPTED" && <Alert tone="warn" className="mb-4">Demo builder: no AI model is connected in this environment, so a scripted helper asks the questions and drafts from the built-in sample problems. Samples keep their own tests and text; with the live AI every problem is written to your plan.</Alert>}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {/* ---- chat ---- */}
         <Card className="flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col p-0">

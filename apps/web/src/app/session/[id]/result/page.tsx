@@ -70,7 +70,7 @@ function GroupResult({ r }: { r: any }) {
         {g.problems.map((p: any) => (
           <Card key={p.id} className="p-4">
             <div className="flex items-baseline justify-between gap-2"><span className="font-medium">{p.index + 1}. {p.title}</span>
-              {p.scorecard ? <span className="text-xl font-semibold tabular-nums">{p.scorecard.total}<span className="text-sm font-normal text-slate-500"> / 100</span></span> : <StatusBadge s={p.status} />}</div>
+              {p.scorecard ? <span className="shrink-0 whitespace-nowrap text-xl font-semibold tabular-nums">{p.scorecard.total}<span className="text-sm font-normal text-slate-500"> / 100</span></span> : <StatusBadge s={p.status} />}</div>
             {p.interruption_note && <Alert tone="warn" className="mt-2">{p.interruption_note}</Alert>}
             {p.scorecard ? <Bars r={p} /> : <p className="mt-2 text-xs text-slate-500">Evaluating on the official tests…</p>}
             <p className="mt-3 text-xs text-slate-500">Prompts used: {p.prompts.used} of {p.prompts.limit}</p>

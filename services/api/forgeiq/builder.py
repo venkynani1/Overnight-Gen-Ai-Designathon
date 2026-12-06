@@ -320,9 +320,10 @@ def scripted_draft(p: dict, index: int, avoid: list[str]) -> dict:
     fresh = [x for x in pool if x["title"] not in avoid]
     match = [x for x in fresh if x.get("difficulty") == p["difficulty"]] or fresh or pool
     x = match[index % len(match)] if not avoid else match[0]
+    # Sample problems are used as published, so the preview shows every test they really have.
     build = [t for t in x["tests"] if t["suite"] == "BUILD"]
-    pub = [t for t in build if t["visibility"] == "PUBLIC"][:p["public_tests"]]
-    hid = [t for t in build if t["visibility"] == "HIDDEN"][:p["hidden_tests"]]
+    pub = [t for t in build if t["visibility"] == "PUBLIC"]
+    hid = [t for t in build if t["visibility"] == "HIDDEN"]
     return {"sample_slug": x["slug"], "title": x["title"], "statement_md": x["statement_md"], "starter_code": x["starter_code"], "reference_solution": x["reference_code"],
             "tests": [{"visibility": t["visibility"], "name": t["name"], "input": t["input"]} for t in pub + hid]}
 

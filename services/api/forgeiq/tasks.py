@@ -174,7 +174,8 @@ def generate(request_id: str):
         cand = [x.text for x in db.execute(select(m.PromptMessage).where(
             m.PromptMessage.session_id == sess.id, m.PromptMessage.role == "candidate",
             m.PromptMessage.kind == "SENT").order_by(m.PromptMessage.ordinal)).scalars()]
-        meta = {"slug": cv.challenge.slug, "language": sess.language, "stage": sess.stage, "candidate_texts": cand, "current_request": cand[-1] if cand else ""}
+        # Stateless assistant: the scripted replay sees only the current prompt, exactly like the live model.
+        meta = {"slug": cv.challenge.slug, "language": sess.language, "stage": sess.stage, "candidate_texts": cand[-1:], "current_request": cand[-1] if cand else ""}
         provider = get_provider(req.provider, req.model)
     parts, final, reached, error, pre_provider = [], None, False, None, False
     buf, last_flush = "", time.monotonic()
