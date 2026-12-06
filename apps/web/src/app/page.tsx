@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/brand";
 import { FilamentField } from "@/components/filament-field";
 import { Scramble } from "@/components/scramble";
+import { ProductLoop } from "@/components/product-loop";
+import { ProblemGrid, ScoreBar, ScrollThread, StageTrack } from "@/components/story-visuals";
 import { Reveal } from "@/components/ui";
 import { homeFor, loadMe } from "@/lib/api";
 
@@ -28,18 +30,16 @@ const CAPS = [
 type Chapter = { id?: string; eyebrow: string; title: string; body?: React.ReactNode; extra?: React.ReactNode; center?: boolean };
 const CHAPTERS: Chapter[] = [
   { id: "platform", eyebrow: "About the platform", title: "One sitting. Build with AI, then debug without it.",
-    body: "The editor is read-only while they build: every rule has to reach the AI through their own prompts, and the code lands straight in the editor. Then the AI goes dark and they repair a bug by hand." },
+    body: "The editor is read-only while they build: every rule has to reach the AI through their own prompts, and the code lands straight in the editor. Then the AI goes dark and they repair a bug by hand.",
+    extra: <ProductLoop className="mt-10 max-w-[620px]" /> },
   { id: "problem", eyebrow: "The problem", title: "AI writes the code now. A résumé can't show who can direct it.",
-    body: "Take-home tests reward whoever pastes best. Live coding ignores the tool everyone uses at work. Neither shows who can turn a vague requirement into working software with an AI, or who notices when it gets something wrong." },
+    body: "Take-home tests reward whoever pastes best. Live coding ignores the tool everyone uses at work. Neither shows who can turn a vague requirement into working software with an AI, or who notices when it gets something wrong.",
+    extra: <ProblemGrid /> },
   { eyebrow: "The solution", title: "Watch them build with AI. Then take it away.", center: true,
-    extra: <div className="mx-auto mt-10 grid max-w-3xl gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 text-left sm:grid-cols-3">
-      {[["Build", "An AI that has not seen the problem. Each prompt must carry the full requirement."], ["Debug", "A realistic bug planted in their own passing code, confirmed by real test runs."], ["Score", "A 100-point score with the evidence behind every mark."]].map(([k, v], i) => (
-        <div key={k} className="bg-[#05060e] p-5"><div className="font-mono text-[10px] text-slate-500">0{i + 1}</div><div className="mt-1.5 font-medium text-white">{k}</div><p className="mt-1 text-[13px] leading-relaxed text-slate-400">{v}</p></div>))}
-    </div> },
+    extra: <StageTrack /> },
   { id: "scoring", eyebrow: "Scoring", title: "Every point has a reason.",
     body: "Test marks are exact. Prompt marks come from a separate evaluator model against a published rubric, and a reviewer can adjust any mark with a recorded reason.",
-    extra: <ul className="mt-8 grid max-w-lg grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">{RUBRIC.map((r) => (
-      <li key={r.name}><div className={`h-1 rounded-full ${r.tone}`} /><div className="mt-2 text-2xl font-medium tabular-nums text-white">{r.n}</div><div className="text-[11px] leading-tight text-slate-400">{r.name}</div></li>))}</ul> },
+    extra: <ScoreBar parts={RUBRIC} /> },
 ];
 
 /** Small caps label with a ring, as used above every section headline. */
@@ -54,6 +54,7 @@ export default function Home() {
   const [me, setMe] = useState<{ role: string } | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const productRef = useRef<HTMLElement>(null);
+  const storyRef = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: productRef, offset: ["start end", "end start"] });
   const rise = useTransform(scrollYProgress, [0, 0.5], [120, 0]);
   const tilt = useTransform(scrollYProgress, [0, 0.5], [14, 0]);
@@ -110,7 +111,8 @@ export default function Home() {
         </section>
 
         {/* the story, in plain scrolling sections */}
-        <div className="relative">
+        <div ref={storyRef} className="relative">
+          <ScrollThread target={storyRef} />
           {CHAPTERS.map((c) => (
             <section key={c.title} id={c.id} className="scroll-mt-16 border-t border-white/[0.07] py-24 sm:py-32">
               <div className={clsx("mx-auto max-w-[1320px] px-5 sm:px-8", c.center ? "text-center" : "grid gap-8 lg:grid-cols-[1fr_1.4fr] lg:items-start")}>
@@ -181,6 +183,7 @@ export default function Home() {
 
         {/* 8 · final call */}
         <section className="relative isolate overflow-hidden border-t border-white/[0.07] bg-[#03040a]">
+          <FilamentField className="absolute inset-0 -z-10 h-full w-full opacity-60 [mask-image:radial-gradient(70%_80%_at_50%_100%,black,transparent)]" density={0.6} tilt={0.1} centre={0.82} />
           <div className="absolute inset-0 -z-10 bg-[radial-gradient(46rem_22rem_at_50%_115%,rgba(91,108,255,0.5),rgba(167,139,250,0.12)_50%,transparent_75%)]" aria-hidden />
           <div className="mx-auto max-w-3xl px-5 py-32 text-center sm:px-8">
             <Reveal><div className="flex justify-center"><Eyebrow>Get started</Eyebrow></div><H2 text="See how your next hire works with AI." className="mx-auto" /></Reveal>

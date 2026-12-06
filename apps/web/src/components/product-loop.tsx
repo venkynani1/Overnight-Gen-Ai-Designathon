@@ -4,8 +4,8 @@
    Purely presentational (no data, no API). With reduced motion it shows the finished state. */
 import clsx from "clsx";
 import { Bot, Check, Lock, Play, X } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useState } from "react";
+import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 
 const PROMPT = "Sum amount_paise of SETTLED events at or before cutoff_s. Count each transaction_id once; return the ids sorted.";
 type Tok = [string, string];
@@ -30,12 +30,15 @@ const LABEL: Record<Phase, string> = { type: "Candidate describes the whole requ
 export function ProductLoop({ className, compact }: { className?: string; compact?: boolean }) {
   const reduce = useReducedMotion();
   const [t, setT] = useState(reduce ? T.fixed + 1 : 0);
+  const box = useRef<HTMLDivElement>(null);
+  const seen = useInView(box, { margin: "-40px" });             // starts when scrolled to, pauses off screen
   useEffect(() => {
-    if (reduce) return;
-    const start = performance.now();
-    const id = setInterval(() => setT((performance.now() - start) % T.end), 70);   // ~14 updates/s is plenty for typing and reveals
+    if (reduce || !seen) return;
+    let base = performance.now();
+    setT((cur) => { base -= cur; return cur; });
+    const id = setInterval(() => setT((performance.now() - base) % T.end), 70);   // ~14 updates/s is plenty for typing and reveals
     return () => clearInterval(id);
-  }, [reduce]);
+  }, [reduce, seen]);
   const phase: Phase = t >= T.fixed ? "fixed" : t >= T.fix ? "fix" : t >= T.bug ? "bug" : t >= T.passed ? "passed" : t >= T.tests ? "tests" : t >= T.code ? "code" : "type";
   const typed = PROMPT.slice(0, Math.floor(Math.min(1, t / (T.code - 500)) * PROMPT.length));
   const lines = phase === "type" ? 0 : Math.min(CODE.length, Math.floor((t - T.code) / 230) + 1);
@@ -44,7 +47,7 @@ export function ProductLoop({ className, compact }: { className?: string; compac
   const broken = phase === "bug";
   const aiOn = !debug;
   return (
-    <div className={clsx("relative select-none overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0a0f2a]/95 text-left shadow-[0_40px_120px_-30px_rgba(47,73,255,0.55),0_0_0_1px_rgba(127,141,255,0.08)]", className)} aria-hidden>
+    <div ref={box} className={clsx("relative select-none overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0a0f2a]/95 text-left shadow-[0_40px_120px_-30px_rgba(47,73,255,0.55),0_0_0_1px_rgba(127,141,255,0.08)]", className)} aria-hidden>
       {/* window chrome */}
       <div className="flex items-center gap-2 border-b border-slate-800 bg-[#080c22] px-3.5 py-2.5">
         <span className="flex gap-1.5">{["#ff5a6e", "#ffb84d", "#3ddc97"].map((c) => <span key={c} className="h-2.5 w-2.5 rounded-full" style={{ background: c, opacity: 0.8 }} />)}</span>
