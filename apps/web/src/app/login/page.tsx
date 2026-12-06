@@ -2,6 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import Link from "next/link";
+import { FilamentField } from "@/components/filament-field";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { api, ApiError, homeFor, setCsrf } from "@/lib/api";
@@ -38,7 +39,7 @@ function Login() {
     <div className="app-canvas relative grid min-h-full lg:grid-cols-[1.1fr_1fr]">
       <div className="hex-lattice lattice-fade pointer-events-none absolute inset-0 opacity-[0.07]" aria-hidden />
       <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-slate-800/80 p-12 lg:flex">
-        <video className="pointer-events-none absolute left-0 top-1/2 h-full w-auto max-w-none -translate-y-1/2 opacity-55 mix-blend-screen [mask-image:linear-gradient(90deg,black_40%,transparent_95%)]" src="/landing/fan.mp4" poster="/landing/fan.jpg" muted loop playsInline autoPlay aria-hidden />
+        <FilamentField className="pointer-events-none absolute inset-0 h-full w-full opacity-70 [mask-image:linear-gradient(90deg,black_40%,transparent_95%)]" density={0.8} tilt={-0.3} centre={0.42} />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-ink/30 to-ink/70" aria-hidden />
         <Link href="/" className="relative w-fit"><Logo light /></Link>
         <div className="relative">
