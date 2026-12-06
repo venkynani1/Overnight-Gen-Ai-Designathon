@@ -1,15 +1,30 @@
-// Scroll through the landing page, saving a frame at each step (encode the frames with ffmpeg). Usage: node record-landing.mjs <outdir>
+// Real-time recording of a wheel-scroll through the landing page (Chrome screencast frames, encoded with ffmpeg).
+// Usage: node record-landing.mjs <outdir>
 import { chromium } from "@playwright/test";
-const out = process.argv[2];
-const b = await chromium.launch({ channel: "chrome", args: ["--no-sandbox"] });
-const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
-await p.goto("http://localhost:3000/", { waitUntil: "networkidle" });
-let n = 0; const grab = () => p.screenshot({ path: `${out}/f_${String(n++).padStart(4, "0")}.jpg`, type: "jpeg", quality: 80 });
-for (let i = 0; i < 28; i++) await grab();                       // the hero decoding in
-const H = 800, end = 6.3 * H;
-for (let y = 0; y <= end; y += 22) {
-  await p.evaluate((y) => window.scrollTo(0, y), y); await grab();
-  if (y > 0 && y % H < 22) for (let i = 0; i < 14; i++) await grab();   // hold on each scene
+import fs from "fs";
+const out = process.argv[2]; fs.mkdirSync(out, { recursive: true });
+const b = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+await p.goto("http://localhost:3000/", { waitUntil: "load" });
+await p.waitForTimeout(2500);
+const cdp = await p.context().newCDPSession(p);
+const frames = [];
+cdp.on("Page.screencastFrame", async (f) => { frames.push({ t: f.metadata.timestamp, data: f.data }); cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {}); });
+await cdp.send("Page.startScreencast", { format: "jpeg", quality: 82, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1 });
+await p.mouse.move(640, 360);
+await p.waitForTimeout(2600);                                   // the hero decoding in
+const stops = [1, 2.2, 3.9, 5.2, 6.6, 8, 9.3, 10.6];
+let y = 0;
+for (const s of stops) {
+  const target = s * 720;
+  while (y < target) { await p.mouse.wheel(0, 40); y += 40; await p.waitForTimeout(28); }
+  await p.waitForTimeout(1500);
 }
-for (let i = 0; i < 16; i++) await grab();
-await b.close(); console.log(n, "frames");
+await cdp.send("Page.stopScreencast"); await b.close();
+// write frames at a constant 30 fps, repeating each one for as long as it was on screen
+const t0 = frames[0].t; let k = 0;
+for (let i = 0; i < frames.length; i++) {
+  const until = i + 1 < frames.length ? frames[i + 1].t - t0 : frames[i].t - t0 + 0.04;
+  while (k / 30 < until) { fs.writeFileSync(`${out}/f_${String(k).padStart(5, "0")}.jpg`, Buffer.from(frames[i].data, "base64")); k++; }
+}
+console.log(frames.length, "screencast frames,", k, "output frames");

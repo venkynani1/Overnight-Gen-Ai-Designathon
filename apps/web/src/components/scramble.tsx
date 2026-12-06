@@ -5,12 +5,18 @@ import { useEffect, useRef, useState } from "react";
 
 const GLYPHS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ{}[]<>/\\=+*#%01";
 
-export function Scramble({ text, className, duration = 1100, delay = 0 }: { text: string; className?: string; duration?: number; delay?: number }) {
+/** `active` (optional) drives it from outside: it decodes every time `active` turns true, instead of on first view. */
+export function Scramble({ text, className, duration = 1100, delay = 0, active }: { text: string; className?: string; duration?: number; delay?: number; active?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [out, setOut] = useState(text);
   const [started, setStarted] = useState(false);
+  const [run, setRun] = useState(0);
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (active === undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (active) { setStarted(true); setRun((r) => r + 1); } else { setStarted(false); setOut(text.replace(/\S/g, " ")); }
+  }, [active, text]);
+  useEffect(() => {
+    if (active !== undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     setOut(text.replace(/\S/g, " "));
     const el = ref.current; if (!el) return;
     const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setStarted(true); io.disconnect(); } }, { threshold: 0.4 });
@@ -31,6 +37,6 @@ export function Scramble({ text, className, duration = 1100, delay = 0 }: { text
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [started, text, duration, delay]);
+  }, [started, run, text, duration, delay]);
   return <span ref={ref} className={className} aria-label={text}><span aria-hidden className="whitespace-pre-wrap">{out}</span></span>;
 }
