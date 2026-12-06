@@ -236,10 +236,12 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "language": sess.language, "languages": asm.languages or ["python"],
         "prompts": service.prompt_usage(db, sess),
         "token_intel": service.token_intel(db, sess) if sess.status != "READY" else None,
-        "rules": {"build": "Read-only editor. Type prompts, review the suggestion, press Apply, run tests, submit BUILD.",
+        "rules": {"build": "Read-only editor. Describe the full requirement in each prompt; the generated code goes straight into the editor. Run tests, then submit BUILD.",
                   "debug": "The assistant is off. Edit the code yourself, run tests as often as you need, then finish."},
         "proctoring": {**(sess.proctoring or {}), "violations": __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)} if (sess.proctoring or {}).get("enabled") else {"enabled": False},
         "deadline_to_start": asm.deadline_at.isoformat() if asm.deadline_at else None,
+        "group": group_view(db, sess), "attempt": sess.attempt,
+        "prompt_alert_every": 5,
         "policy": {"expiry": "At expiry the last version saved to the server before the deadline is submitted. Later local edits and late AI answers are not accepted.",
                    "retention_days": asm.retention_days,
                    "recorded": "Prompts, AI answers, code versions, test runs, token usage and workspace events (focus changes, large pastes, restores) are recorded for evaluators."
@@ -264,9 +266,59 @@ def _touch(db, sess: m.Session):
 @app.get("/api/my/sessions")
 def my_sessions(ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     rows = db.execute(select(m.Session, m.Assessment).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
-                      .where(m.Session.candidate_id == ctx.user.id).order_by(m.Session.created_at.desc())).all()
-    return [{"id": s.id, "title": a.title + (f" · Attempt {s.attempt}" if s.attempt > 1 else ""), "attempt": s.attempt, "status": s.status, "stage": s.stage, "mode": s.mode,
-             "time_limit_s": s.time_limit_s, "token_budget": s.token_budget} for s, a in rows]
+                      .where(m.Session.candidate_id == ctx.user.id).order_by(m.Session.created_at.desc(), m.Session.problem_index)).all()
+    groups: dict[str, list] = {}
+    for s, _ in rows:
+        if s.group_id:
+            groups.setdefault(s.group_id, []).append(s)
+    out = []
+    for s, a in rows:
+        if s.problem_index != 0:
+            continue
+        status = group_status(groups[s.group_id]) if s.group_id else s.status
+        out.append({"id": s.id, "title": a.title + (f" · Attempt {s.attempt}" if s.attempt > 1 else ""), "attempt": s.attempt, "status": status,
+                    "stage": s.stage, "mode": s.mode, "time_limit_s": s.time_limit_s, "token_budget": s.token_budget, "problem_count": s.problem_count,
+                    "prompt_limit": s.prompt_limit, "languages": a.languages or ["python"]})
+    return out
+
+
+GROUP_STATUS_ORDER = ("ACTIVE", "TRANSITIONING", "INTERRUPTED", "READY", "SCORING", "SUBMITTED", "EXPIRED", "REVIEW_REQUIRED", "COMPLETED")
+
+
+def group_status(sessions: list) -> str:
+    """One status for a multi-problem attempt: the most 'live' status among its problems."""
+    st = {x.status for x in sessions}
+    return next((k for k in GROUP_STATUS_ORDER if k in st), sessions[0].status)
+
+
+def group_view(db, sess: m.Session) -> dict | None:
+    if not sess.group_id:
+        return None
+    sibs = service.group_sessions(db, sess)
+    changed = [x for x in sibs if x.id != sess.id and service.expire_if_due(db, x)]
+    if changed:
+        db.commit()
+        for x in changed:
+            enqueue("finalize", x.id)
+    probs = []
+    for x in sibs:
+        cv = db.get(m.ChallengeVersion, x.challenge_version_id)
+        probs.append({"id": x.id, "index": x.problem_index, "title": cv.challenge.title, "difficulty": cv.challenge.difficulty,
+                      "status": x.status, "stage": x.stage, "build_passed": bool(x.build_frozen_snapshot_id), "debug_state": x.debug_state,
+                      "prompts_used": service.prompt_usage(db, x)["used"]})
+    live = [x for x in sibs if x.status in ("ACTIVE", "TRANSITIONING", "INTERRUPTED")]
+    if any(x.status == "READY" for x in sibs):
+        rnd = "NOT_STARTED"
+    elif any(x.status == "TRANSITIONING" for x in sibs):
+        rnd = "PREPARING"
+    elif any(x.stage == "DEBUG" for x in live):
+        rnd = "DEBUG"
+    elif any(x.stage == "BUILD" and x.status == "ACTIVE" for x in sibs):
+        rnd = "BUILD"
+    else:
+        rnd = "DONE"
+    return {"id": sess.group_id, "problem_index": sess.problem_index, "problem_count": sess.problem_count, "round": rnd,
+            "status": group_status(sibs), "problems": probs}
 
 
 @app.get("/api/sessions/{sid}")
@@ -315,6 +367,11 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
         if not rv.get("ready"):
             raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
         service.start_session(db, sess, _cv(db, sess), rv.get("runtime_label"))
+        for x in service.group_sessions(db, sess):   # one sitting: every problem starts now, on the same timer
+            if x.id != sess.id and x.status == "READY":
+                x.language, x.consent_at, x.identity_name, x.identity_photo = sess.language, sess.consent_at, sess.identity_name, sess.identity_photo
+                service.start_session(db, x, _cv(db, x), rv.get("runtime_label"))
+                x.started_at, x.deadline_at = sess.started_at, sess.deadline_at
     db.commit()
     return session_state(db, sess)
 
@@ -349,6 +406,9 @@ def apply_generated(sid: str, body: ApplyIn, ctx: Ctx = Depends(role("CANDIDATE"
     ev = msg.evidence or {}
     if ev.get("response_mode") == "PATCH" and ev.get("base_sha") != db.get(m.CodeSnapshot, sess.current_snapshot_id).sha256:
         raise DomainError(409, "stale_patch", "This patch was written for an earlier version of your code and can no longer be applied. Ask the assistant again.")
+    cur = db.get(m.CodeSnapshot, sess.current_snapshot_id)
+    if cur.sha256 == service.sha(msg.code_artifact):   # already in the editor (generated code is applied automatically)
+        return {"revision": sess.code_revision, "content": cur.content, "sha": cur.sha256[:12]}
     snap = service.save_code(db, sess, msg.code_artifact, body.expected_revision, origin="GENERATED", source_message_id=msg.id)
     integrity(db, sid, "generated_code_applied", {"message_id": msg.id, "revision": snap.revision})
     db.commit()
@@ -512,6 +572,70 @@ def debug_start(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_
     return session_state(db, sess)
 
 
+@app.post("/api/sessions/{sid}/debug-round")
+def debug_round(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """Multi-problem attempt: close BUILD for every problem. Passed problems move on to have one defect planted
+    (each is then prepared in its own /debug/prepare request); problems that did not pass are returned so the
+    client submits them as they are."""
+    sess = authorize_session(db, ctx, sid)
+    if not sess.group_id:
+        raise DomainError(409, "not_a_group", "This assessment has a single problem: submit BUILD to open its debug round.")
+    sibs = [service.lock_session(db, x.id) for x in service.group_sessions(db, sess)]
+    for x in sibs:
+        if service.expire_if_due(db, x):
+            db.commit()
+            enqueue("finalize", x.id)
+            raise DomainError(409, "expired", "Time has expired. Your last saved code was submitted automatically.")
+    if not any(x.build_frozen_snapshot_id for x in sibs):
+        raise DomainError(409, "build_incomplete", "Submit BUILD on at least one problem (all its tests must pass) before starting the debug round, or finish the assessment.")
+    prepare, submit_as_is = [], []
+    for x in sibs:
+        if x.status == "ACTIVE" and x.stage == "BUILD":
+            if x.build_frozen_snapshot_id:
+                x.status = "TRANSITIONING"
+                emit(db, x.id, "stage.transitioning", {})
+                prepare.append(x.id)
+            else:
+                submit_as_is.append(x.id)
+        elif x.status == "TRANSITIONING":
+            prepare.append(x.id)
+    integrity(db, sess.id, "debug_round_started", {"prepare": len(prepare), "not_passed": len(submit_as_is)})
+    db.commit()
+    return {"prepare": prepare, "submit_as_is": submit_as_is}
+
+
+@app.post("/api/sessions/{sid}/debug/prepare")
+def debug_prepare(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
+    """Plant and validate this problem's defect. Idempotent and safe to repeat: a session already being prepared
+    by another request is skipped, so a reload resumes a preparation that was cut off."""
+    sess = authorize_session(db, ctx, sid)
+    if sess.status == "TRANSITIONING":
+        busy = db.execute(select(m.Session.id).where(m.Session.id == sid).with_for_update(skip_locked=True)).first() is None
+        db.commit()
+        if not busy:
+            from .tasks import prepare_debug
+            prepare_debug.run(sid)
+            sync_group_deadline(db, sid)
+    db.expire_all()
+    sess = db.get(m.Session, sid)
+    return session_state(db, sess, staff=ctx.user.role != "CANDIDATE")
+
+
+def sync_group_deadline(db, sid: str):
+    """One timer per attempt: after a problem's debug preparation paused its clock, every problem gets the longest
+    pause. Rows another preparation still holds are skipped (that one syncs when it finishes), so this never waits."""
+    db.expire_all()
+    sess = db.get(m.Session, sid)
+    if not sess or not sess.group_id:
+        return
+    rows = list(db.execute(select(m.Session).where(m.Session.group_id == sess.group_id).with_for_update(skip_locked=True)).scalars())
+    latest = max([x.deadline_at for x in rows if x.deadline_at], default=None)
+    for x in rows:
+        if latest and x.deadline_at and x.status in ("ACTIVE", "TRANSITIONING", "INTERRUPTED") and x.deadline_at < latest:
+            x.deadline_at = latest
+    db.commit()
+
+
 class SubmitIn(BaseModel):
     reflection: dict | None = None
 
@@ -594,10 +718,25 @@ async def stream_events(sid: str, request: Request, ctx: Ctx = Depends(current),
 
 @app.get("/api/sessions/{sid}/result")
 def result(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
-    """Candidate-permitted result: status and component totals only (no hidden test detail, no reviewer notes)."""
+    """Candidate-permitted result: status and component totals only (no hidden test detail, no reviewer notes).
+    A multi-problem attempt also lists every problem and the average of their totals."""
     sess = authorize_session(db, ctx, sid)
+    out = _result_one(db, sess)
+    if sess.group_id:
+        probs = []
+        for x in service.group_sessions(db, sess):
+            r = out if x.id == sess.id else _result_one(db, x)
+            probs.append({**r, "id": x.id, "index": x.problem_index, "title": db.get(m.ChallengeVersion, x.challenge_version_id).challenge.title})
+        totals = [p["scorecard"]["total"] for p in probs if p["scorecard"]]
+        out["group"] = {"problems": probs, "problem_count": len(probs),
+                        "average": round(sum(totals) / len(probs), 1) if len(totals) == len(probs) else None,
+                        "pending": len(totals) < len(probs)}
+    return out
+
+
+def _result_one(db, sess: m.Session) -> dict:
     _touch(db, sess)
-    card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sid, m.Scorecard.is_current)).scalar_one_or_none()
+    card = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == sess.id, m.Scorecard.is_current)).scalar_one_or_none()
     out = {"status": sess.status, "stage": sess.stage, "mode": sess.mode, "submitted_at": sess.submitted_at.isoformat() if sess.submitted_at else None,
            "debug_state": sess.debug_state, "budget": service.budget_view(db, sess) if sess.started_at else None, "prompts": service.prompt_usage(db, sess), "scorecard": None,
            "interruption_note": "The platform could not finish evaluating your submission. This is not a failed result; an administrator will resume it." if sess.status == "INTERRUPTED" else None}
@@ -835,6 +974,8 @@ class AssessmentIn(BaseModel):
     model_id: str | None = Field(default=None, max_length=100)
     prompt_limit: int = Field(default=50, ge=1, le=200)
     token_target: int | None = Field(default=None, ge=1000, le=5_000_000)
+    # Several problems in one sitting (first = challenge_version_id); the debug round comes after the last one.
+    problem_version_ids: list[str] | None = Field(default=None, max_length=10)
 
 
 @app.post("/api/assessments")
@@ -842,9 +983,13 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
     from datetime import datetime
 
     from .extras import add_candidates
-    cv = _usable_cv(db, ctx, body.challenge_version_id)
-    if cv.status != "PUBLISHED":
-        raise DomainError(409, "not_published", "Only a published challenge version can be launched.")
+    pv = list(dict.fromkeys(body.problem_version_ids or [])) or [body.challenge_version_id]
+    if body.problem_version_ids and body.challenge_version_id not in pv:
+        pv = [body.challenge_version_id] + pv
+    cvs = [_usable_cv(db, ctx, v) for v in pv]
+    cv = cvs[0]
+    if any(c.status != "PUBLISHED" for c in cvs):
+        raise DomainError(409, "not_published", "Only published problems can be launched.")
     if any(not 0 < t < 1 for t in body.warn_thresholds):
         raise DomainError(422, "bad_threshold", "Warning thresholds must be fractions between 0 and 1.")
     deadline = None
@@ -857,7 +1002,7 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
         if deadline <= utcnow():
             raise DomainError(422, "bad_deadline", "The deadline must be in the future.")
     from . import languages as _langs
-    allowed = _langs.supported(cv.challenge.slug)
+    allowed = set.intersection(*[set(_langs.supported(c.challenge.slug)) for c in cvs])
     if any(l not in allowed for l in body.languages):
         raise DomainError(422, "bad_language", f"This challenge supports: {', '.join(allowed)}.")
     try:
@@ -870,14 +1015,15 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
             raise DomainError(422, "bad_model", "Choose one of the listed models.")
         model = body.model_id
     from .providers import REPLAY_SCRIPTS
-    if mode in ("REPLAY", "TEST") and cv.challenge.slug not in REPLAY_SCRIPTS:
+    if mode in ("REPLAY", "TEST") and any(c.challenge.slug not in REPLAY_SCRIPTS for c in cvs):
         raise DomainError(409, "no_replay_script", "Replay responses are authored only for Payment Settlement Reconciliation. "
                           "This challenge is validated and ready, but it needs the live AI provider (AI_MODE=live) to be launched.")
     a = m.Assessment(languages=list(dict.fromkeys(body.languages)), prompt_limit=body.prompt_limit, token_target=body.token_target, org_id=ctx.user.org_id, challenge_version_id=cv.id, title=body.title, provider=provider, model_id=model,
                      mode=mode, token_budget=body.token_budget, time_limit_s=body.time_limit_s,
                      warn_thresholds=sorted(body.warn_thresholds), created_by=ctx.user.id, pass_mark=body.pass_mark,
                      difficulty=body.difficulty or cv.challenge.difficulty, skill_tags=[t.strip()[:40] for t in body.skill_tags if t.strip()],
-                     proctoring=body.proctoring.model_dump(), deadline_at=deadline, invite_valid_hours=body.invite_valid_hours)
+                     proctoring=body.proctoring.model_dump(), deadline_at=deadline, invite_valid_hours=body.invite_valid_hours,
+                     problem_version_ids=[c.id for c in cvs] if len(cvs) > 1 else None)
     db.add(a)
     db.flush()
     people = [c.model_dump() for c in body.candidates] + [{"email": e, "name": ""} for e in body.candidate_emails if e.strip()]
@@ -901,6 +1047,8 @@ def _session_row(db, s: m.Session) -> dict:
     costs = [e.estimated_cost for e in led]
     bal = ledger.balance(db, s.id, s.token_budget)
     return {"session_id": s.id, "candidate": u.display_name, "email": u.email, "attempt": s.attempt, "is_synthetic": s.mode == "SYNTHETIC",
+            "group_id": s.group_id, "problem_index": s.problem_index, "problem_count": s.problem_count,
+            "problem_title": db.get(m.ChallengeVersion, s.challenge_version_id).challenge.title,
             "mode": s.mode, "stage": s.stage, "status": s.status, "debug_state": s.debug_state,
             "scores": {k: (round(v, 2) if v is not None else None) for k, v in comp.items()},
             "total": round(card.total, 2) if card else None, "review_status": card.status if card else None,
@@ -928,9 +1076,16 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
             if [s for s in ss if s.status in ("ACTIVE", "TRANSITIONING") and service.expire_if_due(db, s)]:   # every one, not just the first
                 db.commit()
         st: dict = {}
+        groups: dict = {}
         for s in ss:
-            st[s.status] = st.get(s.status, 0) + 1
-        out.append({"supported_languages": __import__("forgeiq.languages", fromlist=["x"]).supported(cv.challenge.slug), "id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
+            if s.group_id:
+                groups.setdefault(s.group_id, []).append(s)
+        ss = [s for s in ss if s.problem_index == 0]   # one row per attempt, however many problems it has
+        for s in ss:
+            k = group_status(groups[s.group_id]) if s.group_id else s.status
+            st[k] = st.get(k, 0) + 1
+        pv = a.problem_version_ids or [a.challenge_version_id]
+        out.append({"problems": [db.get(m.ChallengeVersion, v).challenge.title for v in pv], "problem_version_ids": pv, "supported_languages": __import__("forgeiq.languages", fromlist=["x"]).supported(cv.challenge.slug), "id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
                     "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
                     "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
                     "prompt_limit": a.prompt_limit, "token_target": a.token_target, "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
@@ -1200,3 +1355,6 @@ app.include_router(_demo_router)
 from .billing import router as _billing_router  # noqa: E402
 
 app.include_router(_billing_router)
+from .builder import router as _builder_router  # noqa: E402
+
+app.include_router(_builder_router)

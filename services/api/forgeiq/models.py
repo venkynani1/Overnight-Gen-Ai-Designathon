@@ -241,18 +241,24 @@ class Assessment(Base):
     prompt_limit: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
     token_target: Mapped[int | None] = mapped_column(Integer)   # ADVISORY only: never blocks, never scores
     languages: Mapped[list] = mapped_column(J, default=lambda: ["python"], server_default='["python"]')
+    # Several problems in one sitting (problem 1 = challenge_version_id). None = a single-problem assessment.
+    problem_version_ids: Mapped[list | None] = mapped_column(J)
     created_by: Mapped[str | None] = fk("users.id")
     created_at: Mapped[datetime] = ts(default=now)
 
 
 class Session(Base):
     __tablename__ = "sessions"
-    __table_args__ = (UniqueConstraint("assessment_id", "candidate_id", "attempt", name="uq_sessions_assessment_candidate_attempt"),
+    __table_args__ = (UniqueConstraint("assessment_id", "candidate_id", "attempt", "problem_index", name="uq_sessions_attempt_problem"),
                       enum_check("stage", Stage), enum_check("status", Lifecycle), enum_check("mode", Mode))
     id: Mapped[str] = pk()
     assessment_id: Mapped[str] = fk("assessments.id", index=True)
     candidate_id: Mapped[str] = fk("users.id", index=True)
     attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1")   # 1, 2, … when the same person is invited again
+    # Multi-problem assessments: one session per problem, linked by group_id and sharing one timer.
+    group_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    problem_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    problem_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     challenge_version_id: Mapped[str] = fk("challenge_versions.id")
     stage: Mapped[str] = mapped_column(String(8), default=Stage.BUILD.value)
     status: Mapped[str] = mapped_column(String(20), default=Lifecycle.READY.value)

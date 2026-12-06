@@ -306,8 +306,6 @@ def _slug(db, title: str) -> str:
 
 @router.post("/api/problems/upload")
 def upload_problem(body: UploadIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
-    from .runner import RunnerUnavailable, get_runner, run_one
-    from .validation import validate_version
     try:
         data = base64.b64decode(body.content_b64, validate=True)
     except ValueError:
@@ -315,6 +313,14 @@ def upload_problem(body: UploadIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends
     prob, tests, errs = parse_problem(data)
     if errs:
         return {"ok": False, "errors": errs[:30]}
+    return publish_problem(db, ctx, prob, tests)
+
+
+def publish_problem(db, ctx: Ctx, prob: dict, tests: list[dict], commit: bool = True) -> dict:
+    """Create and validate one problem from template fields and tests (blank expected values are computed by running
+    the reference solution in the isolated runner). Published only if every check passes; otherwise kept as a draft."""
+    from .runner import RunnerUnavailable, get_runner, run_one
+    from .validation import validate_version
     ref = str(prob["reference_solution"])
     try:
         r = get_runner()
@@ -355,7 +361,8 @@ def upload_problem(body: UploadIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends
     cv.validation_report = validate_version(cv)
     if cv.validation_report["ok"]:
         cv.status, cv.published_at = "PUBLISHED", m.now()
-    db.commit()
+    if commit:
+        db.commit()
     return {"ok": cv.validation_report["ok"], "challenge_version_id": cv.id, "title": title, "tests": len(tests),
             "errors": cv.validation_report["errors"], "checks": cv.validation_report.get("checks"),
             "note": "Published and ready to use." if cv.validation_report["ok"] else "Saved as a draft. Fix the listed problems and upload again."}

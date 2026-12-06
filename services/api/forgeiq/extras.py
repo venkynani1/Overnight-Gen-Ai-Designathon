@@ -69,6 +69,28 @@ def _template(db, ctx: Ctx, template_id: str | None) -> m.EmailTemplate:
 UNFINISHED = ("READY", "ACTIVE", "TRANSITIONING", "INTERRUPTED")
 
 
+def problem_versions(asm: m.Assessment) -> list[str]:
+    return list(asm.problem_version_ids or [asm.challenge_version_id])
+
+
+def new_attempt(db, asm: m.Assessment, candidate_id: str, attempt: int) -> m.Session:
+    """Create one attempt. A multi-problem assessment gets one session per problem, linked by group_id; the first is
+    the one the invitation opens. Returns the first session."""
+    import secrets as _s
+    pv = problem_versions(asm)
+    group = _s.token_hex(16) if len(pv) > 1 else None
+    first = None
+    for i, vid in enumerate(pv):
+        s = m.Session(assessment_id=asm.id, candidate_id=candidate_id, challenge_version_id=vid, mode=asm.mode,
+                      provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
+                      time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {}, prompt_limit=asm.prompt_limit, token_target=asm.token_target,
+                      attempt=attempt, group_id=group, problem_index=i, problem_count=len(pv))
+        db.add(s)
+        db.flush()
+        first = first or s
+    return first
+
+
 def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_email: bool, template_id: str | None) -> list[dict]:
     template = _template(db, ctx, template_id) if send_email else None
     links, seen = [], set()
@@ -87,16 +109,12 @@ def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_ema
         # Inviting someone again: an attempt that has not finished gets a fresh link (no duplicate attempt);
         # once every earlier attempt has finished, a new attempt is created. Earlier attempts and scores are kept.
         prior = list(db.execute(select(m.Session).where(m.Session.assessment_id == asm.id, m.Session.candidate_id == u.id)
-                                .order_by(m.Session.attempt.desc())).scalars())
-        s = next((x for x in prior if x.status in UNFINISHED), None)
+                                .order_by(m.Session.attempt.desc(), m.Session.problem_index)).scalars())
+        unfinished = {x.attempt for x in prior if x.status in UNFINISHED}
+        s = next((x for x in prior if x.attempt in unfinished and x.problem_index == 0), None)
         reused = s is not None
         if s is None:
-            s = m.Session(assessment_id=asm.id, candidate_id=u.id, challenge_version_id=asm.challenge_version_id, mode=asm.mode,
-                          provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
-                          time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {}, prompt_limit=asm.prompt_limit, token_target=asm.token_target,
-                          attempt=(prior[0].attempt + 1) if prior else 1)
-            db.add(s)
-            db.flush()
+            s = new_attempt(db, asm, u.id, (prior[0].attempt + 1) if prior else 1)
         if reused:   # one live link per attempt: earlier unused links stop working
             for jt in db.execute(select(m.JoinToken).where(m.JoinToken.session_id == s.id, m.JoinToken.used_at.is_(None))).scalars():
                 jt.used_at = utcnow()

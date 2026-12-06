@@ -149,7 +149,9 @@ def execute_run(run_id: str):
                 sess.build_frozen_snapshot_id = run.snapshot_id
                 sess.build_passed_at = m.now()
                 emit(db, sess.id, "build.passed", {"snapshot_id": run.snapshot_id, "run_id": run.id})
-                if sess.status == "ACTIVE":   # Submit BUILD passed: no extra click, prepare the debug round now
+                if sess.group_id:
+                    pass   # multi-problem: this problem is frozen; the debug round starts for all problems together
+                elif sess.status == "ACTIVE":   # Submit BUILD passed: no extra click, prepare the debug round now
                     sess.status = "TRANSITIONING"
                     emit(db, sess.id, "stage.transitioning", {"run_id": run.id})
                     advance = sess.id
@@ -265,8 +267,25 @@ def generate(request_id: str):
             lvl = lambda b: warn_level(sess, {**b, "reserved": 0})["level"]
             if lvl(after) > lvl(before) or after["available"] <= 0:
                 emit(db, sess.id, "budget.warning", warn_level(sess, after))
+            applied = None
+            if amsg.code_artifact and not late and sess.stage == "BUILD":
+                # The generated code goes straight into the editor: there is no separate approval step.
+                cur = db.get(m.CodeSnapshot, sess.current_snapshot_id)
+                if cur.sha256 != mutation.sha(amsg.code_artifact):
+                    from .service import add_snapshot
+                    snap = add_snapshot(db, sess, amsg.code_artifact, "GENERATED", source_message_id=amsg.id)
+                    old, new = cur.content.splitlines(), amsg.code_artifact.splitlines()
+                    import difflib
+                    d = [l for l in difflib.unified_diff(old, new, lineterm="", n=0) if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+                    applied = {"revision": snap.revision, "added": sum(l.startswith("+") for l in d), "removed": sum(l.startswith("-") for l in d)}
+                    emit(db, sess.id, "code.saved", {"revision": snap.revision, "origin": "GENERATED", "sha": snap.sha256[:12], "auto": True})
+                    integrity(db, sess.id, "generated_code_applied", {"message_id": amsg.id, "revision": snap.revision, "auto": True})
+                else:
+                    applied = {"revision": cur.revision, "added": 0, "removed": 0}
+            if applied:   # kept on the message so the prompt history can show "+added −removed"
+                amsg.evidence = {**(amsg.evidence or {}), "applied": applied}
             emit(db, sess.id, "ai.completed", {"request_id": req.id, "message_id": amsg.id, "has_code": bool(amsg.code_artifact),
-                                                "usage": norm, "late": bool(late)})
+                                                "usage": norm, "late": bool(late), "applied": applied})
         emit(db, sess.id, "budget.updated", {})
 
 
@@ -385,6 +404,7 @@ def prepare_debug(session_id: str):
             paused = m.now() - started.created_at
             sess.deadline_at = sess.deadline_at + paused
             integrity(db, sess.id, "clock_paused", {"seconds": round(paused.total_seconds(), 1), "reason": "debug preparation"})
+
         emit(db, sess.id, "stage.changed", {"stage": "DEBUG", "revision": snap.revision,
                                              "variant": "Prepared debug variant" if fallback != "NONE" else "Your accepted code, with one injected defect",
                                              "public_failing_test": v["public_failing"]})

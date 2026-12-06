@@ -10,7 +10,7 @@ import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner
 
 const PROMPT_PRESETS = [40, 45, 50];
 const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" };
-const BLANK = { id: "", title: "", vid: "", difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], model: "", live: true, proctor: PROCTOR0 };
+const BLANK = { id: "", title: "", vid: "", more: [] as string[], difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], model: "", live: true, proctor: PROCTOR0 };
 const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript", java: "Java", cpp: "C++", c: "C", csharp: "C#", go: "Go" };
 const RUBRIC = [["Prompt Quality", 40, "Task and output clarity · constraints and edge cases · appropriate guidance · verification awareness (10 each)"], ["Prompt Improvement", 10, "Identifies the failure (3) · addresses the cause (3) · focused change (2) · verification check (2)"], ["Test Cases", 30, "Share of official BUILD tests passed, public and hidden"], ["Debug Test Cases", 20, "Share of official DEBUG tests passed after the manual repair"]] as const;
 type Form = typeof BLANK;
@@ -43,11 +43,13 @@ export default function Assessments() {
   const note = (t: string) => { setToast(t); setTimeout(() => setToast(null), 4000); };
   const refresh = () => { qc.invalidateQueries({ queryKey: ["assessments"] }); qc.invalidateQueries({ queryKey: ["challenges"] }); };
 
-  const langsFor = (vid: string) => (problems.find((p) => p.v.id === vid)?.c.languages as string[]) || ["python"];
-  const openNew = () => { setErr(null); setUpload(null); const vid = problems[0]?.v.id || ""; setF({ ...BLANK, vid, langs: langsFor(vid) }); };
+  const langs1 = (vid: string) => (problems.find((p) => p.v.id === vid)?.c.languages as string[]) || ["python"];
+  // Several problems: only languages every chosen problem supports.
+  const langsFor = (vid: string, more: string[] = f?.more || []) => [vid, ...more].map(langs1).reduce((a, b) => a.filter((x) => b.includes(x)));
+  const openNew = () => { setErr(null); setUpload(null); const vid = problems[0]?.v.id || ""; setF({ ...BLANK, vid, langs: langsFor(vid, []) }); };
   const openEdit = (a: any) => {
     setErr(null); setUpload(null);
-    setF({ id: a.id, title: a.title, vid: a.challenge_version_id, difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
+    setF({ id: a.id, title: a.title, vid: a.challenge_version_id, more: (a.problem_version_ids || []).slice(1), difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
       pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], model: a.provider === "aicredits" ? a.model : "", live: a.provider === "aicredits", proctor: { ...PROCTOR0, ...(a.proctoring || {}) } });
   };
   const save = async () => {
@@ -57,7 +59,7 @@ export default function Assessments() {
       pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor, languages: f.langs, ...(f.live && f.model ? { model_id: f.model } : {}) };
     try {
       if (f.id) { const r = await api(`/assessments/${f.id}`, { method: "PATCH", body: { ...common, token_target: f.target ? +f.target : 0 } }); note(`Saved. ${r.updated_waiting_candidates} invited candidate(s) who have not started get the new settings.`); }
-      else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null } }); note("Assessment created. Invite candidates from the Invitations section."); }
+      else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, ...(f.more.length ? { problem_version_ids: [f.vid, ...f.more] } : {}), token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null } }); note("Assessment created. Invite candidates from the Invitations section."); }
       setF(null); refresh();
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -75,15 +77,15 @@ export default function Assessments() {
   const chosen = problems.find((p) => p.v.id === f?.vid);
 
   return (
-    <Shell roles={["ADMIN"]} title="Assessments" actions={<Button variant="primary" onClick={openNew}><Plus className="h-4 w-4" aria-hidden />New assessment</Button>}>
+    <Shell roles={["ADMIN"]} title="Assessments" actions={<div className="flex gap-2"><Link href="/admin/builder" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-teal-600 px-3 text-sm font-medium text-teal-800 hover:bg-teal-50">Build with AI</Link><Button variant="primary" onClick={openNew}><Plus className="h-4 w-4" aria-hidden />New assessment</Button></div>}>
       {toast && <Alert tone="info" className="mb-4">{toast}</Alert>}
-      <div className="mb-3 flex items-center justify-between gap-3 text-sm text-slate-600"><span>Each assessment is one problem with its own time, scoring, prompt allowance and proctoring. Everything can be edited later.</span>
+      <div className="mb-3 flex items-center justify-between gap-3 text-sm text-slate-600"><span>An assessment has one or more problems and a debug round, with its own time, scoring, prompt allowance and proctoring. Everything can be edited later.</span>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Show archived</label></div>
       {as.isLoading ? <Spinner /> : rows.length === 0 ? <Card className="p-10 text-center text-sm text-slate-500">No assessments yet. Press “New assessment”.</Card> : (
         <div className="grid gap-3 lg:grid-cols-2">{rows.map((a) => (
           <Card key={a.id} className={clsx("flex flex-col p-4", a.archived && "opacity-60")}>
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0"><div className="font-semibold text-slate-900">{a.title}</div><div className="text-xs text-slate-500">Problem: {a.challenge}</div></div>
+              <div className="min-w-0"><div className="font-semibold text-slate-900">{a.title}</div><div className="text-xs text-slate-500">{(a.problems || []).length > 1 ? `${a.problems.length} problems + debug round: ${a.problems.join(", ")}` : `Problem: ${a.challenge}`}</div></div>
               <div className="flex shrink-0 flex-wrap justify-end gap-1"><ModeBadge mode={a.mode} />{a.difficulty && <Badge>{a.difficulty}</Badge>}{a.proctoring?.enabled && <Badge tone="blue">proctored</Badge>}{a.archived && <Badge>archived</Badge>}</div>
             </div>
             <div className="mt-1 text-xs text-slate-500">{(a.languages || ["python"]).map((l: string) => LANG_LABEL[l] || l).join(" · ")}</div>
@@ -109,9 +111,17 @@ export default function Assessments() {
           <div className="space-y-5">
             <section>
               <H>Problem</H>
-              {f.id ? <p className="text-sm">{chosen ? chosen.c.title : "—"} <span className="text-xs text-slate-500">(the problem cannot change after creation; duplicate the assessment to use another)</span></p> : (<>
-                <Field label="Choose a problem"><select className={inputCls} value={f.vid} onChange={(e) => set({ vid: e.target.value, langs: langsFor(e.target.value) })}>
+              {f.id ? <p className="text-sm">{[f.vid, ...f.more].map((v) => problems.find((p) => p.v.id === v)?.c.title || "—").join(", ")} <span className="text-xs text-slate-500">(problems cannot change after creation; duplicate the assessment to use others)</span></p> : (<>
+                <Field label={f.more.length ? "Problem 1" : "Choose a problem"}><select className={inputCls} value={f.vid} onChange={(e) => set({ vid: e.target.value, langs: langsFor(e.target.value) })}>
                   {problems.map(({ c, v }) => <option key={v.id} value={v.id}>{c.title} — {c.difficulty}</option>)}</select></Field>
+                {f.more.map((vid, i) => (
+                  <div key={i} className="mt-2 flex items-end gap-2">
+                    <div className="flex-1"><Field label={`Problem ${i + 2}`}><select className={inputCls} value={vid} onChange={(e) => { const more = f.more.map((x, j) => (j === i ? e.target.value : x)); set({ more, langs: langsFor(f.vid, more) }); }}>
+                      {problems.filter(({ v }) => v.id === vid || (v.id !== f.vid && !f.more.includes(v.id))).map(({ c, v }) => <option key={v.id} value={v.id}>{c.title} — {c.difficulty}</option>)}</select></Field></div>
+                    <Button size="sm" variant="ghost" title="Remove problem" onClick={() => { const more = f.more.filter((_, j) => j !== i); set({ more, langs: langsFor(f.vid, more) }); }}><Trash2 className="h-3.5 w-3.5" aria-label="Remove problem" /></Button>
+                  </div>))}
+                {f.more.length < 4 && problems.length > f.more.length + 1 && <Button size="sm" className="mt-2" onClick={() => { const next = problems.find(({ v }) => v.id !== f.vid && !f.more.includes(v.id)); if (next) { const more = [...f.more, next.v.id]; set({ more, langs: langsFor(f.vid, more) }); } }}><Plus className="h-3.5 w-3.5" aria-hidden />Add another problem</Button>}
+                {f.more.length > 0 && <p className="mt-2 rounded bg-teal-50 p-2 text-xs text-teal-900">Candidates build all {f.more.length + 1} problems with the AI in one sitting, then one debug round plants a bug in each solution that passed. The prompt allowance applies per problem; the duration covers everything.</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-slate-600">Or add your own:</span>
                   <Button size="sm" onClick={() => download("/problem-template.xlsx", "hexaiq-problem-template.xlsx").catch(() => note("Download failed."))}><Download className="h-3.5 w-3.5" aria-hidden />Download problem template</Button>

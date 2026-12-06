@@ -78,17 +78,18 @@ def usage(db, org_id: str, month: str | None = None) -> dict:
     for s, a in rows:
         b = by_asm.setdefault(a.id, {"assessment_id": a.id, "title": a.title, "attempts": 0, "candidates": set(), "completed": 0,
                                      "ai_cost": 0.0, "tokens": 0})
-        b["attempts"] += 1
+        first = s.problem_index == 0   # a multi-problem attempt is one billable attempt; its AI cost is summed over all problems
+        b["attempts"] += first
         b["candidates"].add(s.candidate_id)
-        b["completed"] += s.status in ("SUBMITTED", "SCORING", "REVIEW_REQUIRED", "COMPLETED", "EXPIRED")
+        b["completed"] += first and s.status in ("SUBMITTED", "SCORING", "REVIEW_REQUIRED", "COMPLETED", "EXPIRED")
         b["ai_cost"] += cost.get(s.id, (0, 0))[0]
         b["tokens"] += cost.get(s.id, (0, 0))[1]
     lines = sorted(({**b, "candidates": len(b["candidates"]), "ai_cost": float(D(b["ai_cost"]))} for b in by_asm.values()),
                    key=lambda x: -x["attempts"])
     invited = db.execute(select(func.count(m.Session.id)).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
-                         .where(m.Assessment.org_id == org_id, m.Assessment.is_synthetic.is_(False), m.Session.status == "READY")).scalar()
+                         .where(m.Assessment.org_id == org_id, m.Assessment.is_synthetic.is_(False), m.Session.status == "READY", m.Session.problem_index == 0)).scalar()
     return {"month": label, "from": start.isoformat(), "to": end.isoformat(),
-            "attempts": len(rows), "candidates": len({s.candidate_id for s, _ in rows}),
+            "attempts": sum(1 for s, _ in rows if s.problem_index == 0), "candidates": len({s.candidate_id for s, _ in rows}),
             "completed": sum(b["completed"] for b in lines), "ai_cost": float(D(sum(b["ai_cost"] for b in lines))),
             "tokens": sum(b["tokens"] for b in lines), "waiting_to_start": invited, "by_assessment": lines,
             "definition": "Billable attempts are live-AI attempts a candidate started in this month (India time). Guided demos, replay and sample data are free."}

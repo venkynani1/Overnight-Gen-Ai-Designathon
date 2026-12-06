@@ -51,6 +51,8 @@ def test_forgot_and_reset_link_is_single_use_and_does_not_reveal_accounts():
 
 def test_stuck_run_is_recovered_automatically(admin):
     _, cand, sid = started(admin)
+    from conftest import ask, VAGUE
+    ask(cand, sid, VAGUE)                                   # tests can only be run after the first prompt
     r = cand.post(f"/api/sessions/{sid}/runs", {"kind": "PUBLIC"})
     rid = r.json()["id"]
     with session_scope() as db:   # simulate a worker that died mid-run

@@ -227,3 +227,99 @@ def test_everyday_slips_are_generated_for_python():
     code = 'def solve(p):\n    a, b = 0, 1\n    seq = []\n    for _ in range(p["n"] + 1):\n        seq.append(a)\n        a, b = b, a + b\n    return {"sum": sum(seq), "m": max(seq) if seq and p["n"] else 0}\n'
     kinds = {r.get("kind") for _, r, _ in mutation.auto_candidates(code, 1)}
     assert {"initial_value", "plus_minus", "drops_last", "min_max", "and_or"} <= kinds
+
+
+def _vid(admin, slug):
+    return [v for v in next(c for c in admin.get("/api/challenges").json() if c["slug"] == slug)["versions"] if v["status"] == "PUBLISHED"][-1]["id"]
+
+
+def test_multi_problem_attempt_builds_each_problem_then_one_debug_round(admin):
+    from conftest import save
+    from conftest import reference as ref
+    p1, p2 = _vid(admin, "payment-settlement"), _vid(admin, "inventory-ledger")
+    aid = _launch(admin, "payment-settlement", problem_version_ids=[p1, p2])
+    cand, sid = _join(admin, aid, "multi@example.com")
+    mine = cand.get("/api/my/sessions").json()
+    assert len(mine) == 1 and mine[0]["problem_count"] == 2 and mine[0]["id"] == sid
+    st = cand.post(f"/api/sessions/{sid}/start").json()
+    g = st["group"]
+    assert g["problem_count"] == 2 and g["round"] == "BUILD" and [p["status"] for p in g["problems"]] == ["ACTIVE", "ACTIVE"]
+    sid2 = g["problems"][1]["id"]
+    st2 = cand.get(f"/api/sessions/{sid2}").json()
+    from datetime import datetime as _dt
+    assert _dt.fromisoformat(st2["deadline_at"]) == _dt.fromisoformat(st["deadline_at"]) and st2["challenge"]["slug"] == "inventory-ledger"
+    # the debug round needs at least one passed problem
+    assert cand.post(f"/api/sessions/{sid}/debug-round").status_code == 409
+    save(cand, sid, ref())
+    assert run(cand, sid, "CHECK")["all_passed"]
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["status"] == "ACTIVE" and st["stage"] == "BUILD" and st["build_passed"]   # frozen, waits for the round
+    r = ask(cand, sid, "Change something.")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "build_submitted"
+    assert ask(cand, sid2, "Write solve(payload) for the ledger.").status_code == 200   # other problems stay open
+    r = cand.post(f"/api/sessions/{sid}/debug-round").json()
+    assert r == {"prepare": [sid], "submit_as_is": [sid2]}
+    assert cand.post(f"/api/sessions/{sid2}/submit", {}).status_code == 200
+    st = cand.post(f"/api/sessions/{sid}/debug/prepare").json()
+    assert st["stage"] == "DEBUG" and st["status"] == "ACTIVE", st
+    assert st["group"]["round"] == "DEBUG"
+    assert cand.post(f"/api/sessions/{sid}/debug/prepare").json()["stage"] == "DEBUG"   # repeat is harmless
+    assert cand.post(f"/api/sessions/{sid}/submit", {}).status_code == 200
+
+
+def test_ai_builder_asks_drafts_with_computed_outputs_and_creates_a_multi_problem_assessment(admin):
+    msgs = [{"role": "admin", "text": "Create an assessment with 2 problems and a debug round at the end"}]
+    r = admin.post("/api/builder/chat", {"messages": msgs}).json()
+    assert r["spec"] is None and "difficulty" in r["reply"].lower() and "tests" in r["reply"].lower()
+    msgs += [{"role": "ai", "text": r["reply"]}, {"role": "admin", "text": "medium, 2 public and 3 hidden tests, 80 minutes"}]
+    r = admin.post("/api/builder/chat", {"messages": msgs}).json()
+    assert r["spec"] is None and "Shall I draft" in r["reply"]
+    msgs += [{"role": "ai", "text": r["reply"]}, {"role": "admin", "text": "yes"}]
+    spec = admin.post("/api/builder/chat", {"messages": msgs}).json()["spec"]
+    assert spec and len(spec["problems"]) == 2 and spec["minutes"] == 80 and spec["problems"][0]["public_tests"] == 2
+    drafts = []
+    for i in range(2):
+        d = admin.post("/api/builder/draft", {"spec": spec, "index": i, "avoid": [x["title"] for x in drafts]}).json()
+        assert d["ok"], d
+        assert d["counts"]["public"] == 2 and d["counts"]["hidden"] == 3
+        assert all(t["expected"] is not None for t in d["problem"]["tests"])   # computed by running the reference
+        drafts.append(d["problem"])
+    assert drafts[0]["title"] != drafts[1]["title"]
+    drafts[0]["tests"][0]["expected"] = {"forged": True}   # the browser cannot set expected outputs
+    a = admin.post("/api/builder/approve", {"spec": spec, "problems": drafts}).json()
+    assert a.get("ok"), a
+    row = next(x for x in admin.get("/api/assessments").json() if x["id"] == a["assessment_id"])
+    assert len(row["problems"]) == 2 and row["time_limit_s"] == 4800
+    ch = admin.get("/api/challenges").json()
+    v = next(v for c in ch for v in c["versions"] if v["id"] == row["problem_version_ids"][0])
+    assert v["status"] == "PUBLISHED"
+
+
+def test_ai_builder_live_path_publishes_new_problems_through_validation(admin, monkeypatch):
+    from forgeiq import api as api_mod
+    from forgeiq import builder
+    draft = {"title": "Late Fee Counter", "statement_md": "Count invoices paid after their due day. Input: invoices, each with id, due and paid (integers). "
+             "Output: late (count) and late_ids (sorted). Paid on the due day is on time.",
+             "starter_code": "def solve(payload):\n    return {}\n",
+             "reference_solution": "def solve(payload):\n    late = sorted(i['id'] for i in payload['invoices'] if i['paid'] > i['due'])\n    return {'late': len(late), 'late_ids': late}\n",
+             "tests": [{"visibility": "PUBLIC", "name": "one late", "input": {"invoices": [{"id": "a", "due": 3, "paid": 5}, {"id": "b", "due": 3, "paid": 2}]}},
+                       {"visibility": "PUBLIC", "name": "on the due day", "input": {"invoices": [{"id": "c", "due": 4, "paid": 4}]}},
+                       {"visibility": "HIDDEN", "name": "empty", "input": {"invoices": []}},
+                       {"visibility": "HIDDEN", "name": "sorted ids", "input": {"invoices": [{"id": "z", "due": 1, "paid": 9}, {"id": "m", "due": 1, "paid": 2}, {"id": "q", "due": 5, "paid": 5}]}},
+                       {"visibility": "HIDDEN", "name": "all late", "input": {"invoices": [{"id": "x", "due": 0, "paid": 1}, {"id": "y", "due": 0, "paid": 3}]}}]}
+    replies = iter([json.dumps({"reply": "Confirmed.", "spec": {"title": "Live built", "minutes": 30, "prompts": 30, "languages": ["python"],
+                                                                 "problems": [{"topic": "invoices", "difficulty": "easy", "public_tests": 2, "hidden_tests": 3}]}}),
+                    "```json\n" + json.dumps(draft) + "\n```"])
+    monkeypatch.setattr(builder, "_mode", lambda: "LIVE")
+    monkeypatch.setattr(builder, "_llm", lambda *a, **k: next(replies))
+    monkeypatch.setattr(api_mod, "default_provider_for_new_assessment", lambda: ("aicredits", "anthropic/claude-haiku-5.5", "LIVE"))
+    spec = admin.post("/api/builder/chat", {"messages": [{"role": "admin", "text": "yes, create it"}]}).json()["spec"]
+    assert spec["problems"][0]["difficulty"] == "easy"
+    d = admin.post("/api/builder/draft", {"spec": spec, "index": 0}).json()
+    assert d["ok"], d
+    exp = {t["key"]: t["expected"] for t in d["problem"]["tests"]}
+    assert exp["P1"] == {"late": 1, "late_ids": ["a"]} and exp["P2"] == {"late": 0, "late_ids": []} and exp["H2"]["late_ids"] == ["m", "z"]
+    a = admin.post("/api/builder/approve", {"spec": spec, "problems": [d["problem"]]}).json()
+    assert a.get("ok"), a
+    row = next(x for x in admin.get("/api/assessments").json() if x["id"] == a["assessment_id"])
+    assert row["challenge"] == "Late Fee Counter" and row["problems"] == ["Late Fee Counter"]

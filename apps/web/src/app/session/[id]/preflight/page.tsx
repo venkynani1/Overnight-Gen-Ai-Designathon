@@ -48,27 +48,79 @@ export default function Preflight() {
       const r = await api(`/sessions/${id}/start`, { body: { consent, language: lang || s.languages[0], identity_name: fullName || null, identity_photo: photo || null } }); qc.setQueryData(["session", id], r); router.replace(`/session/${id}`); }
     catch (e) { setErr((e as ApiError).message); setBusy(false); }
   };
-  const Row = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="grid grid-cols-3 gap-3 border-t border-slate-100 py-2.5 text-sm"><dt className="font-medium text-slate-700">{k}</dt><dd className="col-span-2 text-slate-800">{children}</dd></div>;
+  const g = s.group;
+  const nProblems = g ? g.problem_count : 1;
+  const mins = Math.round(s.time_limit_s / 60);
+  const KEY = [
+    { v: `${mins} min`, k: "Duration", note: "one timer for the whole assessment" },
+    { v: String(nProblems), k: nProblems === 1 ? "Problem" : "Problems", note: "then one debug round" },
+    { v: String(s.prompts.limit), k: "Prompts", note: nProblems > 1 ? "per problem" : "to the AI assistant" },
+    { v: `#${s.attempt ?? 1}`, k: "Attempt", note: "starts when you press Start" },
+  ];
+  const STEPS: [string, string][] = [
+    ["Read the problem statement and public tests.", "Left panel"],
+    ["Describe the full requirement to the AI in one prompt.", "Type in the box → Send"],
+    ["The code appears in the editor straight away.", "No approval needed"],
+    ["Run the public tests and improve your prompt.", "Run Tests (after the first prompt)"],
+    ["Submit when every official test passes.", "Submit BUILD"],
+    ...(nProblems > 1 ? [["Repeat for every problem.", "Problem tabs at the top"] as [string, string]] : []),
+    ["Find and fix the planted bug by hand, AI off.", nProblems > 1 ? "Start debug round" : "Opens automatically"],
+    ["Submit your work.", "Finish Assessment"],
+  ];
+  const RULES = [
+    "The AI writes code only. It does not answer in words.",
+    "Earlier prompts are not sent to the AI again: include the full requirement every time. Your last prompt stays in the box to build on.",
+    "Pasting into the prompt box, and copying from the workspace, are switched off.",
+    "The editor is read-only in BUILD. In the debug round you edit by hand and the AI is off.",
+    "Run Tests unlocks after your first prompt. You get a reminder every 5 prompts.",
+    "The server keeps the time; reloading does not reset it. Code is saved automatically.",
+  ];
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-1 flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold">{s.title}</h1><ModeBadge mode={s.mode} /></div>
-      <p className="mb-4 text-sm text-slate-600">{s.challenge.title} · {s.languages.length > 1 ? `${s.languages.length} languages` : langLabel(s.languages[0])} · {Math.round(s.time_limit_s / 60)} minutes. Read this before you start; the timer begins when you press Start.</p>
-      <Card className="px-5 py-2">
-        <dl>
-          <Row k="How it works"><b>Build:</b> direct the AI assistant to write <code>solve(payload)</code>, review each proposal as a diff, apply it, run the tests and refine your requests until a submission check passes every build test. <b>Debug:</b> a defect is then introduced; find it, repair it and resubmit.</Row>
-          <Row k="Score (100)">Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20. Token usage, focus changes and reflections are shown to evaluators as separate information and never change the score.</Row>
-          <Row k="Prompts">You have <b>{s.prompts.limit} prompts</b>. Each request you send to the assistant uses one, whatever its length. Running tests, applying a suggestion and saving the verification note use none. When they run out you can still apply a finished suggestion, run tests and submit.</Row>
-          <Row k="BUILD stage">The code editor is read-only. You type prompts, review what the assistant proposes and press Apply. Pasting into the prompt box is switched off.</Row>
-          <Row k="DEBUG stage">The assistant is off. The platform introduces a defect into your passing solution and you repair it by hand. The clock is paused while the defect is prepared.</Row>
-          <Row k="AI use">The assistant is allowed in {Object.entries(s.challenge.ai_policy || {}).filter(([, v]) => v).map(([k]) => k).join(" and ")}. Using it is expected and is not penalised. <b>The assistant cannot see the problem statement or any test</b>: explain the rules, inputs, edge cases and expected output in your own prompts. How well you do that is what Prompt Quality measures.{s.mode === "REPLAY" && <b> This session uses a scripted replay assistant, not a live model.</b>}</Row>
-          <Row k="Tests">“Run Tests” shows full detail for public tests. “Submit BUILD” runs every official test and shows only how many hidden tests pass. If all pass, DEBUG starts automatically; “Finish Assessment” ends the attempt. You can run tests as often as you need within the time limit.</Row>
-          <Row k="Time and saving">The server keeps the time; reloading does not reset it. Code is saved automatically. {s.policy.expiry}</Row>
-          <Row k="What is recorded">{s.policy.recorded} Kept for {s.policy.retention_days} days; visible to this organisation’s administrators and evaluators.</Row>
-        </dl>
+    <div className="mx-auto max-w-4xl px-4 py-8">
+      <div className="mb-1 flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold">{s.title}</h1><ModeBadge mode={s.mode} /></div>
+      <p className="mb-5 text-sm text-slate-600">{g ? g.problems.map((x: any) => x.title).join(", ") : s.challenge.title} · {s.languages.length > 1 ? `${s.languages.length} languages` : langLabel(s.languages[0])}. Read this before you start: the timer begins when you press Start.</p>
+
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {KEY.map((x) => (
+          <div key={x.k} className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-3">
+            <dd className="text-2xl font-semibold tabular-nums text-teal-950">{x.v}</dd>
+            <dt className="text-sm font-medium text-teal-900">{x.k}</dt>
+            <div className="text-xs text-teal-800/80">{x.note}</div>
+          </div>
+        ))}
+      </dl>
+
+      <div className="mt-5 grid gap-4 lg:grid-cols-[1.15fr_1fr]">
+        <Card className="overflow-hidden p-0">
+          <img src="/onboarding-workspace.gif" alt="The assessment workspace: problem on the left, code editor in the middle, prompt box on the right. A prompt is sent and the code appears in the editor." className="block w-full bg-slate-900" width={960} height={540} />
+          <p className="px-4 py-2 text-xs text-slate-500">Problem on the left, your code in the middle, the prompt box on the right.</p>
+        </Card>
+        <Card className="px-4 py-3">
+          <h2 className="mb-2 font-semibold">How it works</h2>
+          <ol className="space-y-1.5">
+            {STEPS.map(([step, action], i) => (
+              <li key={step} className="grid grid-cols-[1.5rem_1fr] gap-x-2 text-sm">
+                <span className="grid h-6 w-6 place-items-center rounded-full bg-slate-900 text-xs font-semibold text-white">{i + 1}</span>
+                <span className="text-slate-800">{step}<span className="mt-0.5 block text-xs font-medium text-teal-700">{action}</span></span>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      </div>
+
+      <Card className="mt-4 px-5 py-4">
+        <h2 className="mb-2 font-semibold">Assessment rules</h2>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-slate-800">{RULES.map((r) => <li key={r}>{r}</li>)}</ul>
+        <details className="mt-3 text-sm text-slate-700">
+          <summary className="cursor-pointer font-medium text-slate-800">Scoring and what is recorded</summary>
+          <p className="mt-2">Score out of 100: Prompt Quality 40 · Prompt Improvement 10 · Test Cases 30 · Debug Test Cases 20.{nProblems > 1 && " Each problem is scored, and your result is the average."} The AI cannot see the problem or the tests, so how clearly you describe the rules, inputs, edge cases and output is what Prompt Quality measures. Using the AI is expected and not penalised.{s.mode === "REPLAY" && <b> This session uses a scripted replay assistant, not a live model.</b>}</p>
+          <p className="mt-2">{s.policy.expiry}</p>
+          <p className="mt-2">{s.policy.recorded} Kept for {s.policy.retention_days} days; visible to this organisation’s administrators and evaluators.</p>
+        </details>
       </Card>
       {s.proctoring?.enabled && (
         <Card className="mt-4 border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
-          <h2 className="font-semibold">This assessment is monitored</h2>
+          <h2 className="font-semibold">Proctoring rules</h2><p className="mt-1">This assessment is monitored. Read what is checked, then give your consent.</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {s.proctoring.tab_switch && <li>Leaving this browser tab or window is detected and counted.</li>}
             {s.proctoring.fullscreen && <li>You must stay in full-screen mode; leaving it is counted.</li>}
@@ -103,8 +155,8 @@ export default function Preflight() {
       )}
       {s.deadline_to_start && <p className="mt-3 text-sm text-slate-600">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
-      <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the rules, the prompt allowance and what is recorded.</label>
-      <div className="mt-4"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button></div>
+      <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them.</label>
+      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
     </div>
   );
 }

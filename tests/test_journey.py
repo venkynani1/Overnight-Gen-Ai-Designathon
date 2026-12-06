@@ -22,8 +22,8 @@ def test_full_assessment_journey(admin, evaluator):
     assert prev["fits"] and prev["input_estimate"] > 0 and not prev["count_is_exact"]
     r = ask(cand, sid, VAGUE)
     assert r.status_code == 200 and r.json()["state"] == "COMPLETED", r.text
-    assert cand.get(f"/api/sessions/{sid}").json()["code_revision"] == 1  # nothing applied without the candidate
-    applied = apply_last(cand, sid)
+    assert cand.get(f"/api/sessions/{sid}").json()["code_revision"] == 2  # generated code lands in the editor at once
+    applied = apply_last(cand, sid)                                         # an explicit Apply is now a no-op
     assert applied["revision"] == 2
     # BUILD is read-only: arbitrary client code and restores are rejected server-side
     assert cand.put(f"/api/sessions/{sid}/code", {"content": "def solve(p):\n    return 1\n", "expected_revision": 2}).json()["error"]["code"] == "build_read_only"

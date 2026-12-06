@@ -86,6 +86,13 @@ def start_session(db, sess: m.Session, cv: m.ChallengeVersion, runtime_label: st
     integrity(db, sess.id, "session_start")
 
 
+def group_sessions(db, sess: m.Session) -> list[m.Session]:
+    """All sessions of one multi-problem attempt, in problem order ([sess] for a single-problem attempt)."""
+    if not sess.group_id:
+        return [sess]
+    return list(db.execute(select(m.Session).where(m.Session.group_id == sess.group_id).order_by(m.Session.problem_index)).scalars())
+
+
 def save_code(db, sess: m.Session, content: str, expected_revision: int, origin: str = "MANUAL",
               source_message_id=None, restored_from_id=None) -> m.CodeSnapshot:
     require_active(db, sess)
@@ -251,6 +258,8 @@ def submit_ai(db, session_id: str, text: str, idem_key: str) -> tuple[m.ModelReq
     cv = db.get(m.ChallengeVersion, sess.challenge_version_id)
     if sess.stage != "BUILD":
         raise DomainError(403, "ai_disabled", "The assistant is switched off in the DEBUG stage. Repair the code manually, run the tests and submit.")
+    if sess.group_id and sess.build_frozen_snapshot_id:
+        raise DomainError(409, "build_submitted", "This problem's BUILD is submitted and frozen. Move to another problem, or start the debug round.")
     usage = prompt_usage(db, sess)
     if usage["remaining"] <= 0:
         raise DomainError(402, "prompts_exhausted", f"You have used all {usage['limit']} prompts. You can still apply a completed suggestion, run tests and submit.",
@@ -327,6 +336,9 @@ def save_draft(db, sess: m.Session, text: str) -> m.PromptMessage:
 
 def create_run(db, sess: m.Session, kind: str) -> m.ExecutionRun:
     require_active(db, sess)
+    if sess.stage == "BUILD" and not db.execute(select(m.PromptMessage.id).where(
+            m.PromptMessage.session_id == sess.id, m.PromptMessage.role == "candidate", m.PromptMessage.kind == "SENT")).first():
+        raise DomainError(409, "prompt_first", "Send your first prompt before running tests: in BUILD the code comes from your prompts.")
     s = get_settings()
     quota = s.public_run_quota if kind == "PUBLIC" else s.check_quota
     used = db.execute(select(func.count()).select_from(m.ExecutionRun).where(

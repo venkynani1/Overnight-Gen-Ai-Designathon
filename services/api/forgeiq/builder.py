@@ -1,0 +1,376 @@
+"""AI assessment builder for administrators.
+
+The administrator describes the assessment in a chat; the AI asks for whatever is missing (problems, difficulty,
+test counts, duration, prompts, languages) and returns a structured spec. Each problem is then drafted by the AI
+(statement, starter code, reference solution, test inputs). Expected outputs are never taken from the AI: they are
+computed by running the reference solution in the isolated runner. Nothing is published until the administrator
+approves, and every problem then goes through the same validation as a template upload.
+
+With AI_MODE=replay or test there is no model: a scripted builder asks the same questions and drafts from the
+built-in sample problems. The UI labels it as such.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from .auth import Ctx, role
+from .db import get_db
+from .service import DomainError
+
+router = APIRouter()
+
+LANG_NAMES = {"python": "Python", "javascript": "JavaScript", "java": "Java", "cpp": "C++", "c": "C", "csharp": "C#", "go": "Go"}
+LIMITS = {"problems": (1, 5), "minutes": (15, 240), "prompts": (5, 200), "public_tests": (1, 6), "hidden_tests": (2, 12), "pass_mark": (0, 100)}
+
+
+def _languages() -> list[str]:
+    from .languages import supported
+    return supported("builder")
+
+
+def _mode() -> str:
+    from .providers import provider_state
+    st = provider_state()
+    if st["mode"] == "LIVE" and st.get("ready"):
+        return "LIVE"
+    if st["mode"] in ("REPLAY", "TEST"):
+        return "SCRIPTED"
+    raise DomainError(503, "ai_not_configured", "The AI connection is not ready, so the assessment builder cannot run. Use manual creation, or fix the connection in AI settings.")
+
+
+def _llm(system: str, messages: list[dict], max_tokens: int) -> str:
+    from .config import get_settings
+    from .providers import live_provider
+    p = live_provider()
+    model = get_settings().aicredits_eval_model if p.name == "aicredits" and get_settings().aicredits_eval_model else None
+    if model:
+        p = type(p)(model)
+    text = ""
+    try:
+        for e in p.stream_completion(system, messages, max_tokens, {}):
+            if e["type"] == "delta":
+                text += e["text"]
+    except Exception as e:  # provider errors are shown to the admin in plain words
+        raise DomainError(502, "ai_failed", f"The AI could not answer ({type(e).__name__}). Try again in a moment.")
+    return text
+
+
+def _json(text: str) -> dict | None:
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    try:
+        v = json.loads(t)
+        return v if isinstance(v, dict) else None
+    except ValueError:
+        a, b = t.find("{"), t.rfind("}")
+        if a >= 0 and b > a:
+            try:
+                v = json.loads(t[a:b + 1])
+                return v if isinstance(v, dict) else None
+            except ValueError:
+                return None
+    return None
+
+
+def _clamp(v, key, default):
+    lo, hi = LIMITS[key]
+    try:
+        return max(lo, min(hi, int(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_spec(spec: dict) -> dict:
+    """Bring a spec from the AI (or the browser) inside the platform's limits; never trust it as given."""
+    langs = [l for l in (spec.get("languages") or ["python"]) if l in _languages()] or ["python"]
+    probs = []
+    for p in (spec.get("problems") or [])[:LIMITS["problems"][1]]:
+        d = str(p.get("difficulty") or "medium").lower()
+        probs.append({"topic": str(p.get("topic") or "Your choice")[:300], "difficulty": d if d in ("easy", "medium", "hard") else "medium",
+                      "public_tests": _clamp(p.get("public_tests"), "public_tests", 3), "hidden_tests": _clamp(p.get("hidden_tests"), "hidden_tests", 5)})
+    if not probs:
+        raise DomainError(422, "bad_spec", "The assessment needs at least one problem.")
+    return {"title": str(spec.get("title") or "AI-built assessment")[:200], "minutes": _clamp(spec.get("minutes"), "minutes", 45 * len(probs)),
+            "prompts": _clamp(spec.get("prompts"), "prompts", 40), "pass_mark": _clamp(spec.get("pass_mark"), "pass_mark", 60),
+            "languages": list(dict.fromkeys(langs)), "debug_round": True, "problems": probs}
+
+
+# ------------------------------------------------------------------ chat
+
+CHAT_SYSTEM = """You help a hiring administrator create a coding assessment on HexaIQ.
+
+How HexaIQ assessments work: the candidate solves one or more coding problems by prompting an AI (the AI writes the code),
+then a single debug round at the end plants one bug in each solution that passed, and the candidate fixes it by hand.
+The debug round is always included. Each problem has public tests (the candidate sees them) and hidden tests.
+Every problem uses one function, solve(payload), taking a JSON object and returning a JSON object.
+
+Collect these values:
+- title of the assessment
+- number of problems (1 to 5)
+- for each problem: a topic or scenario (the admin may say "your choice"), difficulty (easy, medium or hard),
+  number of public tests (1 to 6) and hidden tests (2 to 12)
+- total duration in minutes (15 to 240; suggest about 30 minutes per easy, 40 per medium, 55 per hard problem)
+- prompts allowed per problem (5 to 200; suggest 40)
+- languages candidates may choose, from: {languages}
+- pass mark in percent (suggest 60)
+
+Rules:
+- Ask only about what is still missing, at most 3 short questions per turn, and offer a sensible default for each.
+- Use only values the admin gave or accepted. If the admin says "you decide" or "defaults", use the suggested defaults.
+- When every value is known, summarise the whole assessment in a few short lines and ask the admin to confirm.
+- Only after the admin confirms, include the complete spec.
+
+Reply with ONLY a JSON object, no other text:
+{{"reply": "<your message to the admin, plain text, short>", "spec": null}}
+or, after confirmation:
+{{"reply": "<short confirmation>", "spec": {{"title": "...", "minutes": 90, "prompts": 40, "pass_mark": 60, "languages": ["python"],
+  "problems": [{{"topic": "...", "difficulty": "medium", "public_tests": 3, "hidden_tests": 5}}]}}}}"""
+
+
+class Msg(BaseModel):
+    role: str = Field(pattern="^(admin|ai)$")
+    text: str = Field(max_length=4000)
+
+
+class ChatIn(BaseModel):
+    messages: list[Msg] = Field(min_length=1, max_length=40)
+
+
+@router.post("/api/builder/chat")
+def chat(body: ChatIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    from . import auth
+    auth.rate_limit(db, f"builder-chat:{ctx.user.id}", 40, 600)
+    mode = _mode()
+    if mode == "SCRIPTED":
+        return {**scripted_chat([m.model_dump() for m in body.messages]), "mode": mode}
+    system = CHAT_SYSTEM.format(languages=", ".join(f"{k} ({LANG_NAMES.get(k, k)})" for k in _languages()))
+    msgs = [{"role": "user" if m.role == "admin" else "assistant", "content": m.text if m.role == "admin" else json.dumps({"reply": m.text, "spec": None})}
+            for m in body.messages]
+    out = _json(_llm(system, msgs, 1500))
+    if not out or not isinstance(out.get("reply"), str):
+        return {"reply": "Sorry, I could not read that. Could you say it again?", "spec": None, "mode": mode}
+    spec = normalize_spec(out["spec"]) if isinstance(out.get("spec"), dict) and out["spec"].get("problems") else None
+    return {"reply": out["reply"][:2000], "spec": spec, "mode": mode}
+
+
+WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "single": 1}
+
+
+def scripted_chat(messages: list[dict]) -> dict:
+    """Deterministic builder for demo/test environments: reads the admin's messages for each value and asks for the rest."""
+    said = " ".join(m["text"] for m in messages if m["role"] == "admin").lower()
+    last = next((m["text"].lower() for m in reversed(messages) if m["role"] == "admin"), "")
+    defaults = bool(re.search(r"\b(default|you decide|your choice|anything)\b", said))
+
+    def num(pattern):
+        hits = re.findall(pattern, said)
+        if not hits:
+            return None
+        h = hits[-1]
+        return WORDS.get(h, None) if not str(h).isdigit() else int(h)
+    n = num(r"\b(\d+|one|two|three|four|five|single)\s+(?:coding\s+)?(?:problems?|questions?|challenges?)")
+    diffs = re.findall(r"\b(easy|medium|hard)\b", said)
+    minutes = num(r"(\d+)\s*(?:min|minutes|mins)\b") or (60 * num(r"(\d+)\s*(?:hours?|hrs?)\b") if num(r"(\d+)\s*(?:hours?|hrs?)\b") else None)
+    pub = num(r"(\d+)\s+public")
+    hid = num(r"(\d+)\s+hidden")
+    prompts = num(r"(\d+)\s+prompts?")
+    langs = [k for k, v in LANG_NAMES.items() if re.search(rf"(?<![a-z+#]){re.escape(v.lower())}(?![a-z+#])", said) and k in _languages()]
+    missing = []
+    if n is None:
+        missing.append("How many problems should the assessment have (1 to 5)? The debug round is added at the end automatically.")
+    if not diffs and not defaults:
+        missing.append("What difficulty: easy, medium or hard? You can give one per problem.")
+    if (pub is None or hid is None) and not defaults:
+        missing.append("How many public and hidden tests per problem? For example 3 public and 5 hidden.")
+    if minutes is None and not defaults:
+        missing.append("How long should it be, in minutes? About 40 minutes per medium problem works well.")
+    if missing:
+        intro = "Sure, let's build it. " if len(messages) <= 1 else ""
+        return {"reply": intro + " ".join(missing[:3]) + ("" if len(missing) <= 3 else " (Defaults are fine for the rest.)"), "spec": None}
+    n = n or 1
+    d = [diffs[min(i, len(diffs) - 1)] if diffs else "medium" for i in range(n)]
+    spec = normalize_spec({"title": f"{n}-problem AI coding assessment", "minutes": minutes or sum({"easy": 30, "medium": 40, "hard": 55}[x] for x in d),
+                           "prompts": prompts or 40, "pass_mark": 60, "languages": langs or ["python"],
+                           "problems": [{"topic": "Sample library", "difficulty": d[i], "public_tests": pub or 3, "hidden_tests": hid or 5} for i in range(n)]})
+    summary = (f"Here is the plan: {n} problem{'s' if n > 1 else ''} ({', '.join(d)}), {spec['problems'][0]['public_tests']} public and "
+               f"{spec['problems'][0]['hidden_tests']} hidden tests each, then one debug round. {spec['minutes']} minutes, {spec['prompts']} prompts per problem, "
+               f"{', '.join(LANG_NAMES[x] for x in spec['languages'])}, pass mark {spec['pass_mark']}%.")
+    if re.search(r"\b(yes|confirm|go ahead|looks good|create|ok|okay|sure|correct)\b", last) and "?" not in last and len(messages) > 1:
+        return {"reply": summary + " Drafting the problems now.", "spec": spec}
+    return {"reply": summary + " Shall I draft the problems? Reply yes, or tell me what to change.", "spec": None}
+
+
+# ------------------------------------------------------------------ drafting
+
+DRAFT_SYSTEM = """You write one coding problem for a HexaIQ assessment. Candidates will solve it by prompting an AI, so the
+statement must be complete and unambiguous: every rule, the exact input shape, the exact output shape and the edge cases.
+
+Contract: the candidate writes solve(payload) in Python (or another language) taking ONE JSON object and returning ONE
+JSON object. Use only JSON types (objects, arrays, strings, integers, booleans, null). Avoid floats; use integers
+(for example amounts in paise or cents). Outputs must be deterministic: specify ordering for every list.
+
+Write a reference solution in Python that is correct for every rule. Then write test INPUTS only (no outputs): the
+platform computes expected outputs by running your reference solution. Cover the normal case, each rule, each boundary
+and the empty case. Public tests are shown to the candidate; hidden tests check the rules they must infer from the
+statement. Include at least one condition with a clear boundary (such as "on or before", "at least") so a debug round
+can plant a meaningful bug.
+
+Reply with ONLY a JSON object, no other text:
+{"title": "<short title>",
+ "statement_md": "<markdown: scenario, input, output, rules, edge cases, one worked example>",
+ "starter_code": "def solve(payload):\\n    # TODO\\n    return {}\\n",
+ "reference_solution": "<complete Python code defining solve(payload)>",
+ "tests": [{"visibility": "PUBLIC", "name": "<what it checks>", "input": {...}}, {"visibility": "HIDDEN", "name": "...", "input": {...}}]}"""
+
+
+class DraftIn(BaseModel):
+    spec: dict
+    index: int = Field(ge=0, le=4)
+    avoid: list[str] = Field(default_factory=list, max_length=10)   # titles already drafted, so problems differ
+
+
+def _run_reference(ref: str, tests: list[dict]) -> tuple[list[dict], list[str]]:
+    from .runner import RunnerUnavailable, get_runner, run_one
+    errs = []
+    try:
+        r = get_runner()
+        for t in tests:
+            out = run_one(r, ref, t["input"], None)
+            if out["actual"] is None:
+                errs.append(f"The reference solution failed on “{t['name']}” ({out['outcome'].replace('_', ' ').lower()}).")
+            t["expected"] = out["actual"]
+    except RunnerUnavailable as e:
+        raise DomainError(503, "runner_unavailable", f"The isolated runner is not available: {e}")
+    return tests, errs
+
+
+def _keyed(tests: list[dict]) -> list[dict]:
+    np_, nh = 0, 0
+    out = []
+    for t in tests:
+        vis = "HIDDEN" if str(t.get("visibility", "")).upper() == "HIDDEN" else "PUBLIC"
+        if vis == "PUBLIC":
+            np_ += 1
+            key = f"P{np_}"
+        else:
+            nh += 1
+            key = f"H{nh}"
+        out.append({"visibility": vis, "key": key, "name": str(t.get("name") or key)[:200], "input": t.get("input")})
+    return out
+
+
+@router.post("/api/builder/draft")
+def draft(body: DraftIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Draft one problem of the spec (one request per problem keeps each request short)."""
+    from . import auth
+    auth.rate_limit(db, f"builder-draft:{ctx.user.id}", 30, 600)
+    spec = normalize_spec(body.spec)
+    if body.index >= len(spec["problems"]):
+        raise DomainError(422, "bad_index", "There is no such problem in the plan.")
+    p = spec["problems"][body.index]
+    mode = _mode()
+    if mode == "SCRIPTED":
+        d = scripted_draft(p, body.index, body.avoid)
+    else:
+        user = (f"Topic: {p['topic']}\nDifficulty: {p['difficulty']}\nPublic tests: exactly {p['public_tests']}\nHidden tests: exactly {p['hidden_tests']}\n"
+                + (f"It must be clearly different from: {', '.join(body.avoid)}\n" if body.avoid else "") + "Return the JSON object now.")
+        d = _json(_llm(DRAFT_SYSTEM, [{"role": "user", "content": user}], 8000))
+        if not d or not all(isinstance(d.get(k), str) and d[k].strip() for k in ("title", "statement_md", "starter_code", "reference_solution")) or not isinstance(d.get("tests"), list):
+            return {"ok": False, "errors": ["The AI's draft was incomplete. Press Regenerate to try again."], "mode": mode}
+        d = {"title": d["title"][:200], "statement_md": d["statement_md"][:20000], "starter_code": d["starter_code"][:5000],
+             "reference_solution": d["reference_solution"][:20000], "tests": [t for t in d["tests"] if isinstance(t, dict) and isinstance(t.get("input"), dict)][:30]}
+    d["difficulty"] = p["difficulty"]
+    tests = _keyed(d["tests"])
+    errs = []
+    pub, hid = sum(t["visibility"] == "PUBLIC" for t in tests), sum(t["visibility"] == "HIDDEN" for t in tests)
+    if pub < 1 or hid < 1:
+        errs.append("The draft needs at least one public and one hidden test.")
+    if "def solve" not in d["reference_solution"]:
+        errs.append("The reference solution does not define solve(payload).")
+    if not errs:
+        tests, errs = _run_reference(d["reference_solution"], tests)
+    return {"ok": not errs, "errors": errs, "mode": mode, "problem": {**d, "tests": tests},
+            "counts": {"public": pub, "hidden": hid, "asked_public": p["public_tests"], "asked_hidden": p["hidden_tests"]}}
+
+
+def _fixtures() -> Path:
+    from .seed import FIXTURES as root
+    return root / "challenges"
+
+
+def scripted_draft(p: dict, index: int, avoid: list[str]) -> dict:
+    """Demo/test environments: take a sample problem of the requested difficulty from the built-in library."""
+    pool = []
+    from .providers import REPLAY_SCRIPTS
+    fx = _fixtures()
+    for f in sorted(fx.glob("*.json")) if fx.exists() else []:
+        try:
+            x = json.loads(f.read_text())
+        except ValueError:
+            continue
+        if x.get("slug") in REPLAY_SCRIPTS:   # only samples the scripted assistant can serve
+            pool.append(x)
+    if not pool:
+        raise DomainError(503, "no_samples", "The demo builder has no sample problems in this environment.")
+    fresh = [x for x in pool if x["title"] not in avoid]
+    match = [x for x in fresh if x.get("difficulty") == p["difficulty"]] or fresh or pool
+    x = match[index % len(match)] if not avoid else match[0]
+    build = [t for t in x["tests"] if t["suite"] == "BUILD"]
+    pub = [t for t in build if t["visibility"] == "PUBLIC"][:p["public_tests"]]
+    hid = [t for t in build if t["visibility"] == "HIDDEN"][:p["hidden_tests"]]
+    return {"sample_slug": x["slug"], "title": x["title"], "statement_md": x["statement_md"], "starter_code": x["starter_code"], "reference_solution": x["reference_code"],
+            "tests": [{"visibility": t["visibility"], "name": t["name"], "input": t["input"]} for t in pub + hid]}
+
+
+# ------------------------------------------------------------------ approve
+
+class ApproveIn(BaseModel):
+    spec: dict
+    problems: list[dict] = Field(min_length=1, max_length=5)
+
+
+@router.post("/api/builder/approve")
+def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Publish every drafted problem (same validation as a template upload) and create the assessment.
+    All or nothing: if any problem fails validation nothing is saved."""
+    from .api import AssessmentIn, create_assessment
+    from .manage import publish_problem
+    spec = normalize_spec(body.spec)
+    if len(body.problems) != len(spec["problems"]):
+        raise DomainError(422, "bad_drafts", "Draft every problem in the plan before approving.")
+    vids, errors = [], []
+    if _mode() == "SCRIPTED":   # demo builder: the sample problems are already published; use them as they are
+        from sqlalchemy import select
+
+        from . import models as m
+        for d in body.problems:
+            cv = db.execute(select(m.ChallengeVersion).join(m.Challenge).where(m.Challenge.slug == str(d.get("sample_slug")), m.ChallengeVersion.status == "PUBLISHED")
+                            .order_by(m.ChallengeVersion.version.desc())).scalars().first()
+            if cv is None:
+                raise DomainError(422, "bad_drafts", "The demo builder can only use its sample problems. Regenerate the drafts.")
+            vids.append(cv.id)
+    for i, d in enumerate(body.problems if not vids else []):
+        for k in ("title", "statement_md", "starter_code", "reference_solution"):
+            if not isinstance(d.get(k), str) or not d[k].strip():
+                raise DomainError(422, "bad_drafts", f"Problem {i + 1} is missing its {k.replace('_', ' ')}.")
+        tests = [{"suite": "BUILD", "visibility": t["visibility"], "key": t["key"], "name": t["name"], "input": t["input"], "expected": None,
+                  "has_expected": False, "tags": [], "weight": 1.0} for t in _keyed(d.get("tests") or [])]   # outputs are recomputed here, never taken from the browser
+        prob = {"title": d["title"].strip()[:200], "description": d["statement_md"], "starter_code": d["starter_code"], "reference_solution": d["reference_solution"],
+                "difficulty": spec["problems"][i]["difficulty"], "time_limit_minutes": spec["minutes"]}
+        r = publish_problem(db, ctx, prob, tests, commit=False)
+        if not r["ok"]:
+            errors += [f"Problem {i + 1} ({prob['title']}): {e}" for e in (r.get("errors") or ["did not pass validation"])]
+        vids.append(r.get("challenge_version_id"))
+    if errors:
+        db.rollback()
+        return {"ok": False, "errors": errors[:20]}
+    a = create_assessment(AssessmentIn(title=spec["title"], challenge_version_id=vids[0], problem_version_ids=vids if len(vids) > 1 else None,
+                                       token_budget=15000, time_limit_s=spec["minutes"] * 60, warn_thresholds=[0.7, 0.9], pass_mark=spec["pass_mark"],
+                                       difficulty=spec["problems"][0]["difficulty"] if len({p["difficulty"] for p in spec["problems"]}) == 1 else "medium",
+                                       languages=spec["languages"], prompt_limit=spec["prompts"]), ctx, db)
+    return {"ok": True, "assessment_id": a["id"], "problems": len(vids)}

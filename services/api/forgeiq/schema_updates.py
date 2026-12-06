@@ -67,4 +67,12 @@ STATEMENTS = [
        tax DOUBLE PRECISION NOT NULL DEFAULT 0, total DOUBLE PRECISION NOT NULL DEFAULT 0, created_by VARCHAR(32) REFERENCES users(id),
        created_at TIMESTAMPTZ NOT NULL DEFAULT now(), issued_at TIMESTAMPTZ, due_at TIMESTAMPTZ, paid_at TIMESTAMPTZ, payment_ref VARCHAR(120))""",
     "CREATE INDEX IF NOT EXISTS ix_invoices_org_id ON invoices (org_id)",
+    # Multi-problem assessments
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS problem_version_ids JSONB",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS group_id VARCHAR(32)",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS problem_index INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS problem_count INTEGER NOT NULL DEFAULT 1",
+    "CREATE INDEX IF NOT EXISTS ix_sessions_group_id ON sessions (group_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_attempt_problem ON sessions (assessment_id, candidate_id, attempt, problem_index)",
+    "DROP INDEX IF EXISTS uq_sessions_assessment_candidate_attempt",
 ]
