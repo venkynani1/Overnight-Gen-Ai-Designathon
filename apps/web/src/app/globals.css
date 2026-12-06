@@ -141,3 +141,27 @@ select option { background: #0f1638; }
 }
 /* Operators must read exactly as typed (">=" is never drawn as one glyph): no ligatures in code. */
 code, pre, kbd, .font-mono, .monaco-editor { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+
+
+/* ---------- light workspace ----------
+   The candidate workspace uses the earlier light theme. Its classes are written for the dark system, so inside
+   .ws-light the neutral scale is mirrored (surfaces white, text ink) and light accent text is darkened for contrast. */
+.ws-light {
+  color-scheme: light;
+  --color-slate-50: #0a1029; --color-slate-100: #121a3d; --color-slate-200: #1d2650; --color-slate-300: #2e3868;
+  --color-slate-400: #4a5585; --color-slate-500: #66709f; --color-slate-600: #8f99cb; --color-slate-700: #c9d0ef;
+  --color-slate-800: #e2e6f7; --color-slate-900: #ffffff; --color-slate-950: #f4f6fc;
+}
+.ws-light *, .ws-light ::before, .ws-light ::after { border-color: var(--color-slate-800); }
+.ws-light .text-white:not([class*="bg-"]), .ws-light .hover\:text-white:hover:not([class*="bg-"]) { color: #0a1029; }
+.ws-light .text-lime { color: #586a00; }
+.ws-light .text-amber-100, .ws-light .text-amber-200 { color: #92400e; }
+.ws-light .text-amber-300, .ws-light .text-amber-300\/90 { color: #b45309; }
+.ws-light .text-teal-100, .ws-light .text-teal-300 { color: #1f3af5; }
+.ws-light .text-violet-100, .ws-light .text-violet-100\/90, .ws-light .text-violet-200 { color: #5b21b6; }
+.ws-light .text-violet-300 { color: #6d28d9; }
+.ws-light .text-sky-100 { color: #075985; }
+.ws-light .text-red-100, .ws-light .text-red-300 { color: #b91c1c; }
+.ws-light .text-\[\#ff8a99\] { color: #c8203a; }
+.ws-light .text-\[\#5ee6aa\] { color: #0b7d4c; }
+.ws-light .md code { color: #1f3af5; background: rgba(47, 73, 255, 0.08); }

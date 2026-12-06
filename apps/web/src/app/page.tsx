@@ -8,7 +8,8 @@ import { Logo } from "@/components/brand";
 import { FilamentField } from "@/components/filament-field";
 import { Scramble } from "@/components/scramble";
 import { ProductLoop } from "@/components/product-loop";
-import { ProblemGrid, ScoreBar, ScrollThread, StageTrack } from "@/components/story-visuals";
+import { ProblemGrid, ScoreBar, ScrollThread, StageTrack, Tilt3D } from "@/components/story-visuals";
+import { Filament3D } from "@/components/filament-3d";
 import { Reveal } from "@/components/ui";
 import { homeFor, loadMe } from "@/lib/api";
 
@@ -27,11 +28,12 @@ const CAPS = [
   [Building2, "Every company, its own HexaIQ", "Separate admins, candidates and results, a shared problem library and monthly invoices."],
 ] as const;
 
-type Chapter = { id?: string; eyebrow: string; title: string; body?: React.ReactNode; extra?: React.ReactNode; center?: boolean };
+type Chapter = { id?: string; eyebrow: string; title: string; body?: React.ReactNode; extra?: React.ReactNode; aside?: React.ReactNode; center?: boolean };
 const CHAPTERS: Chapter[] = [
   { id: "platform", eyebrow: "About the platform", title: "One sitting. Build with AI, then debug without it.",
     body: "The editor is read-only while they build: every rule has to reach the AI through their own prompts, and the code lands straight in the editor. Then the AI goes dark and they repair a bug by hand.",
-    extra: <ProductLoop className="mt-10 max-w-[620px]" /> },
+    extra: <Tilt3D className="mt-10 max-w-[620px]"><ProductLoop /></Tilt3D>,
+    aside: <Filament3D variant="weave" className="mx-auto mt-4 h-[300px] w-full max-w-[480px] sm:h-[380px] lg:mt-6 lg:h-[500px]" /> },
   { id: "problem", eyebrow: "The problem", title: "AI writes the code now. A résumé can't show who can direct it.",
     body: "Take-home tests reward whoever pastes best. Live coding ignores the tool everyone uses at work. Neither shows who can turn a vague requirement into working software with an AI, or who notices when it gets something wrong.",
     extra: <ProblemGrid /> },
@@ -57,7 +59,7 @@ export default function Home() {
   const storyRef = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: productRef, offset: ["start end", "end start"] });
   const rise = useTransform(scrollYProgress, [0, 0.5], [120, 0]);
-  const tilt = useTransform(scrollYProgress, [0, 0.5], [14, 0]);
+  const tilt = useTransform(scrollYProgress, [0, 0.5], [32, 0]);
   const scale = useTransform(scrollYProgress, [0, 0.5], [0.86, 1]);
   const glow = useTransform(scrollYProgress, [0.05, 0.4], [0, 1]);
   useEffect(() => { loadMe().then((m) => setMe({ role: m.user.role })).catch(() => {}); }, []);
@@ -116,7 +118,7 @@ export default function Home() {
           {CHAPTERS.map((c) => (
             <section key={c.title} id={c.id} className="scroll-mt-16 border-t border-white/[0.07] py-24 sm:py-32">
               <div className={clsx("mx-auto max-w-[1320px] px-5 sm:px-8", c.center ? "text-center" : "grid gap-8 lg:grid-cols-[1fr_1.4fr] lg:items-start")}>
-                <Reveal className={c.center ? "flex justify-center" : ""}><Eyebrow>{c.eyebrow}</Eyebrow></Reveal>
+                <Reveal className={c.center ? "flex justify-center" : ""}><Eyebrow>{c.eyebrow}</Eyebrow>{c.aside}</Reveal>
                 <Reveal delay={0.05}>
                   <H2 text={c.title} className={c.center ? "mx-auto max-w-[22ch]" : undefined} />
                   {c.body && <p className={clsx("mt-6 max-w-[52ch] text-[16px] leading-relaxed text-slate-400", c.center && "mx-auto")}>{c.body}</p>}
