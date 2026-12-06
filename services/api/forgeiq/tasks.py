@@ -290,59 +290,70 @@ def prepare_debug(session_id: str):
         author_rule = bool(recipes)
         db.expunge_all()
     seed = zlib.crc32(session_id.encode()) & 0x7FFFFFFF
-    chosen, attempts, infra, ai_tried = None, 0, None, False
+    chosen, attempts, infra = None, 0, None
+    tally = {"crashed": 0, "no_effect": 0, "ai_proposed": 0, "ai_error": None, "deterministic": 0}
+    deadline = time.monotonic() + DEBUG_SEARCH_BUDGET_S
+    best, best_rank = None, None
 
-    def try_ai():
-        # The AI proposes realistic defects in the candidate's code; only a proposal the tests confirm is used.
-        nonlocal attempts, ai_tried
-        ai_tried = True
+    def consider(op, recipe, mutated, fallback, base_ok):
+        """Run one candidate defect. Returns True when it is good enough to use at once; otherwise keeps the best
+        non-crashing defect seen so far. Validity is judged only on tests the candidate's own code passed."""
+        nonlocal attempts, best, best_rank, chosen
+        attempts += 1
+        res = run_suite(mutated, tests, lang)
+        scoped = [r for r in res if r["test"].key in base_ok]
+        v = validate_mutant(scoped)
+        summary = {r["test"].key: r["outcome"] for r in res}
+        if v["crashed"]:
+            tally["crashed"] += 1
+            return False
+        if not v["defect_fail"]:
+            tally["no_effect"] += 1
+            return False
+        if v["valid"]:
+            chosen = (op, recipe, mutated, fallback, summary, v)
+            return True
+        rank = mutant_rank(scoped, v)
+        if best_rank is None or rank < best_rank:
+            best, best_rank = (op, {**recipe, "rank": round(rank, 2)}, mutated, fallback, summary, v), rank
+        return False
+
+    def ai_candidates():
         from . import aibug
-        for summary, mutated in aibug.propose(session_id, source, lang, statement):
-            attempts += 1
-            res = run_suite(mutated, tests, lang)
-            v = validate_mutant(res)
-            if v["valid"]:
-                return ("ai_bug", {"operator": "ai_bug", "auto": True, "summary": summary}, mutated, "NONE",
-                        {r["test"].key: r["outcome"] for r in res}, v)
-        return None
+        report: dict = {}
+        out = aibug.propose(session_id, source, lang, statement, report=report)
+        tally["ai_proposed"] += len(out)
+        tally["ai_error"] = report.get("error")
+        return [("ai_bug", {"operator": "ai_bug", "auto": True, "summary": summary}, mutated) for summary, mutated in out]
+
     try:
         clean = run_suite(source, tests, lang)
-        clean_ok = all(r["outcome"] == "PASS" for r in clean)
         clean_summary = {r["test"].key: r["outcome"] for r in clean}
-        if clean_ok and not author_rule:
-            chosen = try_ai()   # the problem has no debug rule of its own: the AI plants the bug
-        for op, recipe, mutated, fallback in ([] if chosen else mutation.candidates(source, recipes, seed, lang)):
-            attempts += 1
-            if op == "cmp_swap" and not clean_ok:
-                continue  # baseline must pass the debug suite before its own source may be mutated
-            res = run_suite(mutated, tests, lang)
-            v = validate_mutant(res)
-            if v["valid"]:
-                chosen = (op, recipe, mutated, fallback, {r["test"].key: r["outcome"] for r in res}, v)
-                break
-        if chosen is None and clean_ok:
-            # The problem's own rule did not fit this candidate's code: look for one small defect in THEIR code that the
-            # problem's DEBUG tests confirm. Prefer a defect a public test reveals; otherwise accept one a hidden test reveals.
-            # A narrow defect a public test shows is used at once. Otherwise every option that fails at least one designated
-            # defect test is ranked: fewest failing tests first, with a penalty when no public test reveals it (the
-            # candidate then sees only a hidden-test failure) and a smaller one when it also breaks a regression test.
-            best, best_rank = None, None
-            for op, recipe, mutated in mutation.auto_candidates(source, seed, lang):
-                attempts += 1
-                res = run_suite(mutated, tests, lang)
-                v = validate_mutant(res)
-                summary = {r["test"].key: r["outcome"] for r in res}
-                if v["valid"]:
-                    chosen = (op, recipe, mutated, "NONE", summary, v)
+        base_ok = {r["test"].key for r in clean if r["outcome"] == "PASS"}
+        clean_ok = len(base_ok) == len(clean)
+        if base_ok:
+            # Order of preference: the problem author's own bug rule; then, for problems without one, a realistic defect
+            # proposed by the AI; then deterministic defects in the candidate's code; then the AI (if not asked yet).
+            # Every candidate is confirmed by real test runs; the first that meets the bar is used, otherwise the
+            # best-ranked non-crashing defect. Only when nothing at all applies is the session paused.
+            stages = []
+            if author_rule:
+                stages.append(lambda: [(op, r, mu, fb) for op, r, mu, fb in mutation.candidates(source, recipes, seed, lang)
+                                       if clean_ok or op != "cmp_swap"])
+            ai_first = not author_rule
+            if ai_first:
+                stages.append(lambda: [(op, r, mu, "NONE") for op, r, mu in ai_candidates()])
+            stages.append(lambda: [(op, r, mu, "NONE") for op, r, mu in mutation.auto_candidates(source, seed, lang)])
+            if not ai_first:
+                stages.append(lambda: [(op, r, mu, "NONE") for op, r, mu in ai_candidates()])
+            for stage in stages:
+                if chosen or time.monotonic() > deadline:
                     break
-                if not v["defect_fail"] or v["crashed"]:
-                    continue
-                failing = sum(1 for r in res if r["outcome"] != "PASS")
-                rank = failing + (2 if not v["public_failing"] else 0) + (1 if v["stable_broken"] else 0)
-                if best_rank is None or rank < best_rank:
-                    best, best_rank = (op, {**recipe, "rank": rank}, mutated, "NONE", summary, v), rank
-            if chosen is None and not ai_tried:
-                chosen = try_ai()
+                for op, recipe, mutated, fallback in stage():
+                    if op != "ai_bug":
+                        tally["deterministic"] += 1
+                    if consider(op, recipe, mutated, fallback, base_ok) or time.monotonic() > deadline:
+                        break
             chosen = chosen or best
     except RunnerUnavailable as e:
         infra = str(e)
@@ -353,8 +364,10 @@ def prepare_debug(session_id: str):
         if chosen is None:
             # Never penalise the candidate for a platform problem: interrupt for an explicit reviewed resume.
             sess.status, sess.debug_state = "INTERRUPTED", "UNAVAILABLE"
-            sess.interruption_note = ("Debug round could not be prepared: " + (f"runner unavailable ({infra})" if infra
-                                      else "no validated mutation or prepared variant was available") + f" at {m.now().isoformat()}")
+            sess.interruption_note = ("Debug round could not be prepared: " + (f"runner unavailable ({infra})" if infra else
+                                      f"no defect could be confirmed in this code ({attempts} tried: {tally['crashed']} crashed, "
+                                      f"{tally['no_effect']} changed no result; {tally['ai_proposed']} proposed by the AI"
+                                      + (f", AI error: {tally['ai_error']}" if tally['ai_error'] else "") + ")") + f" at {m.now().isoformat()}")
             emit(db, sess.id, "session.interrupted", {"reason": "debug_unavailable"})
             return
         op, recipe, mutated, fallback, mut_summary, v = chosen
@@ -378,15 +391,25 @@ def prepare_debug(session_id: str):
         integrity(db, sess.id, "stage_change", {"to": "DEBUG", "fallback": fallback})
 
 
+DEBUG_SEARCH_BUDGET_S = 150
+
+
+def mutant_rank(results: list[dict], v: dict) -> float:
+    """Lower is better: a defect a public test reveals, that breaks few tests and keeps regression tests passing."""
+    n = max(1, len(results))
+    failing = sum(1 for r in results if r["outcome"] != "PASS")
+    return (failing / n) * 10 + (4 if failing == n else 0) + (3 if not v["public_failing"] else 0) + (2 if v["stable_broken"] else 0)
+
+
 def validate_mutant(results: list[dict]) -> dict:
     """A mutant is valid when it runs, fails >=1 designated defect test and keeps every 'stable' regression test passing.
-    A suite without roles (BUILD tests reused for DEBUG) needs a failing PUBLIC test and at most half of the tests failing,
-    so the defect is narrow and findable."""
+    A suite without roles (BUILD tests reused for DEBUG) needs a failing PUBLIC test, no crash, and at least one test still
+    passing. On small suites a realistic bug breaks most tests, so that is the bar; narrower defects are still preferred."""
     if not any(set(r["test"].tags or []) & {"defect", "stable"} for r in results):
         failing = [r["test"].key for r in results if r["outcome"] == "FAIL"]
         crashed = [r["test"].key for r in results if r["outcome"] not in ("PASS", "FAIL")]
         public_failing = next((r["test"].key for r in results if r["test"].visibility == "PUBLIC" and r["outcome"] == "FAIL"), None)
-        return {"valid": public_failing is not None and not crashed and 0 < len(failing) <= max(1, len(results) // 2),
+        return {"valid": public_failing is not None and not crashed and 0 < len(failing) < len(results),
                 "defect_fail": failing, "stable_broken": [], "crashed": crashed, "public_failing": public_failing}
     defect_fail = [r["test"].key for r in results if "defect" in (r["test"].tags or []) and r["outcome"] == "FAIL"]
     stable_broken = [r["test"].key for r in results if "stable" in (r["test"].tags or []) and r["outcome"] != "PASS"]

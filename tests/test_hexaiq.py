@@ -204,3 +204,26 @@ def test_same_email_can_be_invited_again_for_a_new_attempt(admin):
     assert c2.join(third["join_token"]) == third["session_id"]
     mine = c2.get("/api/my/sessions").json()
     assert any(x["id"] == third["session_id"] and x["title"].endswith("Attempt 2") for x in mine)
+
+
+def test_small_problem_without_debug_setup_never_pauses_even_without_the_ai(admin, evaluator, monkeypatch):
+    """Regression: a 6-test problem where every realistic bug breaks most tests used to pause the session."""
+    from conftest import save, started
+    from forgeiq import aibug, providers
+    r, ref = _upload_without_debug_setup(admin)
+    slug = next(c for c in admin.get("/api/challenges").json() if c["title"] == "No Debug Setup Invoices")["slug"]
+    monkeypatch.setattr(aibug, "propose", lambda *a, **k: [])                  # AI unavailable
+    monkeypatch.setattr(providers, "REPLAY_SCRIPTS", {**dict.fromkeys(providers.REPLAY_SCRIPTS), slug: None})
+    _, cand, sid = started(admin, slug=slug)
+    save(cand, sid, ref)
+    assert run(cand, sid, "CHECK")["all_passed"]
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["stage"] == "DEBUG" and st["status"] == "ACTIVE", st
+    assert st["code"] != ref
+
+
+def test_everyday_slips_are_generated_for_python():
+    from forgeiq import mutation
+    code = 'def solve(p):\n    a, b = 0, 1\n    seq = []\n    for _ in range(p["n"] + 1):\n        seq.append(a)\n        a, b = b, a + b\n    return {"sum": sum(seq), "m": max(seq) if seq and p["n"] else 0}\n'
+    kinds = {r.get("kind") for _, r, _ in mutation.auto_candidates(code, 1)}
+    assert {"initial_value", "plus_minus", "drops_last", "min_max", "and_or"} <= kinds

@@ -48,7 +48,7 @@ def _acceptable(source: str, code: str) -> bool:
     return not any(re.search(r"(#|//|/\*).*\b(bug|defect|wrong|error|fix)\b", l, re.I) for l in added)
 
 
-def propose(session_id: str, source: str, language: str, statement: str) -> list[tuple[str, str]]:
+def propose(session_id: str, source: str, language: str, statement: str, report: dict | None = None) -> list[tuple[str, str]]:
     """Ask the session's live provider for candidate bugs. Returns [(summary, mutated_code)]; [] when no live model is
     available (replay and test sessions) or the call fails, in which case the caller uses its deterministic options."""
     from . import ledger
@@ -57,11 +57,14 @@ def propose(session_id: str, source: str, language: str, statement: str) -> list
     from .languages import LABELS
     with session_scope() as db:
         sess = db.get(m.Session, session_id)
+        report = report if report is not None else {}
         if sess is None or sess.provider not in ("anthropic", "aicredits"):
+            report["error"] = "no live AI provider for this session"
             return []
         model = evaluator_model(sess)
         provider = get_provider(sess.provider, model)
         if not provider.validate_configuration().get("ready"):
+            report["error"] = "AI provider not configured"
             return []
         user = (f"<problem>\n{statement.strip()}\n</problem>\n\n<language>{LABELS.get(language, language)}</language>\n\n"
                 f"<working_solution>\n{source}\n</working_solution>\n\nReturn the JSON object now.")
@@ -78,6 +81,7 @@ def propose(session_id: str, source: str, language: str, statement: str) -> list
                     final = e
         except Exception as e:
             req.state, req.error = "PENDING_RECONCILIATION", f"{type(e).__name__}: {str(e)[:250]}"
+            report["error"] = req.error[:160]
             return []
         if final is None:
             req.state, req.error = "PENDING_RECONCILIATION", "stream ended without final usage"
@@ -89,7 +93,10 @@ def propose(session_id: str, source: str, language: str, statement: str) -> list
     try:
         bugs = json.loads(mm.group(0)).get("bugs", []) if mm else []
     except ValueError:
+        report["error"] = "AI reply was not valid JSON"
         return []
+    if not bugs:
+        report["error"] = "AI proposed no bugs"
     out = []
     for b in bugs[:3]:
         code = b.get("code") if isinstance(b, dict) else None

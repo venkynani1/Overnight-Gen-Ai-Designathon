@@ -156,6 +156,45 @@ SWAP = {"LtE": "Lt", "Lt": "LtE", "GtE": "Gt", "Gt": "GtE", "Eq": "NotEq", "NotE
 AUTO_MAX = 16
 
 
+def _py_value_auto(source: str, tree) -> list[tuple[str, dict, str]]:
+    """Everyday slips beyond comparisons: a starting value off by one (0 -> 1), + and - swapped, `and`/`or` swapped,
+    min/max swapped, an aggregate that drops its last element. Each is one small edit at one site."""
+    raw, offs, out = source.encode(), _offsets(source), []
+    span = lambda n: (offs[n.lineno - 1] + n.col_offset, offs[n.end_lineno - 1] + n.end_col_offset)
+    def add(kind, node, new):
+        s, e = span(node)
+        out.append(("value_slip", {"operator": "value_slip", "auto": True, "kind": kind, "line": node.lineno, "byte_span": [s, e]},
+                    (raw[:s] + new.encode() + raw[e:]).decode()))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and node.lineno == node.end_lineno:
+            vals = node.value.elts if isinstance(node.value, ast.Tuple) else [node.value]
+            for v in vals:   # initial values: `total = 0` -> `total = 1`, `a, b = 0, 1` -> `a, b = 1, 1`
+                if isinstance(v, ast.Constant) and type(v.value) is int and abs(v.value) <= 2:
+                    add("initial_value", v, str(v.value + 1))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)) and node.lineno == node.end_lineno:
+            if not (isinstance(node.right, ast.Constant) and node.right.value == 1):   # +-1 is covered by off-by-one
+                ls, le = span(node.left)
+                rs, _ = span(node.right)
+                s, e = span(node)
+                mid = raw[le:rs].decode().replace("+", "\0").replace("-", "+").replace("\0", "-")
+                out.append(("value_slip", {"operator": "value_slip", "auto": True, "kind": "plus_minus", "line": node.lineno, "byte_span": [s, e]},
+                            (raw[:le] + mid.encode() + raw[rs:]).decode()))
+        elif isinstance(node, ast.BoolOp) and node.lineno == node.end_lineno:
+            s, e = span(node)
+            text = raw[s:e].decode()
+            frm, to = (" and ", " or ") if isinstance(node.op, ast.And) else (" or ", " and ")
+            if text.count(frm) == 1:
+                add("and_or", node, text.replace(frm, to))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("min", "max"):
+            add("min_max", node.func, "max" if node.func.id == "min" else "min")
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("sum", "len") and len(node.args) == 1
+              and isinstance(node.args[0], (ast.Name, ast.Attribute, ast.Subscript))):
+            a0 = node.args[0]
+            s, e = span(a0)
+            add("drops_last", a0, raw[s:e].decode() + "[:-1]")
+    return out[:24]
+
+
 def _py_auto(source: str) -> list[tuple[str, dict, str]]:
     try:
         tree = ast.parse(source)
@@ -181,7 +220,7 @@ def _py_auto(source: str) -> list[tuple[str, dict, str]]:
             except SyntaxError:
                 continue
             out.append(("cmp_swap", {"operator": "cmp_swap", "auto": True, "from": frm, "to": to, "site_index": idx, "byte_span": [s, e]}, mutated))
-    for c in _py_key_auto(source, tree) + _order_auto(source, "python"):
+    for c in _py_key_auto(source, tree) + _order_auto(source, "python") + _py_value_auto(source, tree):
         try:
             ast.parse(c[2])
         except SyntaxError:

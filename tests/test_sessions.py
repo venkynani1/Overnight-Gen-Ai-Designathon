@@ -99,7 +99,11 @@ NO_CMP = '''def solve(payload):
 '''
 
 
-def test_unmutatable_solution_goes_to_technical_review_not_a_different_exercise(admin, evaluator):
+def test_unmutatable_solution_goes_to_technical_review_not_a_different_exercise(admin, evaluator, monkeypatch):
+    from forgeiq import aibug, mutation
+    monkeypatch.setattr(mutation, "auto_candidates", lambda *a, **k: [])   # nothing at all applies to this code
+    monkeypatch.setattr(mutation, "candidates", lambda *a, **k: [])
+    monkeypatch.setattr(aibug, "propose", lambda *a, **k: [])
     _, cand, sid = started(admin)
     save(cand, sid, NO_CMP)
     assert run(cand, sid, "CHECK")["all_passed"]
