@@ -26,14 +26,14 @@ export default function InvoicePage() {
       </div>
       <article className="mx-auto max-w-3xl bg-white p-10 shadow-sm print:shadow-none" aria-label={`Invoice ${i.number}`}>
         <header className="flex items-start justify-between border-b border-slate-200 pb-6">
-          <div><Logo size="sm" /><div className="mt-2 text-sm text-slate-600">{i.issuer.name}<br />{i.issuer.note}</div></div>
+          <div><Logo size="sm" /><div className="mt-2 text-sm text-slate-500">{i.issuer.name}<br />{i.issuer.note}</div></div>
           <div className="text-right"><div className="text-2xl font-bold tracking-tight text-navy">{i.status === "DRAFT" ? "DRAFT INVOICE" : "TAX INVOICE"}</div>
             <div className="mt-1 font-mono text-sm">{i.number}</div><div className="mt-1"><Badge tone={INVOICE_TONE[i.status]}>{i.status}</Badge></div></div>
         </header>
         <section className="grid grid-cols-2 gap-6 py-6 text-sm">
           <div><div className="text-[13px] font-medium text-slate-400">Bill to</div>
             <div className="mt-1 font-semibold">{i.bill_to.name}</div>{i.bill_to.contact_name && <div>{i.bill_to.contact_name}</div>}{i.bill_to.contact_email && <div>{i.bill_to.contact_email}</div>}
-            {i.bill_to.address && <div className="whitespace-pre-line text-slate-600">{i.bill_to.address}</div>}{i.bill_to.gstin && <div className="mt-1">GSTIN: {i.bill_to.gstin}</div>}</div>
+            {i.bill_to.address && <div className="whitespace-pre-line text-slate-500">{i.bill_to.address}</div>}{i.bill_to.gstin && <div className="mt-1">GSTIN: {i.bill_to.gstin}</div>}</div>
           <div className="text-right"><dl className="inline-grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-left">
             <dt className="text-slate-500">Billing period</dt><dd className="font-medium">{i.period}</dd>
             <dt className="text-slate-500">Issued</dt><dd>{d(i.issued_at)}</dd><dt className="text-slate-500">Due</dt><dd>{d(i.due_at)}</dd>
@@ -43,11 +43,11 @@ export default function InvoicePage() {
           <tbody>{i.lines.map((l: any, n: number) => (
             <tr key={n} className="border-b border-slate-100"><td className="p-2">{l.description}</td><td className="p-2 text-right tabular-nums">{l.quantity}</td><td className="p-2 text-right tabular-nums">{inr(l.unit_price)}</td><td className="p-2 text-right tabular-nums">{inr(l.amount)}</td></tr>))}</tbody></table>
         <div className="ml-auto mt-4 w-72 text-sm">
-          <div className="flex justify-between py-1"><span className="text-slate-600">Subtotal</span><span className="tabular-nums">{inr(i.subtotal)}</span></div>
-          <div className="flex justify-between py-1"><span className="text-slate-600">GST ({i.tax_pct}%)</span><span className="tabular-nums">{inr(i.tax)}</span></div>
+          <div className="flex justify-between py-1"><span className="text-slate-500">Subtotal</span><span className="tabular-nums">{inr(i.subtotal)}</span></div>
+          <div className="flex justify-between py-1"><span className="text-slate-500">GST ({i.tax_pct}%)</span><span className="tabular-nums">{inr(i.tax)}</span></div>
           <div className="flex justify-between border-t border-slate-300 py-2 text-base font-bold text-navy"><span>Total due</span><span className="tabular-nums">{inr(i.total)}</span></div>
         </div>
-        <section className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-600">
+        <section className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-500">
           <div className="font-semibold text-slate-700">Usage summary for {u.month}</div>
           <p className="mt-1">{u.attempts} candidate attempts started by {u.candidates} people across {(u.by_assessment || []).length} assessments; {u.completed} completed. Metered AI usage: {(u.tokens || 0).toLocaleString("en-IN")} tokens ({inr(u.ai_cost)}).</p>
           {(u.by_assessment || []).length > 0 && <table className="mt-2 w-full"><tbody>{u.by_assessment.map((a: any) => (

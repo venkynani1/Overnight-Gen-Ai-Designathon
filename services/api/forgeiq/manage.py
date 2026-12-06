@@ -60,6 +60,102 @@ class AssessmentPatch(BaseModel):
     invite_valid_hours: int | None = Field(default=None, ge=1, le=24 * 60)
     languages: list[str] | None = Field(default=None, min_length=1, max_length=8)
     model_id: str | None = Field(default=None, max_length=100)
+    scoring: "ScoringIn | None" = None
+    problem_version_ids: list[str] | None = Field(default=None, min_length=1, max_length=5)
+
+
+class ScoringIn(BaseModel):
+    """Points for each part of the score (must add up to 100) and, optionally, the wording of the four prompt-quality
+    dimensions the evaluator applies. Blank wording keeps the problem's own rubric."""
+    weights: dict[str, float] | None = None
+    anchors: dict[str, str] | None = None
+
+
+AssessmentPatch.model_rebuild()
+
+
+def clean_scoring(sc: "ScoringIn | dict | None") -> dict | None:
+    from .scoring import MAX, PQ_DIMS
+    if sc is None:
+        return None
+    d = sc if isinstance(sc, dict) else sc.model_dump()
+    out: dict = {}
+    if d.get("weights"):
+        w = d["weights"]
+        if set(w) - set(MAX):
+            raise DomainError(422, "bad_weights", f"Unknown score parts: {', '.join(sorted(set(w) - set(MAX)))}.")
+        full = {k: float(w.get(k, v)) for k, v in MAX.items()}
+        if any(v < 0 or v > 100 for v in full.values()):
+            raise DomainError(422, "bad_weights", "Each part must be between 0 and 100 points.")
+        if abs(sum(full.values()) - 100) > 0.01:
+            raise DomainError(422, "bad_weights", f"The four parts must add up to 100 points (they add up to {sum(full.values()):g}).")
+        if full != {k: float(v) for k, v in MAX.items()}:
+            out["weights"] = full
+    if d.get("anchors"):
+        dims = {k for k, _ in PQ_DIMS}
+        if set(d["anchors"]) - dims:
+            raise DomainError(422, "bad_rubric", "Unknown prompt-quality dimension.")
+        a = {k: str(v).strip()[:600] for k, v in d["anchors"].items() if str(v or "").strip()}
+        if a:
+            out["anchors"] = a
+    return out or None
+
+
+def scoring_view(a: m.Assessment, db) -> dict:
+    """What the admin sees: the effective weights and, per dimension, the wording in force and the problem's own."""
+    from .scoring import MAX, PQ_DIMS, weights_of
+    cv = db.get(m.ChallengeVersion, a.challenge_version_id)
+    own = (cv.rubric or {}).get("anchors") or {}
+    over = (a.scoring or {}).get("anchors") or {}
+    return {"weights": weights_of(a.scoring), "default_weights": MAX,
+            "anchors": [{"key": k, "label": lab, "problem": own.get(k, ""), "override": over.get(k, "")} for k, lab in PQ_DIMS]}
+
+
+def change_problems(db, ctx: Ctx, a: m.Assessment, pv_ids: list[str]) -> dict:
+    """Replace the assessment's problems. Attempts that have not started are moved to the new problems; an attempt in
+    progress or finished keeps the problems it started with."""
+    from . import languages as langs
+    from .api import _usable_cv
+    from .providers import REPLAY_SCRIPTS
+    pv = list(dict.fromkeys(pv_ids))
+    cvs = [_usable_cv(db, ctx, v) for v in pv]
+    if any(c.status != "PUBLISHED" for c in cvs):
+        raise DomainError(409, "not_published", "Only published problems can be used.")
+    if a.mode in ("REPLAY", "TEST") and any(c.challenge.slug not in REPLAY_SCRIPTS for c in cvs):
+        raise DomainError(409, "no_replay_script", "This assessment uses the scripted demo assistant, which only has answers for its sample problems.")
+    allowed = set.intersection(*[set(langs.supported(c.challenge.slug)) for c in cvs])
+    keep = [l for l in (a.languages or ["python"]) if l in allowed]
+    if not keep:
+        raise DomainError(422, "bad_language", f"These problems support: {', '.join(sorted(allowed))}. Choose one of those languages.")
+    a.languages = keep
+    a.challenge_version_id = cvs[0].id
+    a.problem_version_ids = [c.id for c in cvs] if len(cvs) > 1 else None
+    import secrets as _s
+    attempts: dict[tuple, list[m.Session]] = {}
+    for s in db.execute(select(m.Session).where(m.Session.assessment_id == a.id)).scalars():
+        attempts.setdefault((s.candidate_id, s.attempt), []).append(s)
+    moved = 0
+    for group in attempts.values():
+        if any(s.status != "READY" or s.started_at for s in group):
+            continue                                   # started: keeps its problems
+        group.sort(key=lambda s: s.problem_index)
+        first = group[0]
+        for extra in group[len(cvs):]:
+            db.delete(extra)
+        db.flush()
+        gid = (first.group_id or _s.token_hex(16)) if len(cvs) > 1 else None
+        for i, cv in enumerate(cvs):
+            s = group[i] if i < len(group) else None
+            if s is None:
+                s = m.Session(assessment_id=a.id, candidate_id=first.candidate_id, mode=first.mode, provider=first.provider,
+                              model_id=first.model_id, token_budget=first.token_budget, warn_thresholds=first.warn_thresholds,
+                              time_limit_s=first.time_limit_s, proctoring=first.proctoring, prompt_limit=first.prompt_limit,
+                              token_target=first.token_target, attempt=first.attempt, scoring=first.scoring)
+                db.add(s)
+            s.challenge_version_id, s.problem_index, s.problem_count, s.group_id = cv.id, i, len(cvs), gid
+            s.language = keep[0] if getattr(s, "language", None) not in keep else s.language
+        moved += 1
+    return {"moved_attempts": moved}
 
 
 @router.patch("/api/assessments/{aid}")
@@ -100,12 +196,21 @@ def edit_assessment(aid: str, body: AssessmentPatch, ctx: Ctx = Depends(role("AD
         if a.provider != "aicredits" or d["model_id"] not in SELECTABLE_MODELS:
             raise DomainError(422, "bad_model", "Choose one of the listed models (live AI assessments only).")
         a.model_id = d["model_id"]
+    if "scoring" in d:
+        a.scoring = clean_scoring(body.scoring)
+    moved = None
+    if d.get("problem_version_ids"):
+        cur = list(a.problem_version_ids or [a.challenge_version_id])
+        if list(dict.fromkeys(d["problem_version_ids"])) != cur:
+            moved = change_problems(db, ctx, a, d["problem_version_ids"])["moved_attempts"]
+    db.flush()
     pending = db.execute(select(m.Session).where(m.Session.assessment_id == a.id, m.Session.status == "READY")).scalars().all()
     for s in pending:
         s.time_limit_s, s.prompt_limit, s.token_target, s.proctoring = a.time_limit_s, a.prompt_limit, a.token_target, a.proctoring or {}
-        s.model_id = a.model_id
+        s.model_id, s.scoring = a.model_id, a.scoring
     db.commit()
-    return {"id": a.id, "updated_waiting_candidates": len(pending)}
+    return {"id": a.id, "updated_waiting_candidates": len({(s.candidate_id, s.attempt) for s in pending}), "moved_attempts": moved,
+            "scoring": scoring_view(a, db)}
 
 
 # ------------------------------------------------------------------ problem template (Excel)
@@ -378,10 +483,13 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
     a = _own(db, ctx, aid)
     cv = db.get(m.ChallengeVersion, a.challenge_version_id)
     sessions = db.execute(select(m.Session).where(m.Session.assessment_id == a.id).order_by(m.Session.created_at)).scalars().all()
+    from .scoring import weights_of
+    W = weights_of(a.scoring)
+    g = lambda x: f"{x:g}"
     pq_labels = [lbl for _, lbl in PQ_DIMS]
     pi_labels = [lbl for _, lbl, _ in PI_CRITERIA]
-    head = (["Candidate", "Email", "Attempt", "Status", "Submitted (UTC)"] + [f"Prompt Quality: {x} (10)" for x in pq_labels] + ["Prompt Quality total (40)"]
-            + [f"Prompt Improvement: {lbl} ({mx})" for _, lbl, mx in PI_CRITERIA] + ["Prompt Improvement total (10)", "Test Cases (30)", "Debug Test Cases (20)",
+    head = (["Candidate", "Email", "Attempt", "Status", "Submitted (UTC)"] + [f"Prompt Quality: {x} ({g(W['PROMPT_QUALITY'] / 4)})" for x in pq_labels] + [f"Prompt Quality total ({g(W['PROMPT_QUALITY'])})"]
+            + [f"Prompt Improvement: {lbl} ({g(mx * W['PROMPT_IMPROVEMENT'] / 10)})" for _, lbl, mx in PI_CRITERIA] + [f"Prompt Improvement total ({g(W['PROMPT_IMPROVEMENT'])})", f"Test Cases ({g(W['TEST_CASES'])})", f"Debug Test Cases ({g(W['DEBUG_TEST_CASES'])})",
                "Total (100)", f"Result (pass mark {a.pass_mark:g})", "Score status", "Prompts used", "Tokens used",
                "Estimated AI cost (INR)", "Score per 1,000 tokens", "Score per prompt"])
     ws_rows = []
@@ -415,13 +523,13 @@ def score_sheet(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db))
     info = wb.create_sheet("Rubric")
     info.append(["Item", "Description"])
     for r in [["Assessment", a.title], ["Problem", f"{cv.challenge.title} (version {cv.version})"], ["Generated (UTC)", utcnow().isoformat(timespec="minutes")],
-              ["Total", "Prompt Quality 40 + Prompt Improvement 10 + Test Cases 30 + Debug Test Cases 20 = 100."],
-              ["Prompt Quality (40)", "Four dimensions scored 0-10 each: " + "; ".join(pq_labels) + "."],
-              ["Prompt Improvement (10)", "; ".join(f"{lbl} 0-{mx}" for _, lbl, mx in PI_CRITERIA) + "."],
+              ["Total", f"Prompt Quality {g(W['PROMPT_QUALITY'])} + Prompt Improvement {g(W['PROMPT_IMPROVEMENT'])} + Test Cases {g(W['TEST_CASES'])} + Debug Test Cases {g(W['DEBUG_TEST_CASES'])} = 100."],
+              [f"Prompt Quality ({g(W['PROMPT_QUALITY'])})", "Four dimensions, equal share each: " + "; ".join(f"{d['label']}: {d['override'] or d['problem']}" for d in scoring_view(a, db)["anchors"])],
+              [f"Prompt Improvement ({g(W['PROMPT_IMPROVEMENT'])})", "; ".join(f"{lbl} 0-{g(mx * W['PROMPT_IMPROVEMENT'] / 10)}" for _, lbl, mx in PI_CRITERIA) + "."],
               ["AI-usage efficiency", "Tokens used, estimated AI cost, score per 1,000 tokens and score per prompt compare each solution with the AI it consumed. "
                                       "They are advisory and never change the 100-point score."],
-              ["Test Cases (30)", "30 x passed / total official BUILD tests (public and hidden). Frozen when BUILD is submitted and passes."],
-              ["Debug Test Cases (20)", "20 x passed / total official DEBUG tests after the platform injects one bug and the candidate repairs it by hand."],
+              [f"Test Cases ({g(W['TEST_CASES'])})", f"{g(W['TEST_CASES'])} x passed / total official BUILD tests (public and hidden). Frozen when BUILD is submitted and passes."],
+              [f"Debug Test Cases ({g(W['DEBUG_TEST_CASES'])})", f"{g(W['DEBUG_TEST_CASES'])} x passed / total official DEBUG tests after the platform injects one bug and the candidate repairs it by hand."],
               ["Score status", "'Review Required' means prompt marks were produced automatically and have not been confirmed by an administrator yet."],
               ["Not scored", "Prompt count, tokens and cost are reported separately and never change the score."]]:
         info.append(r)

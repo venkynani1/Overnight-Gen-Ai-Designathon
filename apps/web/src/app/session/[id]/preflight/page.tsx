@@ -79,17 +79,17 @@ export default function Preflight() {
   return (
     <div className="app-canvas relative min-h-full">
     <div className="hex-lattice lattice-fade pointer-events-none absolute inset-0 opacity-[0.07]" aria-hidden />
-    <motion.div className="relative mx-auto max-w-5xl px-4 py-10 sm:px-6" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}>
+    <motion.main id="main" className="relative mx-auto max-w-5xl px-4 py-10 sm:px-6" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}>
       <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/70 px-3 py-1 text-xs text-slate-300"><span className="h-1.5 w-1.5 rounded-full bg-lime" style={{ animation: "signal 1.4s infinite" }} />Before you start</div>
       <div className="mb-2 flex flex-wrap items-center gap-3"><h1 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white sm:text-4xl">{s.title}</h1><ModeBadge mode={s.mode} /></div>
       <p className="mb-7 max-w-3xl text-[15px] text-slate-400">{g ? g.problems.map((x: any) => x.title).join(", ") : s.challenge.title} · {s.languages.length > 1 ? `${s.languages.length} languages` : langLabel(s.languages[0])}. Read this before you start: the timer begins when you press Start.</p>
 
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {KEY.map((x) => (
-          <div key={x.k} className="edge-lit relative overflow-hidden rounded-[14px] border border-teal-400/25 bg-[linear-gradient(160deg,rgba(47,73,255,0.18),rgba(15,22,56,0.9)_70%)] px-4 py-4">
-            <dd className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] tabular-nums text-white">{x.v}</dd>
-            <dt className="mt-1 text-sm font-medium text-teal-200">{x.k}</dt>
-            <div className="text-xs text-slate-400">{x.note}</div>
+          <div key={x.k} className="edge-lit relative flex flex-col overflow-hidden rounded-[14px] border border-teal-400/25 bg-[linear-gradient(160deg,rgba(47,73,255,0.18),rgba(15,22,56,0.9)_70%)] px-4 py-4">
+            <dt className="order-2 mt-1 text-sm font-medium text-teal-200">{x.k}</dt>
+            <dd className="order-1 font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] tabular-nums text-white">{x.v}</dd>
+            <dd className="order-3 text-xs text-slate-400">{x.note}</dd>
           </div>
         ))}
       </dl>
@@ -159,9 +159,9 @@ export default function Preflight() {
       )}
       {s.deadline_to_start && <p className="mt-3 text-sm text-slate-400">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
-      <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them.</label>
+      <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them. <span className="font-normal text-slate-400">How your prompts, code{s.proctoring?.enabled ? ", camera stills" : ""} and results are used is explained in the <a className="underline underline-offset-2" href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></span></label>
       <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
-    </motion.div>
+    </motion.main>
     </div>
   );
 }

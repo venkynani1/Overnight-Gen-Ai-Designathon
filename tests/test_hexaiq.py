@@ -323,3 +323,121 @@ def test_ai_builder_live_path_publishes_new_problems_through_validation(admin, m
     assert a.get("ok"), a
     row = next(x for x in admin.get("/api/assessments").json() if x["id"] == a["assessment_id"])
     assert row["challenge"] == "Late Fee Counter" and row["problems"] == ["Late Fee Counter"]
+
+
+def test_problems_can_be_changed_after_creation_for_candidates_who_have_not_started(admin):
+    p1, p2, p3 = _vid(admin, "payment-settlement"), _vid(admin, "inventory-ledger"), _vid(admin, "api-usage-log")
+    aid = _launch(admin, "payment-settlement")
+    started, sid1 = _join(admin, aid, "edit-probs-started@example.com")
+    started.post(f"/api/sessions/{sid1}/start")
+    waiting, sid2 = _join(admin, aid, "edit-probs-waiting@example.com")
+    r = admin.patch(f"/api/assessments/{aid}", {"problem_version_ids": [p2, p1, p3]})
+    assert r.status_code == 200 and r.json()["moved_attempts"] == 1, r.text
+    a = next(x for x in admin.get("/api/assessments").json() if x["id"] == aid)
+    assert a["problem_version_ids"] == [p2, p1, p3] and a["challenge_version_id"] == p2
+    # the waiting candidate's invitation now opens the new first problem, with three problems in the sitting
+    mine = waiting.get("/api/my/sessions").json()
+    assert mine[0]["id"] == sid2 and mine[0]["problem_count"] == 3
+    st = waiting.post(f"/api/sessions/{sid2}/start").json()
+    assert st["challenge"]["slug"] == "inventory-ledger" and [p["status"] for p in st["group"]["problems"]] == ["ACTIVE"] * 3
+    # the candidate already in progress keeps the single problem they started with
+    st1 = started.get(f"/api/sessions/{sid1}").json()
+    assert st1["challenge"]["slug"] == "payment-settlement" and not st1.get("group")
+    # back to one problem: extra sessions of a not-started attempt are removed
+    _, sid3 = _join(admin, aid, "edit-probs-later@example.com")
+    assert admin.patch(f"/api/assessments/{aid}", {"problem_version_ids": [p3]}).json()["moved_attempts"] == 1
+    assert next(x for x in admin.get("/api/assessments").json() if x["id"] == aid)["problem_version_ids"] == [p3]
+    assert admin.patch(f"/api/assessments/{aid}", {"problem_version_ids": ["nope"]}).status_code == 404
+
+
+def test_scoring_weights_and_rubric_wording_are_editable_and_apply_to_new_attempts(admin):
+    from conftest import REFINE, VAGUE
+    aid = _launch(admin, "payment-settlement", scoring={"weights": {"PROMPT_QUALITY": 30, "PROMPT_IMPROVEMENT": 10, "TEST_CASES": 40, "DEBUG_TEST_CASES": 20}})
+    a = next(x for x in admin.get("/api/assessments").json() if x["id"] == aid)
+    assert a["scoring"]["weights"]["TEST_CASES"] == 40 and len(a["scoring"]["anchors"]) == 4 and a["scoring"]["anchors"][0]["problem"]
+    bad = admin.patch(f"/api/assessments/{aid}", {"scoring": {"weights": {"PROMPT_QUALITY": 50, "PROMPT_IMPROVEMENT": 10, "TEST_CASES": 30, "DEBUG_TEST_CASES": 20}}})
+    assert bad.status_code == 422 and "add up to 100" in bad.json()["error"]["message"]
+    r = admin.patch(f"/api/assessments/{aid}", {"scoring": {"weights": {"PROMPT_QUALITY": 20, "PROMPT_IMPROVEMENT": 10, "TEST_CASES": 50, "DEBUG_TEST_CASES": 20},
+                                                           "anchors": {"verification_awareness": "Names a concrete public test or expected value to check against."}}})
+    assert r.status_code == 200, r.text
+    sc = r.json()["scoring"]
+    assert sc["weights"]["TEST_CASES"] == 50 and next(x for x in sc["anchors"] if x["key"] == "verification_awareness")["override"].startswith("Names a concrete")
+    cand, sid = _join(admin, aid, "weights@example.com")
+    cand.post(f"/api/sessions/{sid}/start")
+    ask(cand, sid, VAGUE)
+    apply_last(cand, sid)
+    ask(cand, sid, REFINE)
+    apply_last(cand, sid)
+    assert run(cand, sid, "CHECK")["all_passed"]
+    cand.post(f"/api/sessions/{sid}/submit", {})
+    card = admin.get(f"/api/review/sessions/{sid}").json()["scorecard"]
+    by = {k: (v["points"], v["max"]) for k, v in card["components"].items()}
+    assert abs(by["TEST_CASES"][1] - 50) < 0.01 and abs(by["TEST_CASES"][0] - 50) < 0.01      # all BUILD tests passed: full 50
+    assert abs(by["PROMPT_QUALITY"][1] - 20) < 0.01 and abs(sum(v[1] for v in by.values()) - 100) < 0.01
+    # back to the default split
+    assert admin.patch(f"/api/assessments/{aid}", {"scoring": {"weights": {"PROMPT_QUALITY": 40, "PROMPT_IMPROVEMENT": 10, "TEST_CASES": 30, "DEBUG_TEST_CASES": 20}}}).json()["scoring"]["weights"]["PROMPT_QUALITY"] == 40
+
+
+def test_problem_name_difficulty_and_draft_rubric_wording_are_editable(admin):
+    c = admin.post("/api/challenges", {"slug": "editable-labels", "title": "Editable labels", "difficulty": "easy"}).json()
+    r = admin.patch(f"/api/challenges/{c['id']}", {"title": "Renamed problem", "difficulty": "hard"})
+    assert r.status_code == 200 and r.json()["title"] == "Renamed problem"
+    ch = next(x for x in admin.get("/api/challenges").json() if x["id"] == c["id"])
+    assert (ch["title"], ch["difficulty"]) == ("Renamed problem", "hard")
+    cv = admin.get(f"/api/challenge-versions/{c['version_id']}").json()
+    body = {"statement_md": cv["statement_md"], "starter_code": cv["starter_code"], "time_limit_s": cv["time_limit_s"], "token_budget": cv["token_budget"],
+            "warn_thresholds": cv["warn_thresholds"], "tests": [], "reference_code": "", "bug_recipes": [],
+            "rubric_anchors": {"task_output_clarity": "States solve(payload) and the exact output keys."}}
+    out = admin.put(f"/api/challenge-versions/{c['version_id']}", body)
+    assert out.status_code == 200, out.text
+    assert out.json()["rubric"]["anchors"]["task_output_clarity"] == "States solve(payload) and the exact output keys."
+    assert admin.patch("/api/challenges/does-not-exist", {"title": "Mine now"}).status_code == 404
+
+
+def test_invitation_emails_carry_an_unsubscribe_link_and_respect_it(admin, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from forgeiq import mailer
+    sent = []
+    monkeypatch.setattr(mailer, "provider_status", lambda: {"ready": True, "provider": "resend"})
+    def fake_send(inv, rendered):
+        sent.append(rendered)
+        inv.status = "SENT"
+    monkeypatch.setattr(mailer, "send", fake_send)
+    aid = _launch(admin, "payment-settlement")
+    r = admin.post(f"/api/assessments/{aid}/candidates", {"candidates": [{"email": "optout@example.com", "name": "Opt Out"}], "send_email": True}).json()
+    assert r["sessions"][0]["email_status"] == "SENT" and sent
+    link = sent[-1]["unsubscribe"]
+    assert link and link in sent[-1]["text"] and "Unsubscribe from assessment invitations" in sent[-1]["html"]
+    q = {k: v[0] for k, v in parse_qs(urlparse(link).query).items()}
+    assert Api().post("/api/email/opt-out", {"e": q["e"], "t": "0" * 32}).status_code == 422          # forged token refused
+    out = Api().post("/api/email/opt-out", q)
+    assert out.status_code == 200 and out.json()["unsubscribed"] and "@example.com" in out.json()["email"]
+    n = len(sent)
+    aid2 = _launch(admin, "payment-settlement")
+    r = admin.post(f"/api/assessments/{aid2}/candidates", {"candidates": [{"email": "OptOut@example.com"}], "send_email": True}).json()
+    assert len(sent) == n and r["sessions"][0]["email_status"] == "NOT_SENT" and "unsubscribed" in r["sessions"][0]["email_error"]
+    assert r["sessions"][0]["join_token"]                                    # the link itself still exists for the admin to share
+    assert Api().post("/api/email/opt-out", {**q, "subscribe": True}).json()["unsubscribed"] is False
+
+
+def test_retention_deletes_old_proctoring_images_only(admin):
+    from datetime import timedelta
+    from forgeiq import models as m
+    from forgeiq import privacy
+    from forgeiq.db import session_scope
+    from forgeiq.service import utcnow
+    aid = _launch(admin, "payment-settlement")
+    cand, sid = _join(admin, aid, "retention@example.com")
+    cand.post(f"/api/sessions/{sid}/start")
+    with session_scope() as db:
+        s = db.get(m.Session, sid)
+        s.identity_photo = "data:image/jpeg;base64,AAAA"
+        s.submitted_at = utcnow() - timedelta(days=200)
+        db.add(m.ProctorSnapshot(session_id=sid, kind="periodic", image="data:image/jpeg;base64,BBBB"))
+    with session_scope() as db:
+        out = privacy.purge(db)
+    assert out["identity_photos_deleted"] >= 1 and out["camera_stills_deleted"] >= 1
+    with session_scope() as db:
+        s = db.get(m.Session, sid)
+        assert s.identity_photo is None and s.submitted_at is not None
+        assert db.query(m.ProctorSnapshot).filter_by(session_id=sid).count() == 0

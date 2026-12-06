@@ -88,10 +88,10 @@ export function ProductLoop({ className, compact }: { className?: string; compac
         {!compact && (
           <div className="relative flex flex-col p-3 pb-12 font-sans text-[12px]">
             <div className="mb-2 flex items-center gap-1.5 text-[11px] text-slate-400">
-              <Bot className={clsx("h-3.5 w-3.5", aiOn ? "text-lime" : "text-slate-600")} />{aiOn ? "Assistant" : "Assistant off"}
-              {!aiOn && <Lock className="ml-auto h-3 w-3 text-slate-600" />}
+              <Bot className={clsx("h-3.5 w-3.5", aiOn ? "text-lime" : "text-slate-500")} />{aiOn ? "Assistant" : "Assistant off"}
+              {!aiOn && <Lock className="ml-auto h-3 w-3 text-slate-500" />}
             </div>
-            <div className={clsx("rounded-lg border p-2.5 leading-[1.5] transition-opacity duration-500", aiOn ? "border-slate-700 bg-slate-900/80 text-slate-200" : "border-slate-800 bg-slate-950/60 text-slate-600")}>
+            <div className={clsx("rounded-lg border p-2.5 leading-[1.5] transition-opacity duration-500", aiOn ? "border-slate-700 bg-slate-900/80 text-slate-200" : "border-slate-800 bg-slate-950/60 text-slate-500")}>
               {typed}{phase === "type" && <span className="ml-px inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-lime" />}
             </div>
             <AnimatePresence>

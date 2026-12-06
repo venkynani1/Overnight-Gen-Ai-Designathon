@@ -56,7 +56,7 @@ export function ProblemGrid() {
             return (
               <div key={c} className={clsx("grid place-items-center p-3", c === "HexaIQ" && "bg-[#5b6cff]/[0.07]")}>
                 <motion.span initial={{ opacity: 0, scale: 0.4 }} animate={seen ? { opacity: 1, scale: 1 } : {}} transition={{ delay: 0.15 + ri * 0.16 + ci * 0.07, type: "spring", stiffness: 380, damping: 20 }}
-                  className={clsx("grid h-6 w-6 place-items-center rounded-full", m === "y" ? (c === "HexaIQ" ? "bg-[#d7f12c] text-[#05060e]" : "bg-white/10 text-slate-200") : m === "n" ? "text-slate-600" : "text-slate-500")}>
+                  className={clsx("grid h-6 w-6 place-items-center rounded-full", m === "y" ? (c === "HexaIQ" ? "bg-[#d7f12c] text-[#05060e]" : "bg-white/10 text-slate-200") : m === "n" ? "text-slate-500" : "text-slate-500")}>
                   <Icon className="h-3.5 w-3.5" strokeWidth={2.5} aria-label={m === "y" ? "yes" : m === "n" ? "no" : "partly"} />
                 </motion.span>
               </div>);

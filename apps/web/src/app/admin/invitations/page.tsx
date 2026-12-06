@@ -71,7 +71,7 @@ function Invite({ aid }: { aid: string }) {
           <Field label="Or paste candidates" hint="One per line: name, email"><textarea className={inputCls} rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Priya Sharma, priya@example.com"} /></Field>
           {people.length > 0 && (
             <div className="max-h-56 overflow-auto rounded-md border border-slate-800"><table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500"><th className="px-2 py-1.5">Name</th><th>Email</th><th /></tr></thead>
-              <tbody>{people.map((p, i) => <tr key={i} className="border-b border-slate-900"><td className="px-2 py-1">{p.name || <span className="text-slate-600">(from email)</span>}</td><td>{p.email || "—"}</td><td className="pr-2 text-right">{EMAIL_RE.test(p.email) ? <Badge tone="teal">ok</Badge> : <Badge tone="red">invalid email</Badge>}</td></tr>)}</tbody></table></div>)}
+              <tbody>{people.map((p, i) => <tr key={i} className="border-b border-slate-900"><td className="px-2 py-1">{p.name || <span className="text-slate-500">(from email)</span>}</td><td>{p.email || "—"}</td><td className="pr-2 text-right">{EMAIL_RE.test(p.email) ? <Badge tone="teal">ok</Badge> : <Badge tone="red">invalid email</Badge>}</td></tr>)}</tbody></table></div>)}
           {bad.length > 0 && <p className="text-xs text-red-300">{bad.length} row(s) will be skipped because the email is not valid.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Complete by (deadline)" hint="Optional. Shown in the email."><input className={inputCls} type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></Field>
@@ -100,7 +100,7 @@ function Invite({ aid }: { aid: string }) {
       <Card className="p-5">
         <h2 className="mb-3 text-base font-semibold">Invited candidates ({inv.data?.invitations?.length ?? 0})</h2>
         {!inv.data ? <Spinner /> : inv.data.invitations.length === 0 ? <p className="text-sm text-slate-500">Nobody invited yet.</p> : (
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Candidate</th><th>Email</th><th>Status</th><th /></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Candidate</th><th>Email</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{inv.data.invitations.map((i: any) => (
               <tr key={i.id} className="border-b border-slate-900"><td className="py-2"><div className="font-medium">{i.name}</div><div className="text-xs text-slate-500">{i.email}</div></td>
                 <td><Badge tone={EMAIL_TONE[i.email_status]}>{EMAIL_LABEL[i.email_status]}</Badge>{i.sent_at && <div className="text-xs text-slate-500">{when(i.sent_at)}</div>}{i.error && <div className="max-w-xs text-xs text-red-300">{i.error}</div>}</td>

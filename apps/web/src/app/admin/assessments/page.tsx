@@ -10,9 +10,15 @@ import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner
 
 const PROMPT_PRESETS = [40, 45, 50];
 const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" };
-const BLANK = { id: "", title: "", vid: "", more: [] as string[], difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], model: "", live: true, proctor: PROCTOR0 };
+const W0 = { PROMPT_QUALITY: 40, PROMPT_IMPROVEMENT: 10, TEST_CASES: 30, DEBUG_TEST_CASES: 20 };
+const PARTS: [keyof typeof W0, string, string][] = [["PROMPT_QUALITY", "Prompt quality", "How clearly the task, rules and edge cases reach the AI (four equal dimensions)"],
+  ["PROMPT_IMPROVEMENT", "Prompt improvement", "Using test failures to ask better (3 · 3 · 2 · 2 split)"], ["TEST_CASES", "Build tests", "Share of official BUILD tests passed, public and hidden"],
+  ["DEBUG_TEST_CASES", "Debug tests", "Share of official DEBUG tests passed after the manual repair"]];
+const DIMS: [string, string][] = [["task_output_clarity", "Task and output clarity"], ["constraints_edge_cases", "Constraints and edge cases"], ["appropriate_guidance", "Appropriate guidance"], ["verification_awareness", "Verification awareness"]];
+const BLANK = { id: "", title: "", vid: "", more: [] as string[], difficulty: "medium", skills: "", minutes: 45, pass: 60, prompts: 50, target: "60000", langs: ["python"] as string[], model: "", live: true, proctor: PROCTOR0,
+  weights: { ...W0 }, anchors: {} as Record<string, string>, problemAnchors: {} as Record<string, string>, deadline: "", inviteHours: 72, started: 0 };
+const toLocal = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript", java: "Java", cpp: "C++", c: "C", csharp: "C#", go: "Go" };
-const RUBRIC = [["Prompt Quality", 40, "Task and output clarity · constraints and edge cases · appropriate guidance · verification awareness (10 each)"], ["Prompt Improvement", 10, "Identifies the failure (3) · addresses the cause (3) · focused change (2) · verification check (2)"], ["Test Cases", 30, "Share of official BUILD tests passed, public and hidden"], ["Debug Test Cases", 20, "Share of official DEBUG tests passed after the manual repair"]] as const;
 type Form = typeof BLANK;
 
 const Toggle = ({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => (
@@ -33,8 +39,14 @@ export default function Assessments() {
   const ch = useQuery({ queryKey: ["challenges"], queryFn: () => api<any[]>("/challenges") });
   const as = useQuery({ queryKey: ["assessments"], queryFn: () => api<any[]>("/assessments") });
   const mq = useQuery({ queryKey: ["ai-models"], queryFn: () => api<any>("/admin/models") });
-  const problems = (ch.data || []).map((c) => ({ c, v: [...c.versions].filter((v: any) => v.status === "PUBLISHED").sort((a: any, b: any) => b.version - a.version)[0] })).filter((x) => x.v);
-  const [f, setF] = useState<Form | null>(null);
+  const latest = (ch.data || []).map((c) => ({ c, v: [...c.versions].filter((v: any) => v.status === "PUBLISHED").sort((a: any, b: any) => b.version - a.version)[0] })).filter((x) => x.v);
+  const [f, setF0] = useState<Form | null>(null);
+  // Editing: a problem the assessment still uses at an older version stays choosable next to its newest version.
+  const older = (f ? [f.vid, ...f.more] : []).filter((id) => id && !latest.some((p) => p.v.id === id)).map((id) => {
+    for (const c of ch.data || []) { const v = c.versions.find((x: any) => x.id === id); if (v) return { c, v, old: true }; } return null; }).filter(Boolean) as { c: any; v: any; old?: boolean }[];
+  const problems: { c: any; v: any; old?: boolean }[] = [...latest, ...older];
+  const label = (p: { c: any; v: any; old?: boolean }) => `${p.c.title} — ${p.c.difficulty}${p.old ? ` (version ${p.v.version}, a newer version exists)` : ""}`;
+  const setF = setF0;
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false); const [toast, setToast] = useState<string | null>(null);
   const [upload, setUpload] = useState<any>(null); const [uploading, setUploading] = useState(false);
   const [showArchived, setShowArchived] = useState(false); const [confirmDel, setConfirmDel] = useState<any>(null);
@@ -46,20 +58,25 @@ export default function Assessments() {
   const langs1 = (vid: string) => (problems.find((p) => p.v.id === vid)?.c.languages as string[]) || ["python"];
   // Several problems: only languages every chosen problem supports.
   const langsFor = (vid: string, more: string[] = f?.more || []) => [vid, ...more].map(langs1).reduce((a, b) => a.filter((x) => b.includes(x)));
-  const openNew = () => { setErr(null); setUpload(null); const vid = problems[0]?.v.id || ""; setF({ ...BLANK, vid, langs: langsFor(vid, []) }); };
+  const openNew = () => { setErr(null); setUpload(null); const vid = latest[0]?.v.id || ""; setF({ ...BLANK, weights: { ...W0 }, anchors: {}, vid, langs: langsFor(vid, []) }); };
   const openEdit = (a: any) => {
     setErr(null); setUpload(null);
     setF({ id: a.id, title: a.title, vid: a.challenge_version_id, more: (a.problem_version_ids || []).slice(1), difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
-      pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], model: a.provider === "aicredits" ? a.model : "", live: a.provider === "aicredits", proctor: { ...PROCTOR0, ...(a.proctoring || {}) } });
+      pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], model: a.provider === "aicredits" ? a.model : "", live: a.provider === "aicredits", proctor: { ...PROCTOR0, ...(a.proctoring || {}) },
+      weights: { ...W0, ...(a.scoring?.weights || {}) }, anchors: Object.fromEntries((a.scoring?.anchors || []).map((x: any) => [x.key, x.override || ""])),
+      problemAnchors: Object.fromEntries((a.scoring?.anchors || []).map((x: any) => [x.key, x.problem || ""])), deadline: toLocal(a.deadline_at), inviteHours: a.invite_valid_hours || 72, started: a.started || 0 });
   };
   const save = async () => {
     if (!f) return;
     setBusy(true); setErr(null);
     const common = { title: f.title, difficulty: f.difficulty, skill_tags: f.skills.split(",").map((x) => x.trim()).filter(Boolean), time_limit_s: f.minutes * 60,
-      pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor, languages: f.langs, ...(f.live && f.model ? { model_id: f.model } : {}) };
+      pass_mark: f.pass, prompt_limit: f.prompts, proctoring: f.proctor, languages: f.langs, ...(f.live && f.model ? { model_id: f.model } : {}),
+      scoring: { weights: f.weights, anchors: f.anchors }, invite_valid_hours: f.inviteHours };
+    const deadline = f.deadline ? new Date(f.deadline).toISOString() : "";
     try {
-      if (f.id) { const r = await api(`/assessments/${f.id}`, { method: "PATCH", body: { ...common, token_target: f.target ? +f.target : 0 } }); note(`Saved. ${r.updated_waiting_candidates} invited candidate(s) who have not started get the new settings.`); }
-      else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, ...(f.more.length ? { problem_version_ids: [f.vid, ...f.more] } : {}), token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null } }); note("Assessment created. Invite candidates from the Invitations section."); }
+      if (f.id) { const r = await api(`/assessments/${f.id}`, { method: "PATCH", body: { ...common, token_target: f.target ? +f.target : 0, deadline_at: deadline, problem_version_ids: [f.vid, ...f.more] } });
+        note(`Saved. ${r.updated_waiting_candidates} invited candidate(s) who have not started get the new settings${r.moved_attempts ? " and problems" : ""}. Candidates already in progress keep what they started with.`); }
+      else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, ...(f.more.length ? { problem_version_ids: [f.vid, ...f.more] } : {}), token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null, ...(deadline ? { deadline_at: deadline } : {}) } }); note("Assessment created. Invite candidates from the Invitations section."); }
       setF(null); refresh();
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -111,16 +128,17 @@ export default function Assessments() {
           <div className="space-y-5">
             <section>
               <H>Problem</H>
-              {f.id ? <p className="text-sm">{[f.vid, ...f.more].map((v) => problems.find((p) => p.v.id === v)?.c.title || "—").join(", ")} <span className="text-xs text-slate-500">(problems cannot change after creation; duplicate the assessment to use others)</span></p> : (<>
+              {f.id && f.started > 0 && <p className="mb-2 rounded bg-amber-500/10 p-2 text-xs text-amber-200">{f.started} candidate(s) have already started; they keep the problems they started with. Changes apply to everyone else.</p>}
+              {(<>
                 <Field label={f.more.length ? "Problem 1" : "Choose a problem"}><select className={inputCls} value={f.vid} onChange={(e) => set({ vid: e.target.value, langs: langsFor(e.target.value) })}>
-                  {problems.map(({ c, v }) => <option key={v.id} value={v.id}>{c.title} — {c.difficulty}</option>)}</select></Field>
+                  {problems.filter((p) => p.v.id === f.vid || !p.old).map((p) => <option key={p.v.id} value={p.v.id}>{label(p)}</option>)}</select></Field>
                 {f.more.map((vid, i) => (
                   <div key={i} className="mt-2 flex items-end gap-2">
                     <div className="flex-1"><Field label={`Problem ${i + 2}`}><select className={inputCls} value={vid} onChange={(e) => { const more = f.more.map((x, j) => (j === i ? e.target.value : x)); set({ more, langs: langsFor(f.vid, more) }); }}>
-                      {problems.filter(({ v }) => v.id === vid || (v.id !== f.vid && !f.more.includes(v.id))).map(({ c, v }) => <option key={v.id} value={v.id}>{c.title} — {c.difficulty}</option>)}</select></Field></div>
+                      {problems.filter((p) => p.v.id === vid || (!p.old && p.v.id !== f.vid && !f.more.includes(p.v.id))).map((p) => <option key={p.v.id} value={p.v.id}>{label(p)}</option>)}</select></Field></div>
                     <Button size="sm" variant="ghost" title="Remove problem" onClick={() => { const more = f.more.filter((_, j) => j !== i); set({ more, langs: langsFor(f.vid, more) }); }}><Trash2 className="h-3.5 w-3.5" aria-label="Remove problem" /></Button>
                   </div>))}
-                {f.more.length < 4 && problems.length > f.more.length + 1 && <Button size="sm" className="mt-2" onClick={() => { const next = problems.find(({ v }) => v.id !== f.vid && !f.more.includes(v.id)); if (next) { const more = [...f.more, next.v.id]; set({ more, langs: langsFor(f.vid, more) }); } }}><Plus className="h-3.5 w-3.5" aria-hidden />Add another problem</Button>}
+                {f.more.length < 4 && latest.length > f.more.length + 1 && <Button size="sm" className="mt-2" onClick={() => { const next = latest.find(({ v }) => v.id !== f.vid && !f.more.includes(v.id)); if (next) { const more = [...f.more, next.v.id]; set({ more, langs: langsFor(f.vid, more) }); } }}><Plus className="h-3.5 w-3.5" aria-hidden />Add another problem</Button>}
                 {f.more.length > 0 && <p className="mt-2 rounded bg-teal-500/10 p-2 text-xs text-teal-200">Candidates build all {f.more.length + 1} problems with the AI in one sitting, then one debug round plants a bug in each solution that passed. The prompt allowance applies per problem; the duration covers everything.</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-slate-400">Or add your own:</span>
@@ -156,9 +174,26 @@ export default function Assessments() {
                   className={clsx("rounded-md border px-3 py-1.5 text-sm", f.prompts === n ? "border-teal-700 bg-teal-500/10 font-medium" : "border-slate-700")}>{n}</button>)}
                   <input aria-label="Custom prompt allowance" className={inputCls + " w-20"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></div></Field>
               <Field label="Advisory token target (optional)" hint="Guidance only — never blocks or changes marks"><input className={inputCls} type="number" min={0} step={1000} value={f.target} onChange={(e) => set({ target: e.target.value })} placeholder="e.g. 60000" /></Field>
-              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 sm:col-span-2">
-                <div className="mb-1.5 text-[13px] font-medium text-slate-400">Scoring rubric (out of 100, set by the designathon brief)</div>
-                <ul className="space-y-1 text-xs text-slate-400">{RUBRIC.map(([t, n, d]) => <li key={t}><span className="font-semibold text-slate-50">{t} · {n}</span> — {d}</li>)}</ul></div>
+              <Field label="Complete by (optional)" hint="After this time invitations stop working. Leave empty for no deadline."><input className={inputCls} type="datetime-local" value={f.deadline} onChange={(e) => set({ deadline: e.target.value })} /></Field>
+              <Field label="Invitation links valid for (hours)"><input className={inputCls} type="number" min={1} max={1440} value={f.inviteHours} onChange={(e) => set({ inviteHours: Math.max(1, Math.min(1440, +e.target.value || 1)) })} /></Field>
+            </section>
+            <section>
+              <H>Scoring rubric</H>
+              {(() => { const sum = Object.values(f.weights).reduce((a, b) => a + (+b || 0), 0); return (<>
+                <p className="mb-2 text-xs text-slate-500">Points for each part of the 100-point score. Applies to candidates who have not started yet.</p>
+                <div className="grid gap-2 sm:grid-cols-2">{PARTS.map(([k, name, what]) => (
+                  <label key={k} className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                    <input aria-label={`${name} points`} className={inputCls + " w-20 text-center"} type="number" min={0} max={100} value={f.weights[k]} onChange={(e) => set({ weights: { ...f.weights, [k]: Math.max(0, Math.min(100, +e.target.value || 0)) } })} />
+                    <span className="min-w-0"><span className="block text-sm font-medium text-slate-200">{name}</span><span className="block text-xs text-slate-500">{what}</span></span></label>))}</div>
+                <div className="mt-2 flex items-center justify-between text-xs"><span className={sum === 100 ? "text-slate-400" : "font-medium text-red-300"}>Total: {sum} of 100{sum !== 100 ? " — the four parts must add up to 100" : ""}</span>
+                  <button type="button" className="text-teal-200 underline" onClick={() => set({ weights: { ...W0 } })}>Reset to 40 / 10 / 30 / 20</button></div>
+                <details className="mt-3 rounded-lg border border-slate-800 p-3">
+                  <summary className="cursor-pointer text-sm font-medium text-slate-300">Prompt-quality rubric wording</summary>
+                  <p className="mt-1 text-xs text-slate-500">What the evaluator looks for in each dimension. Leave a box empty to keep the problem&apos;s own wording.</p>
+                  <div className="mt-2 space-y-2">{DIMS.map(([k, lbl]) => (
+                    <Field key={k} label={lbl}><textarea className={inputCls} rows={2} maxLength={600} value={f.anchors[k] || ""} placeholder={f.problemAnchors[k] || "The problem's own wording"} onChange={(e) => set({ anchors: { ...f.anchors, [k]: e.target.value } })} /></Field>))}</div>
+                </details>
+              </>); })()}
             </section>
             <section>
               <H>Proctoring</H>
@@ -169,14 +204,14 @@ export default function Assessments() {
                 <Toggle disabled={!f.proctor.enabled} label="Camera on (not recorded)" checked={f.proctor.webcam} onChange={(v) => set({ proctor: { ...f.proctor, webcam: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Microphone on (not recorded)" checked={f.proctor.microphone} onChange={(v) => set({ proctor: { ...f.proctor, microphone: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Identity photo at start" checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v } })} />
-                <div className="flex items-center gap-2 text-sm"><span>Warnings allowed</span><input className={inputCls + " w-16"} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} />
-                  <select className={inputCls + " w-auto"} disabled={!f.proctor.enabled} value={f.proctor.policy} onChange={(e) => set({ proctor: { ...f.proctor, policy: e.target.value } })}><option value="flag">then flag</option><option value="auto_submit">then submit</option></select></div>
+                <div className="flex items-center gap-2 text-sm"><span>Warnings allowed</span><input aria-label="Warnings allowed" className={inputCls + " w-16"} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} />
+                  <select aria-label="What happens after the last warning" className={inputCls + " w-auto"} disabled={!f.proctor.enabled} value={f.proctor.policy} onChange={(e) => set({ proctor: { ...f.proctor, policy: e.target.value } })}><option value="flag">then flag</option><option value="auto_submit">then submit</option></select></div>
               </div>
             </section>
             {err && <Alert tone="error">{err}</Alert>}
             <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-4">
-              <span className="text-xs text-slate-500">{f.id ? "Changes apply to candidates who have not started yet." : "Next: invite candidates from the Invitations section."}</span>
-              <div className="flex gap-2"><Button onClick={() => setF(null)}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.title.trim() || f.title.trim().length < 3 || (!f.id && !f.vid)} reason="Enter a name and choose a problem" onClick={save}>{f.id ? "Save changes" : "Create assessment"}</Button></div>
+              <span className="text-xs text-slate-500">{f.id ? "Changes apply to candidates who have not started yet; those in progress keep their conditions." : "Next: invite candidates from the Invitations section."}</span>
+              <div className="flex gap-2"><Button onClick={() => setF(null)}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.title.trim() || f.title.trim().length < 3 || !f.vid || Object.values(f.weights).reduce((a, b) => a + (+b || 0), 0) !== 100} reason="Enter a name, choose a problem and make the score parts add up to 100" onClick={save}>{f.id ? "Save changes" : "Create assessment"}</Button></div>
             </div>
           </div>
         )}

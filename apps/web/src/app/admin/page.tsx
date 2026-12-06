@@ -10,7 +10,7 @@ import { Alert, Card, Spinner, Stagger, Stat, rise } from "@/components/ui";
 
 const Ready = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string }) => (
   <li className="flex items-start gap-3 py-2 text-sm">
-    <span className="relative mt-1.5 flex h-2 w-2 shrink-0" aria-label={ok ? "Ready" : "Not ready"}>
+    <span className="relative mt-1.5 flex h-2 w-2 shrink-0" role="img" aria-label={ok ? "Ready" : "Not ready"}>
       {ok && <span className="absolute inset-0 rounded-full bg-[#3ddc97] opacity-60" style={{ animation: "signal 2s ease-in-out infinite" }} />}
       <span className={clsx("relative h-2 w-2 rounded-full", ok ? "bg-[#3ddc97]" : "bg-danger")} />
     </span>

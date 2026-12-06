@@ -1,5 +1,8 @@
 "use client";
 import Editor, { loader } from "@monaco-editor/react";
+
+// The editor's files are served by HexaIQ (copied at build time), never fetched from a public CDN.
+loader.config({ paths: { vs: "/monaco/vs" } });
 import { useEffect, useRef, useState } from "react";
 
 const NIGHT = {

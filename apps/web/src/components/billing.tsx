@@ -76,7 +76,7 @@ function PlanPreview({ plan }: { plan: Plan }) {
 export function BillBreakdown({ estimate, title = "Estimated bill" }: { estimate: any; title?: string }) {
   return (
     <Card className="p-4">
-      <h3 className="mb-2 text-sm font-semibold text-slate-50">{title}</h3>
+      <h2 className="mb-2 text-sm font-semibold text-slate-50">{title}</h2>
       <table className="w-full text-sm"><tbody>
         {estimate.lines.map((l: any, i: number) => (
           <tr key={i} className="border-b border-slate-900"><td className="py-1.5 pr-2">{l.description}</td>

@@ -22,7 +22,7 @@
   --color-slate-200: #c5ccee;
   --color-slate-300: #a9b1dd;
   --color-slate-400: #8f99cb;
-  --color-slate-500: #7680b5;
+  --color-slate-500: #8790c2;
   --color-slate-600: #4a5585;
   --color-slate-700: #283265;
   --color-slate-800: #19214d;
@@ -149,7 +149,7 @@ code, pre, kbd, .font-mono, .monaco-editor { font-variant-ligatures: none; font-
 .ws-light {
   color-scheme: light;
   --color-slate-50: #0a1029; --color-slate-100: #121a3d; --color-slate-200: #1d2650; --color-slate-300: #2e3868;
-  --color-slate-400: #4a5585; --color-slate-500: #66709f; --color-slate-600: #8f99cb; --color-slate-700: #c9d0ef;
+  --color-slate-400: #4a5585; --color-slate-500: #59638f; --color-slate-600: #6b759f; --color-slate-700: #c9d0ef;
   --color-slate-800: #e2e6f7; --color-slate-900: #ffffff; --color-slate-950: #f4f6fc;
 }
 .ws-light *, .ws-light ::before, .ws-light ::after { border-color: var(--color-slate-800); }

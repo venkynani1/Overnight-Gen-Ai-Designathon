@@ -8,6 +8,8 @@ import { Suspense, useEffect, useState } from "react";
 import { api, ApiError, homeFor, setCsrf } from "@/lib/api";
 import { Logo } from "@/components/brand";
 import { ProductLoop } from "@/components/product-loop";
+import { LegalLinks } from "@/components/legal/legal-page";
+import { BUSINESS } from "@/lib/business";
 import { Alert, Button, Field, inputCls } from "@/components/ui";
 
 function Login() {
@@ -46,9 +48,9 @@ function Login() {
           <h1 className="max-w-[16ch] font-[family-name:var(--font-display)] text-[44px] font-semibold leading-[1.02] tracking-[-0.03em] text-white">Hire people who build with AI <span className="text-slate-500">and can fix what it breaks.</span></h1>
           <ProductLoop className="mt-10 max-w-[620px]" />
         </div>
-        <p className="relative text-xs text-slate-600">© Hexaware Technologies · Mavericks Gen AI Designathon · Team GSVS</p>
+        <div className="relative flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400"><span>{BUSINESS.operator}</span><LegalLinks /></div>
       </aside>
-      <main className="relative flex items-center justify-center px-6 py-12">
+      <main id="main" className="relative flex items-center justify-center px-6 py-12">
         <motion.div className="w-full max-w-sm" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}>
           <Link href="/" className="mb-10 inline-block lg:hidden"><Logo light /></Link>
           {invited && !staff ? (
@@ -57,7 +59,7 @@ function Login() {
               <h2 className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-[-0.02em] text-white">You&apos;re invited to an assessment</h2>
               <p className="mt-3 text-sm leading-relaxed text-slate-400">No account or password is needed. This link is personal and works once. Press the button to read your instructions; the timer does not start yet.</p>
               {err && <Alert tone="error" className="mt-4">{err}</Alert>}
-              <form onSubmit={join} className="mt-7"><Button variant="primary" size="lg" type="submit" busy={busy === "join"} className="w-full">Join assessment</Button></form>
+              <form onSubmit={join} className="mt-7"><Button variant="primary" size="lg" type="submit" busy={busy === "join"} className="w-full">Join assessment</Button><p className="mt-3 text-center text-xs leading-relaxed text-slate-400">By continuing you agree to the <Link className="text-slate-200 underline underline-offset-2" href="/terms">terms of service</Link> and confirm you have read the <Link className="text-slate-200 underline underline-offset-2" href="/privacy">privacy policy</Link>.</p></form>
               <button type="button" className="mt-6 text-xs text-slate-500 underline decoration-slate-700 underline-offset-4 hover:text-slate-300" onClick={() => setStaff(true)}>Administrator? Sign in instead</button>
             </div>
           ) : (
@@ -75,13 +77,13 @@ function Login() {
                 <form onSubmit={login} className="mt-6 space-y-4">
                   <Field label="Email"><input className={inputCls + " h-11"} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" placeholder="you@hexaware.com" /></Field>
                   <Field label="Password"><input className={inputCls + " h-11"} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></Field>
-                  <Button variant="primary" size="lg" type="submit" busy={busy === "login"} className="w-full">Sign in</Button>
+                  <Button variant="primary" size="lg" type="submit" busy={busy === "login"} className="w-full">Sign in</Button><p className="mt-3 text-center text-xs leading-relaxed text-slate-400">By continuing you agree to the <Link className="text-slate-200 underline underline-offset-2" href="/terms">terms of service</Link> and confirm you have read the <Link className="text-slate-200 underline underline-offset-2" href="/privacy">privacy policy</Link>.</p>
                   <p className="text-center text-sm"><Link href="/forgot-password" className="text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white">Forgot password?</Link></p>
                 </form>
               ) : (
                 <form onSubmit={join} className="mt-6 space-y-4">
                   <Field label="Join code" hint="Single use; it opens your own session only."><input className={inputCls + " h-11 font-mono tracking-wider"} value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" /></Field>
-                  <Button variant="primary" size="lg" type="submit" busy={busy === "join"} className="w-full">Join</Button>
+                  <Button variant="primary" size="lg" type="submit" busy={busy === "join"} className="w-full">Join</Button><p className="mt-3 text-center text-xs leading-relaxed text-slate-400">By continuing you agree to the <Link className="text-slate-200 underline underline-offset-2" href="/terms">terms of service</Link> and confirm you have read the <Link className="text-slate-200 underline underline-offset-2" href="/privacy">privacy policy</Link>.</p>
                 </form>
               )}
             </div>

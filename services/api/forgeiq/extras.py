@@ -52,6 +52,17 @@ def enforce_proctoring(db, sid: str, event_type: str) -> dict:
 
 # ------------------------------------------------------------------ candidates & invitations
 
+OPTED_OUT = "This person unsubscribed from assessment invitation emails, so nothing was sent. Copy the link and share it another way if they still want to take part."
+
+
+def send_invitation(db, inv: m.Invitation, template, values: dict) -> None:
+    """Invitation emails carry an unsubscribe link; an address that unsubscribed is never emailed again."""
+    if mailer.opted_out(db, inv.email):
+        inv.status, inv.error = "NOT_SENT", OPTED_OUT
+        return
+    mailer.send(inv, mailer.render(template, {**values, "unsubscribe_link": mailer.optout_link(inv.email)}))
+
+
 def _values(asm: m.Assessment, name: str, link: str) -> dict:
     return {"candidate_name": name or "Candidate", "assessment_name": asm.title, "assessment_duration": f"{round(asm.time_limit_s / 60)} minutes",
             "assessment_link": link, "assessment_deadline": asm.deadline_at.strftime("%d %b %Y, %H:%M UTC") if asm.deadline_at else "no fixed deadline"}
@@ -84,7 +95,7 @@ def new_attempt(db, asm: m.Assessment, candidate_id: str, attempt: int) -> m.Ses
         s = m.Session(assessment_id=asm.id, candidate_id=candidate_id, challenge_version_id=vid, mode=asm.mode,
                       provider=asm.provider, model_id=asm.model_id, token_budget=asm.token_budget, warn_thresholds=asm.warn_thresholds,
                       time_limit_s=asm.time_limit_s, proctoring=asm.proctoring or {}, prompt_limit=asm.prompt_limit, token_target=asm.token_target,
-                      attempt=attempt, group_id=group, problem_index=i, problem_count=len(pv))
+                      attempt=attempt, group_id=group, problem_index=i, problem_count=len(pv), scoring=asm.scoring)
         db.add(s)
         db.flush()
         first = first or s
@@ -125,7 +136,7 @@ def add_candidates(db, ctx: Ctx, asm: m.Assessment, people: list[dict], send_ema
             inv = m.Invitation(session_id=s.id, assessment_id=asm.id, email=email, candidate_name=u.display_name, status="NOT_SENT")
             db.add(inv)
         if send_email:
-            mailer.send(inv, mailer.render(template, _values(asm, u.display_name, url)))
+            send_invitation(db, inv, template, _values(asm, u.display_name, url))
         db.flush()
         links.append({"email": email, "session_id": s.id, "join_token": tok, "join_url": url, "email_status": inv.status, "email_error": inv.error,
                       "attempt": s.attempt, "reused_unfinished_attempt": reused})
@@ -192,7 +203,7 @@ def resend(iid: str, body: ResendIn, ctx: Ctx = Depends(role("ADMIN")), db=Depen
         jt.used_at = utcnow()
     tok = auth.new_join_token(db, sess.id, hours=a.invite_valid_hours)
     url = f"{get_settings().public_url}/login?join={tok}"
-    mailer.send(inv, mailer.render(_template(db, ctx, body.template_id), _values(a, inv.candidate_name, url)))
+    send_invitation(db, inv, _template(db, ctx, body.template_id), _values(a, inv.candidate_name, url))
     db.commit()
     return {"email_status": inv.status, "email_error": inv.error, "join_url": url}
 
@@ -208,7 +219,8 @@ def duplicate(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     c = m.Assessment(org_id=a.org_id, challenge_version_id=a.challenge_version_id, title=f"{a.title} (copy)"[:200], provider=a.provider,
                      model_id=a.model_id, mode=a.mode, token_budget=a.token_budget, time_limit_s=a.time_limit_s,
                      warn_thresholds=a.warn_thresholds, created_by=ctx.user.id, pass_mark=a.pass_mark, difficulty=a.difficulty,
-                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours, languages=a.languages, prompt_limit=a.prompt_limit, token_target=a.token_target)
+                     skill_tags=a.skill_tags, proctoring=a.proctoring, invite_valid_hours=a.invite_valid_hours, languages=a.languages, prompt_limit=a.prompt_limit, token_target=a.token_target,
+                     problem_version_ids=a.problem_version_ids, scoring=a.scoring, deadline_at=a.deadline_at)
     db.add(c)
     db.commit()
     return {"id": c.id, "title": c.title}

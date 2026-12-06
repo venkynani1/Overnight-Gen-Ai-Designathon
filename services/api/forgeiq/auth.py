@@ -45,7 +45,9 @@ def client_ip(request) -> str:
     (it overwrites any client-supplied value); fall back to the socket peer locally."""
     h = request.headers
     ip = h.get("x-real-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
-    return (ip or (request.client.host if request.client else "?"))[:64]
+    ip = (ip or (request.client.host if request.client else "?"))[:64]
+    # Only used as a rate-limit key: store a keyed hash, never the address itself.
+    return hashlib.sha256(((get_settings().app_secret or "hexaiq") + "|" + ip).encode()).hexdigest()[:24]
 
 
 def rate_limit(db, key: str, limit: int, window_s: int):

@@ -25,7 +25,7 @@ export default function Authoring() {
   const act = async (name: string, fn: () => Promise<void>) => { setBusy(name); setMsg(null); try { await fn(); } catch (e) { setMsg({ tone: "error", text: e instanceof SyntaxError ? `Invalid JSON: ${e.message}` : (e as ApiError).message }); } finally { setBusy(null); } };
   const save = () => act("save", async () => {
     const body = { statement_md: d.statement_md, starter_code: d.starter_code, time_limit_s: +d.time_limit_s, token_budget: +d.token_budget, warn_thresholds: d.warn_thresholds.map(Number),
-      tests: JSON.parse(testsText), reference_code: d.reference_code, bug_recipes: JSON.parse(recipesText), language: "python" };
+      tests: JSON.parse(testsText), reference_code: d.reference_code, bug_recipes: JSON.parse(recipesText), language: "python", rubric_anchors: d.rubric?.anchors || {} };
     const r = await api(`/challenge-versions/${vid}`, { method: "PUT", body }); setD(r); setMsg({ tone: "ok", text: "Draft saved. Validation must be re-run." });
   });
   const validate = () => act("validate", async () => { const r = await api(`/challenge-versions/${vid}/validate`, { method: "POST" }); setD({ ...d, validation_report: r }); setMsg(r.ok ? { tone: "ok", text: "Validation passed on the isolated runner." } : { tone: "error", text: "Validation failed. See the report." }); });
@@ -37,7 +37,7 @@ export default function Authoring() {
       <Badge tone={draft ? "amber" : "teal"}>{d.status}</Badge>
       {draft && <Button busy={busy === "save"} onClick={save}>Save draft</Button>}
     </>}>
-      {!draft && <Alert tone="info" className="mb-3">Published versions are immutable so that active attempts never change. Create a new version from the library to edit.</Alert>}
+      {!draft && <Alert tone="info" className="mb-3">Published versions stay fixed so attempts in progress never change. Use “Edit content” in the problem library to make a new version, then choose it in each assessment.</Alert>}
       {msg && <Alert tone={msg.tone} className="mb-3">{msg.text}</Alert>}
       <Card>
         <Tabs label="Authoring steps" tabs={STEPS as any} value={step} onChange={setStep} />
@@ -74,9 +74,11 @@ export default function Authoring() {
               <Field label="Warning thresholds (% of budget)" hint="Comma separated, e.g. 70, 90"><input className={inputCls} readOnly={!draft} value={d.warn_thresholds.map((t: number) => Math.round(t * 100)).join(", ")} onChange={(e) => setD({ ...d, warn_thresholds: e.target.value.split(",").map((x) => +x.trim() / 100).filter((x) => x > 0 && x < 1) })} /></Field>
               <Field label="AI policy"><input className={inputCls} readOnly value={`AI enabled in: ${Object.entries(d.ai_policy || {}).filter(([, v]) => v).map(([k]) => k).join(", ")}`} /></Field>
               <div className="sm:col-span-2 rounded-md border border-slate-800 bg-slate-950 p-3 text-sm">
-                <div className="font-semibold">Scoring rubric ({d.rubric_version}) — fixed weights</div>
-                <p className="mt-1">Prompt Quality 40 (4 dimensions × 10, anchors 0/2/5/8/10) · Prompt Improvement 10 (3+3+2+2) · Test Cases 30 · Debug Test Cases 20.</p>
-                <ul className="mt-2 list-disc pl-5 text-xs text-slate-300">{["task_output_clarity", "constraints_edge_cases", "appropriate_guidance", "verification_awareness"].map((k) => <li key={k}><b>{k.replace(/_/g, " ")}:</b> {d.rubric?.anchors?.[k]}</li>)}</ul>
+                <div className="font-semibold">Prompt-quality rubric wording</div>
+                <p className="mt-1 text-xs text-slate-400">What the evaluator looks for in each dimension of this problem. The points for each part of the score (40 / 10 / 30 / 20 by default) are set per assessment.</p>
+                <div className="mt-2 space-y-2">{["task_output_clarity", "constraints_edge_cases", "appropriate_guidance", "verification_awareness"].map((k) => (
+                  <Field key={k} label={k.replace(/_/g, " ")}><textarea className={inputCls} rows={2} maxLength={600} readOnly={!draft} value={d.rubric?.anchors?.[k] || ""}
+                    onChange={(e) => setD({ ...d, rubric: { ...(d.rubric || {}), anchors: { ...(d.rubric?.anchors || {}), [k]: e.target.value } } })} /></Field>))}</div>
                 <p className="mt-2 text-xs text-slate-500">Token usage, integrity signals and reflections are separate analytics and never change the total.</p>
               </div>
             </div>

@@ -45,6 +45,27 @@ def ensure_default(db, org_id: str) -> m.EmailTemplate:
     return t
 
 
+def email_hash(email: str) -> str:
+    import hashlib
+    return hashlib.sha256(email.strip().lower().encode()).hexdigest()
+
+
+def optout_token(email: str) -> str:
+    import hashlib
+    import hmac as _h
+    return _h.new((get_settings().app_secret or "hexaiq").encode(), email.strip().lower().encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def optout_link(email: str) -> str:
+    import base64
+    e = base64.urlsafe_b64encode(email.strip().lower().encode()).decode().rstrip("=")
+    return f"{get_settings().public_url}/email/opt-out?e={e}&t={optout_token(email)}"
+
+
+def opted_out(db, email: str) -> bool:
+    return db.get(m.EmailOptOut, email_hash(email)) is not None
+
+
 def fill(text: str, values: dict) -> str:
     return re.sub(r"\{\{\s*(\w+)\s*\}\}", lambda mm: str(values.get(mm.group(1), mm.group(0))), text)
 
@@ -67,10 +88,15 @@ def render(template: m.EmailTemplate | dict, values: dict) -> dict:
             f'<div style="background:#0b1f4d;padding:20px 28px;color:#ffffff;font-size:20px;font-weight:700;letter-spacing:.3px">{company}'
             f'<div style="font-size:12px;font-weight:400;opacity:.8;margin-top:2px">Technical Assessment</div></div>'
             f'<div style="padding:28px;font-size:14px">{"".join(paras)}</div>'
-            f'<div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;line-height:1.5">{html.escape(footer)}</div>'
-            f'</div></div>')
+            f'<div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;line-height:1.5">{html.escape(footer)}'
+            + (f'<br><br>You received this because {company} invited you to an assessment on HexaIQ. '
+               f'<a href="{html.escape(values["unsubscribe_link"])}" style="color:#475569">Unsubscribe from assessment invitations</a>.' if values.get("unsubscribe_link") else "")
+            + '</div></div></div>')
     unresolved = sorted(set(re.findall(r"\{\{\s*(\w+)\s*\}\}", subject + body + footer)))
-    return {"subject": subject, "text": body + ("\n\n" + footer if footer else ""), "html": page, "unresolved_placeholders": unresolved}
+    text = body + ("\n\n" + footer if footer else "")
+    if values.get("unsubscribe_link"):
+        text += f"\n\nYou received this because {values['company_name']} invited you to an assessment on HexaIQ. Unsubscribe: {values['unsubscribe_link']}"
+    return {"subject": subject, "text": text, "html": page, "unresolved_placeholders": unresolved, "unsubscribe": values.get("unsubscribe_link")}
 
 
 def provider_status() -> dict:
@@ -93,6 +119,8 @@ def _send_smtp(inv: m.Invitation, rendered: dict, s) -> None:
     sender = s.email_from or s.smtp_user
     msg["From"], msg["To"], msg["Subject"] = formataddr((s.company_name + " Assessments", sender)), inv.email, rendered["subject"]
     msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
+    if rendered.get("unsubscribe"):
+        msg["List-Unsubscribe"] = f"<{rendered['unsubscribe']}>"
     msg.set_content(rendered["text"])
     msg.add_alternative(rendered["html"], subtype="html")
     try:
@@ -125,7 +153,8 @@ def send(inv: m.Invitation, rendered: dict):
         return _send_smtp(inv, rendered, s)
     try:
         r = httpx.post("https://api.resend.com/emails", timeout=20, headers={"Authorization": f"Bearer {s.resend_api_key}"},
-                       json={"from": s.email_from, "to": [inv.email], "subject": rendered["subject"], "html": rendered["html"], "text": rendered["text"]})
+                       json={"from": s.email_from, "to": [inv.email], "subject": rendered["subject"], "html": rendered["html"], "text": rendered["text"],
+                             **({"headers": {"List-Unsubscribe": f"<{rendered['unsubscribe']}>"}} if rendered.get("unsubscribe") else {})})
     except httpx.HTTPError as e:
         inv.status, inv.error = "FAILED", f"{type(e).__name__}: could not reach the email provider"
         return

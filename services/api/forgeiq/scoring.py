@@ -25,6 +25,33 @@ PI_CRITERIA = [("identify_failure", "Identifies a relevant failure, ambiguity or
                ("focused_change", "Focuses the change while preserving working behaviour", 2),
                ("verification_check", "Specifies a meaningful verification / regression check", 2)]
 ANCHORS = (0, 2, 5, 8, 10)
+
+
+def weights_of(scoring: dict | None) -> dict:
+    """Points per component for this attempt (the assessment's choice, or the default 40/10/30/20)."""
+    w = (scoring or {}).get("weights") or {}
+    return {k: float(w.get(k, v)) for k, v in MAX.items()}
+
+
+def anchors_of(sess: m.Session, cv: m.ChallengeVersion) -> dict:
+    """The prompt-quality rubric wording the evaluator applies: the assessment's override per dimension, else the problem's."""
+    base = dict((cv.rubric or {}).get("anchors") or {})
+    for k, v in ((sess.scoring or {}).get("anchors") or {}).items():
+        if v and str(v).strip():
+            base[k] = str(v).strip()
+    return base
+
+
+def scale_rows(rows: list[dict], scoring: dict | None) -> list[dict]:
+    """Rescale every criterion from the default maximums to the assessment's weights (a component set to 0 scores 0)."""
+    w = weights_of(scoring)
+    if all(w[k] == MAX[k] for k in MAX):
+        return rows
+    for r in rows:
+        f = w[r["component"]] / MAX[r["component"]]
+        r["points"], r["max"] = float(r["points"]) * f, float(r["max"]) * f
+        r["rationale"] = f"{r['rationale']} (This assessment weights {r['component'].replace('_', ' ').lower()} at {w[r['component']]:g} points.)"
+    return rows
 ANCHOR_TEXT = {0: "absent", 2: "weak", 5: "partial", 8: "good", 10: "complete"}
 
 
@@ -206,7 +233,7 @@ class ClaudeGrader:
                     "linked_failing_public_tests": (ev[w].evidence or {}).get("failing_public")}
                    for w in ("initial", "final") if ev[w] is not None]
         tc = test_components(db, sess)
-        body = {"public_task": cv.statement_md, "rubric_anchors": (cv.rubric or {}).get("anchors"),
+        body = {"public_task": cv.statement_md, "rubric_anchors": anchors_of(sess, cv),
                 "prompts_to_score": prompts,
                 "aggregate_outcomes": [{"component": c["component"], "state": c["state"]} for c in tc]}
         user = "<evidence>\n" + json.dumps(body, indent=1) + "\n</evidence>\nReturn the JSON object now."
@@ -363,7 +390,7 @@ def build_scorecard(db, sess: m.Session) -> m.Scorecard:
             out = validate_grade(grader.grade(db, sess, cv, ev), ev)
         except (GraderError, ProviderConfigError) as e:
             error = str(e)
-    rows = qualitative_rows(out, ev, grader.source, error) + test_components(db, sess)
+    rows = scale_rows(qualitative_rows(out, ev, grader.source, error) + test_components(db, sess), sess.scoring)
     review = out is None or grader.auto_review_required or any(r.get("needs_review") for r in rows)
     meta = {**((out or {}).get("meta") or {"evaluator": grader.source}), "error": error,
             "evidence_message_ids": [x.id for x in (ev["initial"], ev["final"]) if x is not None]}

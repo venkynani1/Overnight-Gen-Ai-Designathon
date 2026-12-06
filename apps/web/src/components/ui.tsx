@@ -118,7 +118,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, dark, label }: {
 export const Field = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
   <label className="block text-sm"><span className="mb-1.5 block text-[13px] font-medium text-slate-200">{label}</span>{children}{hint && <span className="mt-1.5 block text-xs text-slate-500">{hint}</span>}</label>
 );
-export const inputCls = "w-full rounded-[9px] border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-slate-50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] placeholder:text-slate-600 transition-[border-color,box-shadow] duration-200 hover:border-slate-600 focus:border-teal-400 focus:outline-none focus:ring-[3px] focus:ring-teal-500/25 disabled:opacity-60";
+export const inputCls = "w-full rounded-[9px] border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-slate-50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] placeholder:text-slate-500 transition-[border-color,box-shadow] duration-200 hover:border-slate-600 focus:border-teal-400 focus:outline-none focus:ring-[3px] focus:ring-teal-500/25 disabled:opacity-60";
 
 /** Loading state: a skeleton block layout, with the label for screen readers. */
 export const Spinner = ({ label = "Loading…" }: { label?: string }) => (

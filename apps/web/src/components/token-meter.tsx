@@ -27,7 +27,7 @@ export function TokenPanel({ b }: { b: Budget }) {
   const data = b.history.filter((h) => h.processed != null).map((h) => ({ name: `#${h.n}`, Context: pct(h.input, b.budget), Answer: pct(h.output, b.budget) }));
   return (
     <div className="space-y-2 text-xs">
-      <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-slate-900" title={creditTip(b)}>{pct(b.available, b.budget)}% <span className="font-normal text-slate-600">AI credits remaining</span></span><span className="text-slate-600">of 100% allocated</span></div>
+      <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-slate-900" title={creditTip(b)}>{pct(b.available, b.budget)}% <span className="font-normal text-slate-500">AI credits remaining</span></span><span className="text-slate-500">of 100% allocated</span></div>
       <MeterBar b={b} />
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-700">
         <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-teal-500" />Consumed {pct(b.consumed, b.budget)}%</span>
@@ -41,7 +41,7 @@ export function TokenPanel({ b }: { b: Budget }) {
       )}
       {data.length > 0 && (
         <div>
-          <div className="mb-1 text-slate-600">Credits used per request (% of allocation)</div>
+          <div className="mb-1 text-slate-500">Credits used per request (% of allocation)</div>
           <div className="h-24">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data} margin={{ top: 4, right: 4, left: -18, bottom: 0 }} barCategoryGap={6} maxBarSize={28}>
@@ -54,7 +54,7 @@ export function TokenPanel({ b }: { b: Budget }) {
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <div className="flex gap-3 text-slate-600"><span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "#338ced" }} />Context sent</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "#e76624" }} />Answer</span>
+          <div className="flex gap-3 text-slate-500"><span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "#338ced" }} />Context sent</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "#e76624" }} />Answer</span>
             {b.history.some((h) => h.status === "estimate") && <span>· figures are estimates</span>}</div>
         </div>
       )}

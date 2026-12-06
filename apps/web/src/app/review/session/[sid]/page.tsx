@@ -224,7 +224,7 @@ export default function ReviewSession() {
               <h3 className="text-sm font-semibold">Integrity signals</h3>
               {d.integrity.length === 0 ? <p className="text-sm text-slate-500">None recorded.</p> : <ul className="space-y-1 text-xs">{d.integrity.map((i: any, n: number) => <li key={n} className="rounded border border-slate-800 px-2 py-1">{when(i.at)} · <b>{i.type.replace(/_/g, " ")}</b> {Object.entries(i.meta).map(([k, v]) => `${k}=${v}`).join(" ")}</li>)}</ul>}
               <h3 className="pt-2 text-sm font-semibold">Session events</h3>
-              <ol className="space-y-1 text-xs">{d.events.map((e: any) => <li key={e.seq} className="flex gap-2 rounded border border-slate-800 px-2 py-1"><span className="w-8 shrink-0 tabular-nums text-slate-600">{e.seq}</span><span className="w-40 shrink-0 text-slate-500">{when(e.at)}</span><span className="font-mono">{e.type}</span></li>)}</ol>
+              <ol className="space-y-1 text-xs">{d.events.map((e: any) => <li key={e.seq} className="flex gap-2 rounded border border-slate-800 px-2 py-1"><span className="w-8 shrink-0 tabular-nums text-slate-500">{e.seq}</span><span className="w-40 shrink-0 text-slate-500">{when(e.at)}</span><span className="font-mono">{e.type}</span></li>)}</ol>
             </>)}
           </div>
         </Card>

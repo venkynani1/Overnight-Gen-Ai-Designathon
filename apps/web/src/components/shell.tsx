@@ -1,12 +1,13 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X } from "lucide-react";
+import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, loadMe } from "@/lib/api";
+import { LegalLinks } from "@/components/legal/legal-page";
 import { Logo } from "./brand";
 import { startDemo } from "./demo-director";
 import { Badge, Spinner } from "./ui";
@@ -25,7 +26,7 @@ type NavItem = { href: string; label: string; icon: React.ComponentType<{ classN
 const NAV: Record<string, NavItem[]> = {
   SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/invoices", label: "Invoices", icon: FileText }],
   ADMIN: [{ href: "/admin", label: "Overview", icon: LayoutDashboard }, { href: "/admin/assessments", label: "Assessments", icon: ClipboardList },
-    { href: "/admin/builder", label: "Build with AI", icon: Wand2, hint: "new" }, { href: "/admin/invitations", label: "Invitations", icon: Mail },
+    { href: "/admin/challenges", label: "Problems", icon: BookOpen }, { href: "/admin/builder", label: "Build with AI", icon: Wand2, hint: "new" }, { href: "/admin/invitations", label: "Invitations", icon: Mail },
     { href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/admin/ai", label: "AI & Cost", icon: Gauge }, { href: "/admin/billing", label: "Plan & billing", icon: CreditCard }],
   EVALUATOR: [{ href: "/admin/results", label: "Results", icon: BarChart3 }],
   CANDIDATE: [{ href: "/candidate", label: "My assessments", icon: ClipboardList }],
@@ -115,7 +116,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
           className="group flex w-full items-center gap-2 rounded-lg border border-lime/30 bg-lime/[0.08] px-3 py-2 text-sm font-semibold text-lime transition hover:bg-lime/[0.14] hover:shadow-[0_0_24px_-6px_rgba(215,241,44,0.6)]">
           <PlayCircle className="h-4 w-4 transition-transform group-hover:scale-110" aria-hidden />Auto demo</button>)}
       <div className="flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2">
-        <Link href="/account" title="Account and password" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#2f49ff,#7f8dff)] text-xs font-bold text-white" aria-label={`${u.display_name}, account`}>{initials}</Link>
+        <Link href="/account" title="Account and password" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#2f49ff,#7f8dff)] text-xs font-bold text-white" ><span aria-hidden>{initials}</span><span className="sr-only">{u.display_name}: account and password</span></Link>
         <div className="min-w-0 flex-1 leading-tight">
           <div className="truncate text-[13px] font-medium text-slate-100">{u.display_name}</div>
           <div className="truncate text-[11px] text-slate-500">{org && !org.is_platform ? org.name : ROLE_LABEL[u.role]}</div>
@@ -129,18 +130,18 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
       <div className="hex-lattice lattice-fade pointer-events-none fixed inset-0 opacity-[0.07]" aria-hidden />
       {/* desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-slate-800/80 bg-[#070c24]/85 px-4 py-5 backdrop-blur-xl lg:flex">
-        <Link href="/" aria-label="HexaIQ home" className="mb-6 px-1"><Logo light size="sm" /></Link>
+        <Link href="/" className="mb-6 px-1"><Logo light size="sm" /></Link>
         <button onClick={() => setPalette(true)} className="mb-5 flex h-9 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 text-sm text-slate-500 transition-colors hover:border-slate-700 hover:text-slate-300">
           <Search className="h-3.5 w-3.5" aria-hidden />Go to…<kbd className="ml-auto flex items-center gap-0.5 rounded border border-slate-700 px-1 text-[10px]"><Command className="h-2.5 w-2.5" />K</kbd></button>
-        <div className="mb-2 px-2.5 text-[11px] font-medium text-slate-600">{u.role === "SUPER_ADMIN" ? "Platform" : u.role === "CANDIDATE" ? "Your work" : "Workspace"}</div>
+        <div className="mb-2 px-2.5 text-[11px] font-medium text-slate-500">{u.role === "SUPER_ADMIN" ? "Platform" : u.role === "CANDIDATE" ? "Your work" : "Workspace"}</div>
         <SideNav items={items} path={path} />
-        <div className="mt-auto">{footer}</div>
+        <div className="mt-auto">{footer}<LegalLinks className="mt-3 px-1 text-[11px] text-slate-400" /></div>
       </aside>
 
       {/* mobile top bar + drawer */}
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-slate-800/80 bg-[#070c24]/85 px-4 backdrop-blur-xl lg:hidden">
         <button onClick={() => setDrawer(true)} aria-label="Open menu" className="-ml-1 rounded-md p-1.5 text-slate-300 hover:bg-slate-800"><Menu className="h-5 w-5" /></button>
-        <Link href="/" aria-label="HexaIQ home"><Logo light size="sm" /></Link>
+        <Link href="/"><Logo light size="sm" /></Link>
         {u.role === "SUPER_ADMIN" && <Badge tone="signal" className="ml-auto">Super admin</Badge>}
       </header>
       <AnimatePresence>
@@ -157,7 +158,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
       </AnimatePresence>
 
       <div className="relative lg:pl-[248px]">
-        <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-8 sm:py-9">
+        <main id="main" className="mx-auto max-w-[1280px] px-4 py-6 sm:px-8 sm:py-9">
           <motion.div key={path} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
             <div className="mb-7 flex flex-wrap items-end justify-between gap-3">
               <div>

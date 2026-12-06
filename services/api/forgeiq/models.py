@@ -243,6 +243,8 @@ class Assessment(Base):
     languages: Mapped[list] = mapped_column(J, default=lambda: ["python"], server_default='["python"]')
     # Several problems in one sitting (problem 1 = challenge_version_id). None = a single-problem assessment.
     problem_version_ids: Mapped[list | None] = mapped_column(J)
+    # Admin-chosen scoring: {"weights": {component: points}, "anchors": {dimension: description}}. None = defaults.
+    scoring: Mapped[dict | None] = mapped_column(J)
     created_by: Mapped[str | None] = fk("users.id")
     created_at: Mapped[datetime] = ts(default=now)
 
@@ -259,6 +261,7 @@ class Session(Base):
     group_id: Mapped[str | None] = mapped_column(String(32), index=True)
     problem_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     problem_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    scoring: Mapped[dict | None] = mapped_column(J)     # the assessment's scoring, fixed when the attempt is created
     challenge_version_id: Mapped[str] = fk("challenge_versions.id")
     stage: Mapped[str] = mapped_column(String(8), default=Stage.BUILD.value)
     status: Mapped[str] = mapped_column(String(20), default=Lifecycle.READY.value)
@@ -591,6 +594,13 @@ class SessionEvent(Base):
     seq: Mapped[int] = mapped_column(Integer)
     type: Mapped[str] = mapped_column(String(40))
     payload: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class EmailOptOut(Base):
+    """A person who asked not to receive assessment invitation emails. Only a hash of the address is kept."""
+    __tablename__ = "email_optouts"
+    email_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     created_at: Mapped[datetime] = ts(default=now)
 
 

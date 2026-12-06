@@ -38,5 +38,5 @@ export function Scramble({ text, className, duration = 1100, delay = 0, active }
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [started, run, text, duration, delay]);
-  return <span ref={ref} className={className} aria-label={text}><span aria-hidden className="whitespace-pre-wrap">{out}</span></span>;
+  return <span ref={ref} className={className}><span className="sr-only">{text}</span><span aria-hidden className="whitespace-pre-wrap">{out}</span></span>;
 }

@@ -830,6 +830,7 @@ class VersionIn(BaseModel):
     reference_code: str = Field(max_length=20000)
     bug_recipes: list[RecipeIn]
     language: str = Field(default="python", pattern="^python$")  # only implemented languages are selectable
+    rubric_anchors: dict[str, str] | None = None   # wording of the four prompt-quality dimensions
 
 
 class ChallengeIn(BaseModel):
@@ -857,6 +858,25 @@ def create_challenge(body: ChallengeIn, ctx: Ctx = Depends(role("ADMIN")), db=De
     return {"id": c.id, "version_id": cv.id}
 
 
+class ChallengePatch(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    difficulty: str | None = Field(default=None, pattern="^(easy|medium|hard)$")
+
+
+@app.patch("/api/challenges/{cid}")
+def edit_challenge(cid: str, body: ChallengePatch, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """A problem's name and difficulty are labels, not content, so they can change at any time (every version)."""
+    c = db.get(m.Challenge, cid)
+    if c is None or c.org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Problem not found (shared library problems cannot be renamed).")
+    if body.title:
+        c.title = body.title.strip()
+    if body.difficulty:
+        c.difficulty = body.difficulty
+    db.commit()
+    return {"id": c.id, "title": c.title, "difficulty": c.difficulty}
+
+
 @app.put("/api/challenge-versions/{vid}")
 def update_version(vid: str, body: VersionIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     cv = _own_cv(db, ctx, vid)
@@ -866,6 +886,14 @@ def update_version(vid: str, body: VersionIn, ctx: Ctx = Depends(role("ADMIN")),
     if len(keys) != len(set(keys)):
         raise DomainError(422, "duplicate_test", "Test keys must be unique within a suite.")
     cv.statement_md, cv.starter_code = body.statement_md, body.starter_code
+    if body.rubric_anchors is not None:
+        from .scoring import PQ_DIMS
+        dims = {k for k, _ in PQ_DIMS}
+        if set(body.rubric_anchors) - dims:
+            raise DomainError(422, "bad_rubric", "Unknown prompt-quality dimension.")
+        rub = dict(cv.rubric or {})
+        rub["anchors"] = {**(rub.get("anchors") or {}), **{k: v.strip()[:600] for k, v in body.rubric_anchors.items() if v.strip()}}
+        cv.rubric = rub
     cv.time_limit_s, cv.token_budget, cv.warn_thresholds = body.time_limit_s, body.token_budget, sorted(body.warn_thresholds)
     cv.tests.clear()
     cv.bug_recipes.clear()
@@ -976,6 +1004,7 @@ class AssessmentIn(BaseModel):
     token_target: int | None = Field(default=None, ge=1000, le=5_000_000)
     # Several problems in one sitting (first = challenge_version_id); the debug round comes after the last one.
     problem_version_ids: list[str] | None = Field(default=None, max_length=10)
+    scoring: dict | None = None      # {"weights": {...}, "anchors": {...}}; see manage.clean_scoring
 
 
 @app.post("/api/assessments")
@@ -1024,6 +1053,8 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
                      difficulty=body.difficulty or cv.challenge.difficulty, skill_tags=[t.strip()[:40] for t in body.skill_tags if t.strip()],
                      proctoring=body.proctoring.model_dump(), deadline_at=deadline, invite_valid_hours=body.invite_valid_hours,
                      problem_version_ids=[c.id for c in cvs] if len(cvs) > 1 else None)
+    from .manage import clean_scoring
+    a.scoring = clean_scoring(body.scoring)
     db.add(a)
     db.flush()
     people = [c.model_dump() for c in body.candidates] + [{"email": e, "name": ""} for e in body.candidate_emails if e.strip()]
@@ -1066,6 +1097,7 @@ def _session_row(db, s: m.Session) -> dict:
 
 @app.get("/api/assessments")
 def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    __import__("forgeiq.privacy", fromlist=["x"]).purge_now_and_then(db)
     out = []
     for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == ctx.user.org_id).order_by(m.Assessment.created_at.desc())).scalars():
         cv = db.get(m.ChallengeVersion, a.challenge_version_id)
@@ -1092,6 +1124,8 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
                     "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
                     "challenge_version_id": a.challenge_version_id, "challenge_slug": cv.challenge.slug, "invite_valid_hours": a.invite_valid_hours,
                     "started": sum(1 for x in ss if x.status != "READY"),
+                    "scoring": __import__("forgeiq.manage", fromlist=["x"]).scoring_view(a, db),
+                    "problem_versions": [{"id": v, "challenge_id": db.get(m.ChallengeVersion, v).challenge_id, "version": db.get(m.ChallengeVersion, v).version} for v in pv],
                     "created_at": a.created_at.isoformat()})
     return out
 
@@ -1226,13 +1260,16 @@ def scorecard_view(db, sess: m.Session) -> dict | None:
                       .where(m.ReviewAction.session_id == sess.id).order_by(m.ReviewAction.created_at)).all()
     comp: dict = {}
     for c in card.criteria:
-        d = comp.setdefault(c.component, {"points": 0.0, "max": MAXES[c.component], "criteria": []})
+        d = comp.setdefault(c.component, {"points": 0.0, "max": 0.0, "criteria": []})
         d["points"] += c.points
+        d["max"] += c.max_points
         d["criteria"].append({"id": c.id, "dimension": c.dimension, "points": round(c.points, 2), "max": c.max_points,
                               "original_points": c.original_points, "rationale": c.rationale, "evidence": c.evidence,
                               "state": c.state_label, "source": c.source, "needs_review": c.needs_review})
     for d in comp.values():
-        d["points"] = round(d["points"], 2)
+        d["points"], d["max"] = round(d["points"], 2), round(d["max"], 2)
+    from .scoring import weights_of
+    W = weights_of(sess.scoring)
     return {"id": card.id, "version": card.version, "status": card.status, "total": round(card.total, 2),
             "rubric_version": card.rubric_version, "evaluator_meta": card.evaluator_meta, "components": comp,
             "created_at": card.created_at.isoformat(),
@@ -1240,7 +1277,7 @@ def scorecard_view(db, sess: m.Session) -> dict | None:
             "review_actions": [{"action": a.action, "reviewer": u.display_name, "component": a.component, "dimension": a.dimension,
                                 "old_points": a.old_points, "new_points": a.new_points, "reason": a.reason,
                                 "at": a.created_at.isoformat()} for a, u in acts],
-            "formula": "Total = Prompt Quality (0–40) + Prompt Improvement (0–10) + Test Cases (0–30) + Debug Test Cases (0–20). "
+            "formula": f"Total = Prompt Quality (0–{W['PROMPT_QUALITY']:g}) + Prompt Improvement (0–{W['PROMPT_IMPROVEMENT']:g}) + Test Cases (0–{W['TEST_CASES']:g}) + Debug Test Cases (0–{W['DEBUG_TEST_CASES']:g}). "
                        "Token usage, integrity signals, reflections and cost are separate analytics and never change the total."}
 
 
@@ -1358,3 +1395,5 @@ app.include_router(_billing_router)
 from .builder import router as _builder_router  # noqa: E402
 
 app.include_router(_builder_router)
+from .privacy import router as _privacy_router  # noqa: E402
+app.include_router(_privacy_router)

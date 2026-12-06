@@ -11,6 +11,8 @@ import { ProductLoop } from "@/components/product-loop";
 import { ProblemGrid, ScoreBar, ScrollThread, StageTrack, Tilt3D } from "@/components/story-visuals";
 import { Filament3D } from "@/components/filament-3d";
 import { Reveal } from "@/components/ui";
+import { LegalLinks } from "@/components/legal/legal-page";
+import { BUSINESS } from "@/lib/business";
 import { homeFor, loadMe } from "@/lib/api";
 
 const RUBRIC = [
@@ -23,7 +25,7 @@ const CAPS = [
   [Wand2, "Build assessments by chatting", "Ask for “three problems and a debug round”. The AI asks what it needs and drafts every problem; outputs are computed by running the reference."],
   [Boxes, "Several problems, one debug round", "Candidates build each problem with prompts, then fix a bug planted in every passing solution."],
   [Cpu, "An isolated machine per run", "Every test runs in a fresh sandbox with no network access."],
-  [ScanFace, "Proctored, not recorded", "Face, phone and second-person checks run on the device. Only stills and signals are kept."],
+  [ScanFace, "Proctored without video", "Face, phone and second-person checks run on the candidate's device. No video or audio is recorded; only occasional stills and signals are kept, for 90 days."],
   [FileSpreadsheet, "Evidence, not vibes", "Scorecards quote the prompts behind each mark. Reviewers adjust with a recorded reason."],
   [Building2, "Every company, its own HexaIQ", "Separate admins, candidates and results, a shared problem library and monthly invoices."],
 ] as const;
@@ -93,7 +95,7 @@ export default function Home() {
       {/* ---------------- nav ---------------- */}
       <header className={clsx("fixed inset-x-0 top-0 z-40 transition-[background-color,backdrop-filter] duration-300", scrolled && "bg-[#03040a]/55 backdrop-blur-md")}>
         <div className="mx-auto flex h-16 max-w-[1320px] items-center justify-between px-5 sm:px-8">
-          <Link href="/" aria-label="HexaIQ home"><Logo light size="sm" /></Link>
+          <Link href="/"><Logo light size="sm" /></Link>
           <nav className="hidden items-center gap-7 text-[10.5px] font-medium uppercase tracking-[0.2em] text-slate-400 md:flex" aria-label="Page">
             {([["Platform", "platform"], ["The problem", "problem"], ["Scoring", "scoring"], ["Product", "product"]] as const).map(([l, id]) => (
               <a key={l} href={`#${id}`} className="uppercase tracking-[0.2em] transition-colors hover:text-white">{l}</a>))}
@@ -105,7 +107,7 @@ export default function Home() {
         </div>
       </header>
 
-      <main className="relative">
+      <main id="main" className="relative">
         <section className="relative h-[100svh] min-h-[620px] overflow-hidden">
           <FilamentField className="absolute inset-0 h-full w-full max-md:top-[-18%] md:[mask-image:linear-gradient(90deg,black_40%,rgba(0,0,0,0.35)_70%,rgba(0,0,0,0.6))]" tilt={-0.42} centre={0.58} />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-[#03040a]" aria-hidden />
@@ -169,15 +171,15 @@ export default function Home() {
             <Reveal delay={0.1}>
               <figure className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#05060e] p-7">
                 <div className="pointer-events-none absolute -bottom-24 -left-16 h-64 w-64 rounded-full bg-[#5b6cff]/25 blur-3xl" aria-hidden />
-                <figcaption className="relative text-[10.5px] uppercase tracking-[0.2em] text-slate-500">What a client sees at month end</figcaption>
+                <figcaption className="relative text-[12px] text-slate-400">Example: what three companies on different plans might see at month end</figcaption>
                 <div className="relative mt-6 space-y-4 text-sm">
-                  {[["Acme Technologies", "Per attempt, 5 included", "126 attempts", "₹36,300"], ["Globex Solutions", "Hybrid: fee + AI usage", "74 attempts", "₹7,515"], ["Initech Labs", "Usage + 30% margin", "212 attempts", "₹331"]].map(([n, plan, a, amt]) => (
+                  {[["Company A", "Per attempt, 5 included", "126 attempts", "₹36,300"], ["Company B", "Hybrid: fee + AI usage", "74 attempts", "₹7,515"], ["Company C", "Usage + 30% margin", "212 attempts", "₹331"]].map(([n, plan, a, amt]) => (
                     <div key={n} className="flex items-baseline justify-between gap-4 border-b border-white/[0.07] pb-4 last:border-0">
                       <div><div className="text-white">{n}</div><div className="text-slate-500">{plan}</div></div>
                       <div className="text-right"><div className="text-2xl font-medium tabular-nums tracking-[-0.02em] text-white">{amt}</div><div className="text-slate-500">{a}</div></div>
                     </div>))}
                 </div>
-                <p className="relative mt-5 text-xs text-slate-600">Illustrative figures, before GST.</p>
+                <p className="relative mt-5 text-xs text-slate-400">Sample numbers, not real customers. Amounts are before GST, which is added on the invoice at the rate shown on your plan.</p>
               </figure>
             </Reveal>
           </div>
@@ -194,7 +196,8 @@ export default function Home() {
           </div>
         </section>
       </main>
-      <footer className="relative border-t border-white/[0.07] bg-[#03040a]"><div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3 px-5 py-7 text-xs text-slate-500 sm:px-8"><Logo light size="sm" /><span>Hexaware Technologies · Mavericks Gen AI Designathon · Team GSVS</span></div></footer>
+      <footer className="relative border-t border-white/[0.07] bg-[#03040a]"><div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-4 px-5 py-7 text-[13px] text-slate-400 sm:px-8"><Logo light size="sm" />
+        <LegalLinks className="text-slate-300" /><span>{BUSINESS.operator}{BUSINESS.email ? <> · <a className="underline-offset-4 hover:underline" href={`mailto:${BUSINESS.email}`}>{BUSINESS.email}</a></> : null}</span></div></footer>
     </div>
   );
 }

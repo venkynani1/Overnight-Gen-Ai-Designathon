@@ -75,4 +75,9 @@ STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_sessions_group_id ON sessions (group_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_attempt_problem ON sessions (assessment_id, candidate_id, attempt, problem_index)",
     "DROP INDEX IF EXISTS uq_sessions_assessment_candidate_attempt",
+    # Editable scoring weights and rubric wording
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS scoring JSONB",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS scoring JSONB",
+    # Invitation unsubscribe list (hashed addresses only)
+    "CREATE TABLE IF NOT EXISTS email_optouts (email_hash VARCHAR(64) PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 ]
