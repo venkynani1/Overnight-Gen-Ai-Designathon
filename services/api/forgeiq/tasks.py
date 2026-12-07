@@ -176,7 +176,8 @@ def generate(request_id: str):
             m.PromptMessage.kind == "SENT").order_by(m.PromptMessage.ordinal)).scalars()]
         # Stateless assistant: the scripted replay sees only the current prompt, exactly like the live model.
         meta = {"slug": cv.challenge.slug, "language": sess.language, "stage": sess.stage, "candidate_texts": cand[-1:], "current_request": cand[-1] if cand else ""}
-        provider = get_provider(req.provider, req.model)
+        asm = db.get(m.Assessment, sess.assessment_id)
+        provider = get_provider(req.provider, req.model, asm.org_id if asm else None)
     parts, final, reached, error, pre_provider = [], None, False, None, False
     buf, last_flush = "", time.monotonic()
 

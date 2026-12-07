@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://forgeiq:forgeiq_dev@127.0.0.1:5433/forgeiq"
     redis_url: str = "redis://127.0.0.1:6380/0"
     app_secret: str = ""
+    key_encryption_secret: str = ""   # seals companies' own AI keys (option 1); falls back to app_secret
     public_url: str = "http://localhost:3000"
     allowed_origins: str = "http://localhost:3000"
     cookie_secure: bool = False

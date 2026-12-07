@@ -59,11 +59,12 @@ def propose(session_id: str, source: str, language: str, statement: str, report:
     with session_scope() as db:
         sess = db.get(m.Session, session_id)
         report = report if report is not None else {}
-        if sess is None or sess.provider not in ("anthropic", "aicredits"):
+        if sess is None or sess.provider not in ("anthropic", "aicredits", "own_key"):
             report["error"] = "no live AI provider for this session"
             return []
-        model = evaluator_model(sess)
-        provider = get_provider(sess.provider, model)
+        from .scoring import org_of
+        model = evaluator_model(sess, db)
+        provider = get_provider(sess.provider, model, org_of(db, sess))
         if not provider.validate_configuration().get("ready"):
             report["error"] = "AI provider not configured"
             return []

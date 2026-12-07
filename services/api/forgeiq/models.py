@@ -103,6 +103,8 @@ class Organization(Base):
     billing_address: Mapped[str | None] = mapped_column(Text)
     gstin: Mapped[str | None] = mapped_column(String(20))
     plan: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
+    # Option 1, the company's own AI account: base_url, model, eval_model, key_sealed (AES-GCM), key_hint, verified_at, check
+    ai_settings: Mapped[dict] = mapped_column(J, default=dict, server_default="{}")
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime | None] = ts(default=now)
 

@@ -310,9 +310,9 @@ def test_ai_builder_live_path_publishes_new_problems_through_validation(admin, m
     replies = iter([json.dumps({"reply": "Confirmed.", "spec": {"title": "Live built", "minutes": 30, "prompts": 30, "languages": ["python"],
                                                                  "problems": [{"topic": "invoices", "difficulty": "easy", "public_tests": 2, "hidden_tests": 3}]}}),
                     "```json\n" + json.dumps(draft) + "\n```"])
-    monkeypatch.setattr(builder, "_mode", lambda: "LIVE")
+    monkeypatch.setattr(builder, "_mode", lambda *a: "LIVE")
     monkeypatch.setattr(builder, "_llm", lambda *a, **k: next(replies))
-    monkeypatch.setattr(api_mod, "default_provider_for_new_assessment", lambda: ("aicredits", "anthropic/claude-haiku-5.5", "LIVE"))
+    monkeypatch.setattr(api_mod, "default_provider_for_new_assessment", lambda *a: ("aicredits", "anthropic/claude-haiku-5.5", "LIVE"))
     spec = admin.post("/api/builder/chat", {"messages": [{"role": "admin", "text": "yes, create it"}]}).json()["spec"]
     assert spec["problems"][0]["difficulty"] == "easy"
     d = admin.post("/api/builder/draft", {"spec": spec, "index": 0}).json()

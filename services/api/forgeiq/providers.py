@@ -512,9 +512,95 @@ def set_provider_override(p):
     _override = p
 
 
-def get_provider(name: str, model: str | None = None):
+OWN_KEY_PRESETS = {   # OpenAI-compatible chat-completions services a company can bring (option 1)
+    "aicredits": {"label": "AICredits", "base_url": "https://api.aicredits.in/v1"},
+    "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1"},
+    "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1"},
+    "custom": {"label": "Another OpenAI-compatible service (Azure OpenAI, a company gateway…)", "base_url": ""},
+}
+
+
+def org_ai(org_id: str | None) -> dict:
+    """A company's own AI account with the key opened. Empty when the company has none."""
+    if not org_id:
+        return {}
+    from . import models as m
+    from .db import session_scope
+    from .secretbox import open_
+    with session_scope() as db:
+        o = db.get(m.Organization, org_id)
+        cfg = dict((o.ai_settings or {}) if o else {})
+    if not cfg.get("key_sealed"):
+        return {}
+    try:
+        cfg["key"] = open_(cfg["key_sealed"], f"org:{org_id}")
+    except Exception:
+        return {}
+    return cfg
+
+
+class OwnKeyProvider(AICreditsProvider):
+    """Option 1: the company's own OpenAI-compatible AI account. Same streaming adapter; the key, address and
+    models come from the company's sealed settings, and the AI cost is paid by the company to its provider."""
+    name = "own_key"
+
+    def __init__(self, model: str | None = None, org_id: str | None = None, cfg: dict | None = None):
+        super().__init__(model)
+        cfg = cfg if cfg is not None else org_ai(org_id)
+        self.org_id = org_id
+        self._key = cfg.get("key", "")
+        self.base = (cfg.get("base_url") or "").rstrip("/")
+        self.root = self.base[:-3] if self.base.endswith("/v1") else self.base
+        self.model = model or cfg.get("model") or ""
+        self.eval_model = cfg.get("eval_model") or self.model
+        self.is_aicredits = "aicredits.in" in self.base
+        self.caching = self.is_aicredits and bool(get_settings().ai_prompt_caching) and "claude" in self.model.lower()
+        self.stream_usage = True
+
+    def validate_configuration(self, probe: bool = False) -> dict:
+        if not self._key or not self.base:
+            return {"ready": False, "state": "not_configured", "reason": "Your company's own AI key is not connected. An admin can add it under AI & Cost."}
+        if not self.model:
+            return {"ready": False, "state": "not_configured", "reason": "Choose the model your AI key should use under AI & Cost."}
+        return {"ready": True, "state": "configured", "provider": self.name, "model": self.model, "probed": probe}
+
+    def build_request(self, system: str, messages: list[dict], max_tokens: int) -> dict:
+        body = super().build_request(system, messages, max_tokens)
+        if "api.openai.com" in self.base:   # OpenAI's newer models take max_completion_tokens
+            body["max_completion_tokens"] = body.pop("max_tokens")
+        return body
+
+    def verify_connection(self) -> dict:
+        """Free checks only (no generation): the key is accepted and the chosen models exist."""
+        if self.is_aicredits:
+            return super().verify_connection()
+        checks = []
+        try:
+            with self._client() as c:
+                r = c.get(f"{self.base}/models", headers=self._headers())
+                ok = r.status_code == 200
+                checks.append({"check": "credentials", "ok": ok, "detail": "Key accepted." if ok else
+                               f"GET /models -> {r.status_code}. " + ("The key was refused." if r.status_code in (401, 403) else "The service did not accept the request.")})
+                if ok:
+                    try:
+                        ids = {str(x.get("id")) for x in (r.json().get("data") or []) if isinstance(x, dict)}
+                    except ValueError:
+                        ids = set()
+                    for label, mid in [("model_available", self.model)] + ([("evaluator_model_available", self.eval_model)] if self.eval_model != self.model else []):
+                        if ids:
+                            checks.append({"check": label, "ok": mid in ids, "detail": f"{mid!r} " + ("is available" if mid in ids else f"is not among the {len(ids)} models this key can use")})
+                        else:
+                            checks.append({"check": label, "ok": True, "detail": f"{mid!r}: the service does not list models; it is used as entered"})
+        except Exception as e:
+            checks.append({"check": "connection", "ok": False, "detail": f"Could not reach {self.base} ({type(e).__name__})."})
+        return {"ok": all(c["ok"] for c in checks), "checks": checks}
+
+
+def get_provider(name: str, model: str | None = None, org_id: str | None = None):
     if _override is not None:
         return _override
+    if name == "own_key":
+        return OwnKeyProvider(model, org_id)
     if name == "anthropic":
         return AnthropicProvider(model)
     if name == "aicredits":
@@ -546,8 +632,30 @@ def provider_state(probe: bool = False) -> dict:
     return {**p.validate_configuration(probe=probe), "mode": "LIVE", "provider": p.name, "model": p.model or None}
 
 
-def default_provider_for_new_assessment() -> tuple[str, str, str]:
+def uses_own_key(org) -> bool:
+    """The company's plan is option 1: it brings its own AI key."""
+    return bool(org is not None and not org.is_platform and (org.plan or {}).get("model") == "own_key")
+
+
+def own_ai_for(org_id: str | None) -> dict | None:
+    """None when the company is not on option 1; {} when it is but no key is connected; else its opened settings."""
+    if not org_id:
+        return None
+    from . import models as m
+    from .db import session_scope
+    with session_scope() as db:
+        if not uses_own_key(db.get(m.Organization, org_id)):
+            return None
+    return org_ai(org_id)
+
+
+def default_provider_for_new_assessment(org=None) -> tuple[str, str, str]:
     """(provider, model, mode). LIVE needs credentials AND a passing connection check; there is no fallback."""
+    if uses_own_key(org):
+        cfg = org.ai_settings or {}
+        if not cfg.get("key_sealed") or not cfg.get("verified_at"):
+            raise ProviderConfigError("Your company uses its own AI key, and none is connected yet. An admin can add and check it under AI & Cost.")
+        return "own_key", cfg["model"], "LIVE"
     st = provider_state()
     if st["mode"] == "REPLAY":
         return "replay", "replay-script-1", "REPLAY"

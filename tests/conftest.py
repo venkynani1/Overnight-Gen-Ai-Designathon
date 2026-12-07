@@ -91,6 +91,9 @@ class Api:
     def patch(self, url, json=None):
         return self.c.patch(url, json=json, headers={"x-csrf-token": self.csrf})
 
+    def delete(self, url, json=None):
+        return self.c.request("DELETE", url, json=json, headers={"x-csrf-token": self.csrf})
+
 
 @pytest.fixture
 def admin():

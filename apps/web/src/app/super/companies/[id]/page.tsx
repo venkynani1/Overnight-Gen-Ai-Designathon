@@ -31,7 +31,8 @@ export default function Company() {
         ? <Button onClick={() => act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "ACTIVE" } }), "Access restored. The company's staff can sign in again.")}><PlayCircle className="h-4 w-4" aria-hidden />Restore access</Button>
         : <Button variant="danger" onClick={() => { if (confirm(`Suspend ${c.name}? Their staff are signed out at once and cannot sign in; candidates cannot start new attempts.`)) act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "SUSPENDED" } }), "Suspended. Their staff have been signed out."); }}><PauseCircle className="h-4 w-4" aria-hidden />Suspend</Button>)}
       {!c.is_platform && <RemoveCompany id={id} name={c.name} />}</>}>
-      <p className="-mt-4 mb-4 text-sm text-slate-400"><Link href="/super/companies" className="text-teal-200 underline">Companies</Link> · {MODEL_LABEL[c.plan.model]}: {planSummary(c.plan)}</p>
+      <p className="-mt-4 mb-4 text-sm text-slate-400"><Link href="/super/companies" className="text-teal-200 underline">Companies</Link> · {MODEL_LABEL[c.plan.model]}: {planSummary(c.plan)}
+        {c.plan.model === "own_key" && <> · {c.own_ai?.connected ? <span className="text-teal-200">own AI key connected ({c.own_ai.key_hint}, {c.own_ai.model})</span> : <span className="text-amber-300">own AI key not connected yet: their admin adds it under AI &amp; Cost</span>}</>}</p>
       {msg && <Alert tone="ok" className="mb-3">{msg}</Alert>}
       {err && <Alert tone="error" className="mb-3">{err}</Alert>}
       <Tabs label="Company sections" value={tab} onChange={setTab} tabs={[{ id: "usage", label: "Usage & bill" }, { id: "plan", label: "Plan" }, { id: "people", label: `People (${c.staff.length})` },

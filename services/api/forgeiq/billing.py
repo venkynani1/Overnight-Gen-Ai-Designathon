@@ -34,8 +34,10 @@ BILLING_MODELS = {
     "per_attempt": "Per attempt: a fixed price for every candidate attempt started (per person, per assessment).",
     "usage": "Usage-based: the AI cost of the attempts plus a markup.",
     "hybrid": "Hybrid: a platform fee per attempt plus the AI cost with a markup.",
+    "own_key": "Own AI key (licence): a monthly licence fee plus a platform fee per attempt. The company connects its own AI "
+               "account and pays its AI provider directly, so no AI cost appears on HexaIQ's invoice.",
 }
-DEFAULT_PLAN = {"model": "per_attempt", "price_per_attempt": 250.0, "platform_fee_per_attempt": 100.0, "ai_markup_pct": 30.0,
+DEFAULT_PLAN = {"model": "per_attempt", "price_per_attempt": 250.0, "platform_fee_per_attempt": 100.0, "ai_markup_pct": 30.0, "licence_fee": 0.0,
                 "included_attempts": 0, "monthly_minimum": 0.0, "tax_pct": 18.0, "attempt_cap": None, "payment_terms_days": 15,
                 "currency": "INR"}
 BILLABLE_MODES = ("LIVE",)
@@ -103,7 +105,13 @@ def bill(plan: dict, u: dict) -> dict:
     billable = max(0, attempts - free)
     ai = D(u["ai_cost"])
     markup = D(p.get("ai_markup_pct") or 0)
-    if p["model"] == "per_attempt":
+    if p["model"] == "own_key":   # option 1: the company pays its AI provider itself
+        if D(p.get("licence_fee")):
+            lines.append({"description": "Platform licence (monthly)", "quantity": 1, "unit_price": float(D(p["licence_fee"])), "amount": float(D(p["licence_fee"]))})
+        lines.append({"description": f"Platform fee per attempt ({attempts} started" + (f", {free} included in plan" if free else "") + "; AI paid to your own provider)",
+                      "quantity": billable, "unit_price": float(D(p["platform_fee_per_attempt"])),
+                      "amount": float(D(billable * D(p["platform_fee_per_attempt"])))})
+    elif p["model"] == "per_attempt":
         lines.append({"description": f"Candidate attempts ({attempts} started" + (f", {free} included in plan" if free else "") + ")",
                       "quantity": billable, "unit_price": float(D(p["price_per_attempt"])), "amount": float(D(billable * D(p["price_per_attempt"])))})
     else:
@@ -165,6 +173,8 @@ def _company_view(db, o: m.Organization, month: str | None = None, detail: bool 
            "created_at": o.created_at.isoformat() if o.created_at else None, "plan": p, "plan_label": BILLING_MODELS[p["model"]].split(":")[0],
            "usage": {k: u[k] for k in ("month", "attempts", "candidates", "completed", "ai_cost", "tokens", "waiting_to_start")},
            "estimate": bill(p, u), "admins": len(staff),
+           "own_ai": {"connected": bool((o.ai_settings or {}).get("key_sealed")), "key_hint": (o.ai_settings or {}).get("key_hint"),
+                      "model": (o.ai_settings or {}).get("model"), "verified_at": (o.ai_settings or {}).get("verified_at")},
            "assessments": db.execute(select(func.count(m.Assessment.id)).where(m.Assessment.org_id == o.id, m.Assessment.is_synthetic.is_(False))).scalar()}
     if detail:
         out["usage"] = u
@@ -176,7 +186,8 @@ def _company_view(db, o: m.Organization, month: str | None = None, detail: bool 
 
 
 class PlanIn(BaseModel):
-    model: str = Field(pattern="^(per_attempt|usage|hybrid)$")
+    model: str = Field(pattern="^(per_attempt|usage|hybrid|own_key)$")
+    licence_fee: float = Field(default=0, ge=0, le=100_000_000)
     price_per_attempt: float = Field(default=250, ge=0, le=1_000_000)
     platform_fee_per_attempt: float = Field(default=100, ge=0, le=1_000_000)
     ai_markup_pct: float = Field(default=30, ge=0, le=1000)
@@ -306,7 +317,21 @@ def edit_company(oid: str, body: CompanyPatch, ctx: Ctx = Depends(role("SUPER_AD
         if k in d and d[k] is not None:
             setattr(o, k, d[k].strip() if isinstance(d[k], str) else d[k])
     if body.plan is not None:
+        was_own = (o.plan or {}).get("model") == "own_key"
         o.plan = body.plan.model_dump()
+        if was_own and o.plan["model"] != "own_key":   # back on HexaIQ's AI: open assessments and waiting invitations follow
+            from sqlalchemy import update
+
+            from .providers import ProviderConfigError, default_provider_for_new_assessment
+            try:
+                prov, model, _ = default_provider_for_new_assessment()
+            except ProviderConfigError:
+                prov = None
+            if prov:
+                ids = [a for (a,) in db.execute(select(m.Assessment.id).where(m.Assessment.org_id == o.id, m.Assessment.provider == "own_key")).all()]
+                if ids:
+                    db.execute(update(m.Assessment).where(m.Assessment.id.in_(ids)).values(provider=prov, model_id=model))
+                    db.execute(update(m.Session).where(m.Session.assessment_id.in_(ids), m.Session.status == "READY").values(provider=prov, model_id=model))
     if body.status == "SUSPENDED":   # sign out the company's staff at once
         ids = [u.id for u in db.execute(select(m.User).where(m.User.org_id == o.id, m.User.role.in_(["ADMIN", "EVALUATOR"]))).scalars()]
         for a in db.execute(select(m.AuthSession).where(m.AuthSession.user_id.in_(ids or [""]))).scalars():

@@ -68,6 +68,9 @@ LABELS = {
     "POST /api/admin/cost/simulate": "Ran a cost estimate",
     "POST /api/admin/requests/{rid}/reconcile": "Settled an AI usage record",
     "POST /api/email-templates/preview": "Previewed an email",
+    "PUT /api/admin/own-ai": "Connected the company's own AI key",
+    "POST /api/admin/own-ai/verify": "Checked the company's own AI key",
+    "DELETE /api/admin/own-ai": "Removed the company's own AI key",
 }
 
 

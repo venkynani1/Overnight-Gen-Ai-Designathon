@@ -33,8 +33,13 @@ def _languages() -> list[str]:
     return supported("builder")
 
 
-def _mode() -> str:
-    from .providers import provider_state
+def _mode(org_id: str | None = None) -> str:
+    from .providers import own_ai_for, provider_state
+    own = own_ai_for(org_id)
+    if own is not None:   # option 1: the company's own key runs the builder too
+        if own:
+            return "LIVE"
+        raise DomainError(503, "ai_not_configured", "Your company uses its own AI key, and none is connected yet. Add it under AI & Cost, or create the assessment manually.")
     st = provider_state()
     if st["mode"] == "LIVE" and st.get("ready"):
         return "LIVE"
@@ -43,13 +48,17 @@ def _mode() -> str:
     raise DomainError(503, "ai_not_configured", "The AI connection is not ready, so the assessment builder cannot run. Use manual creation, or fix the connection in AI settings.")
 
 
-def _llm(system: str, messages: list[dict], max_tokens: int) -> str:
+def _llm(system: str, messages: list[dict], max_tokens: int, org_id: str | None = None) -> str:
     from .config import get_settings
-    from .providers import live_provider
-    p = live_provider()
-    model = get_settings().aicredits_eval_model if p.name == "aicredits" and get_settings().aicredits_eval_model else None
-    if model:
-        p = type(p)(model)
+    from .providers import OwnKeyProvider, live_provider, own_ai_for
+    own = own_ai_for(org_id)
+    if own:
+        p = OwnKeyProvider(own.get("eval_model") or own.get("model"), org_id, own)
+    else:
+        p = live_provider()
+        model = get_settings().aicredits_eval_model if p.name == "aicredits" and get_settings().aicredits_eval_model else None
+        if model:
+            p = type(p)(model)
     text = ""
     try:
         for e in p.stream_completion(system, messages, max_tokens, {}):
@@ -151,13 +160,13 @@ class ChatIn(BaseModel):
 def chat(body: ChatIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     from . import auth
     auth.rate_limit(db, f"builder-chat:{ctx.user.id}", 40, 600)
-    mode = _mode()
+    mode = _mode(ctx.user.org_id)
     if mode == "SCRIPTED":
         return {**scripted_chat([m.model_dump() for m in body.messages]), "mode": mode}
     system = CHAT_SYSTEM.format(languages=", ".join(f"{k} ({LANG_NAMES.get(k, k)})" for k in _languages()))
     msgs = [{"role": "user" if m.role == "admin" else "assistant", "content": m.text if m.role == "admin" else json.dumps({"reply": m.text, "spec": None})}
             for m in body.messages]
-    out = _json(_llm(system, msgs, 1500))
+    out = _json(_llm(system, msgs, 4000, ctx.user.org_id))
     if not out or not isinstance(out.get("reply"), str):
         return {"reply": "Sorry, I could not read that. Could you say it again?", "spec": None, "mode": mode}
     spec = normalize_spec(out["spec"]) if isinstance(out.get("spec"), dict) and out["spec"].get("problems") else None
@@ -279,13 +288,13 @@ def draft(body: DraftIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     if body.index >= len(spec["problems"]):
         raise DomainError(422, "bad_index", "There is no such problem in the plan.")
     p = spec["problems"][body.index]
-    mode = _mode()
+    mode = _mode(ctx.user.org_id)
     if mode == "SCRIPTED":
         d = scripted_draft(p, body.index, body.avoid)
     else:
         user = (f"Topic: {p['topic']}\nDifficulty: {p['difficulty']}\nPublic tests: exactly {p['public_tests']}\nHidden tests: exactly {p['hidden_tests']}\n"
                 + (f"It must be clearly different from: {', '.join(body.avoid)}\n" if body.avoid else "") + "Return the JSON object now.")
-        d = _json(_llm(DRAFT_SYSTEM, [{"role": "user", "content": user}], 8000))
+        d = _json(_llm(DRAFT_SYSTEM, [{"role": "user", "content": user}], 8000, ctx.user.org_id))
         if not d or not all(isinstance(d.get(k), str) and d[k].strip() for k in ("title", "statement_md", "starter_code", "reference_solution")) or not isinstance(d.get("tests"), list):
             return {"ok": False, "errors": ["The AI's draft was incomplete. Press Regenerate to try again."], "mode": mode}
         d = {"title": d["title"][:200], "statement_md": d["statement_md"][:20000], "starter_code": d["starter_code"][:5000],
@@ -351,7 +360,7 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
     if len(body.problems) != len(spec["problems"]):
         raise DomainError(422, "bad_drafts", "Draft every problem in the plan before approving.")
     vids, errors = [], []
-    if _mode() == "SCRIPTED":   # demo builder: the sample problems are already published; use them as they are
+    if _mode(ctx.user.org_id) == "SCRIPTED":   # demo builder: the sample problems are already published; use them as they are
         from sqlalchemy import select
 
         from . import models as m

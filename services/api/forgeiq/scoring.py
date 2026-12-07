@@ -219,9 +219,17 @@ GRADE_MAX_TOKENS = 6000
 GRADE_ATTEMPTS = 2
 
 
-def evaluator_model(sess: m.Session) -> str:
-    """The model that scores prompts. A second, independent model can be configured for the AICredits gateway."""
+def org_of(db, sess: m.Session) -> str | None:
+    a = db.get(m.Assessment, sess.assessment_id)
+    return a.org_id if a else None
+
+
+def evaluator_model(sess: m.Session, db=None) -> str:
+    """The model that scores prompts. A second, independent model can be configured (platform key or the company's own)."""
     from .config import get_settings
+    if sess.provider == "own_key":
+        from .providers import org_ai
+        return org_ai(org_of(db, sess) if db is not None else None).get("eval_model") or sess.model_id
     return (get_settings().aicredits_eval_model or sess.model_id) if sess.provider == "aicredits" else sess.model_id
 
 
@@ -231,8 +239,8 @@ class ClaudeGrader:
     auto_review_required = False
 
     def grade(self, db, sess, cv, ev) -> dict:
-        model = evaluator_model(sess)
-        provider = get_provider(sess.provider, model)
+        model = evaluator_model(sess, db)
+        provider = get_provider(sess.provider, model, org_of(db, sess))
         v = provider.validate_configuration()
         if not v["ready"]:
             raise GraderError(v["reason"])
@@ -270,8 +278,10 @@ class ClaudeGrader:
         if not mm:
             raise GraderError("Evaluator returned no JSON object.")
         try:
-            out = json.loads(mm.group(0))
+            # strict=False: an excerpt quoted from a multi-line prompt may carry a raw line break inside a JSON string
+            out = json.loads(mm.group(0), strict=False)
         except ValueError as e:
+            req.error = f"unparseable evaluator output: {text[:240]}"
             raise GraderError("Evaluator returned malformed JSON.") from e
         out["meta"] = {"evaluator": self.source, "model": model, "request_id": req.id,
                        "input_evidence_hash": hashlib.sha256(user.encode()).hexdigest()}
@@ -279,7 +289,7 @@ class ClaudeGrader:
 
 
 def get_grader(sess: m.Session):
-    return ClaudeGrader() if sess.provider in ("anthropic", "aicredits") else HeuristicGrader()
+    return ClaudeGrader() if sess.provider in ("anthropic", "aicredits", "own_key") else HeuristicGrader()
 
 
 def validate_grade(out: dict, ev: dict) -> dict:

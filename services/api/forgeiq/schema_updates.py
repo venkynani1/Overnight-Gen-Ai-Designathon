@@ -59,6 +59,7 @@ STATEMENTS = [
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS billing_address TEXT",
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS gstin VARCHAR(20)",
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS plan JSONB NOT NULL DEFAULT '{}'",
+    "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS ai_settings JSONB NOT NULL DEFAULT '{}'",
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS notes TEXT",
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT now()",
     "ALTER TABLE challenges ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT false",

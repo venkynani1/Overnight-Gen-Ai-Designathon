@@ -12,3 +12,4 @@ argon2-cffi
 httpx
 pytest
 vercel
+cryptography

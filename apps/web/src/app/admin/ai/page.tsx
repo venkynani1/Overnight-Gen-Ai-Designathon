@@ -4,6 +4,7 @@ import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { CostPanel } from "@/components/cost-panel";
+import { OwnAiKey } from "@/components/own-ai";
 import { Shell } from "@/components/shell";
 import { Alert, Badge, Button, Card, Spinner, Tabs } from "@/components/ui";
 
@@ -96,10 +97,11 @@ function Calibration() {
 
 export default function AiAndCost() {
   const [tab, setTab] = useState<"ai" | "cost" | "cal">("ai");
+  const own = useQuery({ queryKey: ["own-ai"], queryFn: () => api<any>("/admin/own-ai") });
   return (
     <Shell roles={["ADMIN"]} title="AI & Cost">
       <div className="mb-4"><Tabs label="AI and cost" value={tab} onChange={setTab} tabs={[{ id: "ai", label: "AI connection" }, { id: "cost", label: "Cost calculator" }, { id: "cal", label: "Rubric calibration" }]} /></div>
-      {tab === "ai" ? <Connection /> : tab === "cost" ? <CostPanel /> : <Calibration />}
+      {tab === "ai" ? (!own.data ? <Spinner /> : own.data.applies ? <OwnAiKey /> : <Connection />) : tab === "cost" ? <CostPanel /> : <Calibration />}
     </Shell>
   );
 }

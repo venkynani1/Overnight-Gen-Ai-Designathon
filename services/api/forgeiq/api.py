@@ -1053,7 +1053,7 @@ def create_assessment(body: AssessmentIn, ctx: Ctx = Depends(role("ADMIN")), db=
     if any(l not in allowed for l in body.languages):
         raise DomainError(422, "bad_language", f"This challenge supports: {', '.join(allowed)}.")
     try:
-        provider, model, mode = default_provider_for_new_assessment()
+        provider, model, mode = default_provider_for_new_assessment(db.get(m.Organization, ctx.user.org_id))
     except ProviderConfigError as e:
         raise DomainError(503, "ai_not_configured", str(e))
     if body.model_id and provider == "aicredits":
@@ -1414,6 +1414,8 @@ from .privacy import router as _privacy_router  # noqa: E402
 app.include_router(_privacy_router)
 from .leads import router as _leads_router  # noqa: E402
 app.include_router(_leads_router)
+from .own_ai import router as _own_ai_router  # noqa: E402
+app.include_router(_own_ai_router)
 from .status import router as _status_router  # noqa: E402
 app.include_router(_status_router)
 from .sso import router as _sso_router  # noqa: E402

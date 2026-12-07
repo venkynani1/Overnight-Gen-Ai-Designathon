@@ -204,7 +204,8 @@ def budget_view(db, sess: m.Session) -> dict:
 
 def _prepare(db, sess: m.Session, cv: m.ChallengeVersion, text: str) -> dict:
     s = get_settings()
-    provider = get_provider(sess.provider, sess.model_id)
+    asm = db.get(m.Assessment, sess.assessment_id)
+    provider = get_provider(sess.provider, sess.model_id, asm.org_id if asm else None)
     v = provider.validate_configuration()
     if not v["ready"]:
         raise DomainError(503, "ai_not_configured", f"The AI assistant is not configured: {v['reason']} Editing and tests still work.")
