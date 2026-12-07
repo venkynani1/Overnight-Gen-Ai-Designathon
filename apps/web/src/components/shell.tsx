@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, LogOut, Mail, Menu, PlayCircle, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
+import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, KeyRound, LogOut, Mail, Menu, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -10,7 +10,6 @@ import { api, ApiError, loadMe } from "@/lib/api";
 import { clearAllDrafts } from "@/lib/draft";
 import { LegalLinks } from "@/components/legal/legal-page";
 import { Logo } from "./brand";
-import { startDemo } from "./demo-director";
 import { Badge, Spinner } from "./ui";
 
 export function useMe(roles?: string[]) {
@@ -29,8 +28,9 @@ const NAV: Record<string, NavItem[]> = {
   ADMIN: [{ href: "/admin", label: "Overview", icon: LayoutDashboard }, { href: "/admin/assessments", label: "Assessments", icon: ClipboardList },
     { href: "/admin/challenges", label: "Problems", icon: BookOpen }, { href: "/admin/builder", label: "Build with AI", icon: Wand2, hint: "new" }, { href: "/admin/invitations", label: "Invitations", icon: Mail },
     { href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/admin/analytics", label: "Analytics", icon: LineChart },
-    { href: "/admin/integrations", label: "Integrations", icon: Plug }, { href: "/admin/ai", label: "AI & Cost", icon: Gauge }, { href: "/admin/billing", label: "Plan & billing", icon: CreditCard },
-    { href: "/admin/privacy", label: "Data requests", icon: ShieldCheck }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }, { href: "/support", label: "Help and support", icon: LifeBuoy }],
+    { href: "/admin/integrations", label: "Integrations", icon: Plug }, { href: "/admin/billing", label: "Plan & billing", icon: CreditCard },
+    { href: "/admin/privacy", label: "Data requests", icon: ShieldCheck }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }, { href: "/admin/ai", label: "AI & Cost", icon: Gauge },
+    { href: "/support", label: "Help and support", icon: LifeBuoy }],
   EVALUATOR: [{ href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/support", label: "Help and support", icon: LifeBuoy }],
   CANDIDATE: [{ href: "/candidate", label: "My assessments", icon: ClipboardList }],
 };
@@ -113,11 +113,10 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
   const signOut = async () => { await api("/auth/logout", { method: "POST" }); clearAllDrafts(); qc.clear(); router.replace("/login"); };
   const initials = u.display_name.split(" ").map((x) => x[0]).slice(0, 2).join("");
   const footer = (
-    <div className="space-y-3">
-      {u.role === "ADMIN" && org?.is_platform && (
-        <button data-testid="auto-demo" onClick={startDemo} title="Run a narrated demo of the whole platform"
-          className="group flex w-full items-center gap-2 rounded-lg border border-lime/30 bg-lime/[0.08] px-3 py-2 text-sm font-semibold text-lime transition hover:bg-lime/[0.14] hover:shadow-[0_0_24px_-6px_rgba(215,241,44,0.6)]">
-          <PlayCircle className="h-4 w-4 transition-transform group-hover:scale-110" aria-hidden />Auto demo</button>)}
+    <div className="space-y-2">
+      <Link href="/account" aria-current={path === "/account" ? "page" : undefined}
+        className={clsx("flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors", path === "/account" ? "bg-slate-800/80 text-white" : "text-slate-400 hover:text-slate-100")}>
+        <KeyRound className="h-4 w-4 text-slate-500" aria-hidden />Account and password</Link>
       <div className="flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2">
         <Link href="/account" title="Account and password" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#2f49ff,#7f8dff)] text-xs font-bold text-white" ><span aria-hidden>{initials}</span><span className="sr-only">{u.display_name}: account and password</span></Link>
         <div className="min-w-0 flex-1 leading-tight">

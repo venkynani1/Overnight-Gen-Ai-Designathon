@@ -54,7 +54,10 @@ def test_audit_log_records_staff_changes_and_signins_without_bodies(admin):
     actions = [r["action"] for r in rows[:10]]
     assert "Edited an assessment" in actions and "Created an assessment" in actions
     edit = next(r for r in rows if r["action"] == "Edited an assessment")
-    assert edit["target"] == {"aid": aid} and "Audited title" not in json.dumps(rows)
+    assert edit["target"] == {"aid": aid} and "Audited title" not in json.dumps([r["target"] for r in rows])   # only ids are stored
+    assert edit["about"] == "Audited title" and edit["ok"]                                   # ...and shown by name
+    found = admin.get("/api/admin/audit?q=edited").json()
+    assert found and all("edited" in r["action"].lower() for r in found)                       # one search box
     assert any(r["action"] == "Signed in with password" for r in rows)
     csv = admin.get("/api/admin/audit.csv")
     assert csv.status_code == 200 and "Edited an assessment" in csv.text

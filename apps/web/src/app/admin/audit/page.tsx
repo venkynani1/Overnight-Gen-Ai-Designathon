@@ -1,31 +1,47 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
-import { useState } from "react";
-import { api, when } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
 import { Shell } from "@/components/shell";
-import { Badge, Button, Card, Spinner, inputCls } from "@/components/ui";
+import { Button, Card, Spinner, inputCls } from "@/components/ui";
+
+type Row = { id: string; at: string; actor: string | null; action: string; about: string; ok: boolean };
+
+const day = (iso: string) => {
+  const d = new Date(iso); const today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+};
+const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 export default function Audit() {
-  const [action, setAction] = useState(""); const [actor, setActor] = useState("");
-  const qs = new URLSearchParams({ ...(action ? { action } : {}), ...(actor ? { actor } : {}) }).toString();
-  const q = useQuery({ queryKey: ["audit", qs], queryFn: () => api<any[]>(`/admin/audit${qs ? `?${qs}` : ""}`) });
-  const csv = async () => { const r = await fetch(`/api/admin/audit.csv${qs ? `?${qs}` : ""}`, { credentials: "include" }); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "hexaiq-audit-log.csv"; a.click(); URL.revokeObjectURL(u); };
+  const [text, setText] = useState(""); const [q, setQ] = useState("");
+  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 300); return () => clearTimeout(t); }, [text]);
+  const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+  const rows = useQuery({ queryKey: ["audit", q], queryFn: () => api<Row[]>(`/admin/audit${qs}`) });
+  const csv = async () => { const r = await fetch(`/api/admin/audit.csv${qs}`, { credentials: "include" }); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "hexaiq-activity.csv"; a.click(); URL.revokeObjectURL(u); };
+  const groups: [string, Row[]][] = [];
+  for (const r of rows.data || []) { const d = day(r.at); const g = groups[groups.length - 1]; if (g && g[0] === d) g[1].push(r); else groups.push([d, [r]]); }
+
   return (
-    <Shell roles={["ADMIN", "SUPER_ADMIN"]} title="Audit log" actions={<Button onClick={csv}><Download className="h-4 w-4" aria-hidden />Download CSV</Button>}>
-      <p className="mb-3 text-sm text-slate-400">Every sign-in and change made by your staff, recorded automatically. What was typed (for example passwords or candidate details) is never stored, only the action and the record it touched.</p>
-      <div className="mb-3 flex flex-wrap gap-2">
-        <input aria-label="Filter by action" className={inputCls + " !w-64"} placeholder="Filter by action, e.g. Edited" value={action} onChange={(e) => setAction(e.target.value)} />
-        <input aria-label="Filter by person" className={inputCls + " !w-64"} placeholder="Filter by email" value={actor} onChange={(e) => setActor(e.target.value)} />
-      </div>
-      <Card className="overflow-x-auto">
-        {!q.data ? <Spinner /> : q.data.length === 0 ? <p className="p-4 text-sm text-slate-400">Nothing recorded yet.</p> : (
-          <table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2.5">When</th><th>Who</th><th>Action</th><th>Record</th><th className="pr-2.5">Result</th></tr></thead>
-            <tbody>{q.data.map((e) => (
-              <tr key={e.id} className="border-b border-slate-900"><td className="whitespace-nowrap p-2.5 text-xs">{when(e.at)}</td><td className="text-xs">{e.actor}<span className="block text-slate-400">{(e.role || "").toLowerCase().replace("_", " ")}</span></td>
-                <td>{e.action}</td><td className="font-mono text-[11px] text-slate-400">{Object.entries(e.target || {}).map(([k, v]) => `${k}: ${String(v).slice(0, 10)}`).join(" · ") || "—"}</td>
-                <td className="pr-2.5"><Badge tone={e.status < 400 ? "teal" : "red"}>{e.status < 400 ? "done" : `refused ${e.status}`}</Badge></td></tr>))}</tbody></table>)}
-      </Card>
+    <Shell roles={["ADMIN", "SUPER_ADMIN"]} title="Audit log" actions={<Button onClick={csv}><Download className="h-4 w-4" aria-hidden />Download</Button>}>
+      <p className="mb-4 max-w-2xl text-sm text-slate-400">Who did what, and when. Every sign-in and change by your team is listed here automatically. Passwords and candidate answers are never recorded.</p>
+      <input aria-label="Search the audit log" className={inputCls + " mb-4 max-w-sm"} placeholder="Search by person or action" value={text} onChange={(e) => setText(e.target.value)} />
+      {rows.isLoading ? <Spinner /> : groups.length === 0 ? <Card className="p-6 text-sm text-slate-400">{q ? "Nothing matches that search." : "Nothing recorded yet."}</Card> : (
+        <div className="max-w-3xl space-y-5">{groups.map(([d, list]) => (
+          <section key={d}>
+            <h2 className="mb-1.5 text-sm font-semibold text-slate-300">{d}</h2>
+            <Card className="divide-y divide-slate-900">{list.map((r) => (
+              <div key={r.id} className="flex gap-3 px-4 py-2.5 text-sm">
+                <span className="w-16 shrink-0 tabular-nums text-slate-500">{time(r.at)}</span>
+                <span className="min-w-0"><span className="font-medium text-slate-100">{r.actor || "Someone"}</span>{" "}
+                  <span className="text-slate-300">{r.action.charAt(0).toLowerCase() + r.action.slice(1)}</span>
+                  {r.about && <span className="text-slate-300">: <span className="text-slate-100">{r.about}</span></span>}
+                  {!r.ok && !/^failed/i.test(r.action) && <span className="ml-1.5 text-xs font-medium text-red-300">(refused)</span>}</span>
+              </div>))}</Card>
+          </section>))}</div>)}
     </Shell>
   );
 }

@@ -93,3 +93,32 @@ def test_suspended_company_is_locked_out_and_attempt_cap_is_enforced(admin):
 def test_company_admin_cannot_reach_super_admin_routes(admin):
     assert admin.get("/api/super/overview").status_code == 403
     assert admin.post("/api/super/companies", {}).status_code in (403, 422)
+
+
+def test_removing_a_company_deletes_its_data_but_keeps_shared_candidates(admin):
+    sup = _super()
+    oid, email, pw = _company(sup, "Zeta Works")
+    z = Api(email, pw)
+    assert z.post("/api/auth/change-password", {"current_password": pw, "new_password": "Zeta-own-pass-9"}).status_code == 200
+    z = Api(email, "Zeta-own-pass-9")
+    _, [(zc, zsid)] = launch(z, slug="payment-settlement")
+    assert zc.post(f"/api/sessions/{zsid}/start", {"consent": True}).status_code == 200
+    shared = zc.get("/api/auth/me").json()["user"]["email"]
+    # the same person is also invited by the platform's own team
+    aid, _ = launch(admin, slug="payment-settlement")
+    r = admin.post(f"/api/assessments/{aid}/candidates", {"candidates": [{"email": shared, "name": "Shared"}]}).json()
+    psid = r["sessions"][0]["session_id"]
+    delete = lambda body: sup.c.request("DELETE", f"/api/super/companies/{oid}", json=body, headers={"x-csrf-token": sup.csrf})
+    assert delete({"confirm_name": "Zeta"}).status_code == 422                       # must type the exact name
+    out = delete({"confirm_name": "zeta works"})
+    assert out.status_code == 200, out.text
+    d = out.json()
+    assert d["candidates_kept"] == 1 and d["counts"]["sessions"] >= 1 and d["counts"]["assessments"] >= 1
+    assert oid not in {c["id"] for c in sup.get("/api/super/companies").json()["companies"]}
+    assert Api().c.post("/api/auth/login", json={"email": email, "password": "Zeta-own-pass-9"}).status_code == 401
+    assert admin.get(f"/api/review/sessions/{psid}").status_code == 200           # the platform's own attempt is untouched
+    with session_scope() as db:
+        assert db.get(m.Session, zsid) is None
+        assert db.query(m.Organization).filter_by(id=oid).count() == 0
+    me_org = admin.get("/api/auth/me").json()["org"]["id"]
+    assert sup.c.request("DELETE", f"/api/super/companies/{me_org}", json={"confirm_name": "x"}, headers={"x-csrf-token": sup.csrf}).status_code in (404, 409, 422)

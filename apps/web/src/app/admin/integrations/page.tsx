@@ -21,6 +21,11 @@ export default function Integrations() {
   const test = async () => { setBusy("test"); setErr(null); try { const r = await api("/admin/integrations/webhook/test", { body: {} }); await q.refetch(); r.ok ? toast("Test event delivered.") : setErr(r.error); } catch (e) { setErr((e as ApiError).message); } finally { setBusy(null); } };
   return (
     <Shell roles={["ADMIN"]} title="Integrations">
+      <Card className="mb-4 max-w-3xl p-4 text-sm text-slate-300">
+        <h2 className="font-semibold text-slate-50">What this page is for</h2>
+        <p className="mt-1">If your company tracks applicants in a hiring system (Zoho Recruit, Greenhouse, Lever, Darwinbox or your own), HexaIQ can send each candidate&apos;s score there automatically the moment it is ready, and again when you mark someone hired or rejected. Recruiters then see results in the tool they already use, without copying scores by hand.</p>
+        <p className="mt-1.5 text-slate-400">It is optional. If you only use HexaIQ&apos;s Results page and Excel downloads, you can ignore this page. Setting it up is a one-time task for your IT team.</p>
+      </Card>
       {!q.data || !f ? <Spinner /> : (
         <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <Card className="p-5">

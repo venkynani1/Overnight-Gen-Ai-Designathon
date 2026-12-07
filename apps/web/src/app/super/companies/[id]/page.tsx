@@ -1,8 +1,8 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, KeyRound, PauseCircle, PlayCircle, UserPlus } from "lucide-react";
+import { FileText, KeyRound, PauseCircle, PlayCircle, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError, inr, when } from "@/lib/api";
 import { BillBreakdown, INVOICE_TONE, MODEL_LABEL, MonthPicker, Plan, PlanEditor, planSummary, thisMonth } from "@/components/billing";
@@ -29,7 +29,8 @@ export default function Company() {
       <Badge tone={suspended ? "red" : "teal"}>{suspended ? "Suspended" : "Active"}</Badge>
       {!c.is_platform && (suspended
         ? <Button onClick={() => act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "ACTIVE" } }), "Access restored. The company's staff can sign in again.")}><PlayCircle className="h-4 w-4" aria-hidden />Restore access</Button>
-        : <Button variant="danger" onClick={() => { if (confirm(`Suspend ${c.name}? Their staff are signed out at once and cannot sign in; candidates cannot start new attempts.`)) act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "SUSPENDED" } }), "Suspended. Their staff have been signed out."); }}><PauseCircle className="h-4 w-4" aria-hidden />Suspend</Button>)}</>}>
+        : <Button variant="danger" onClick={() => { if (confirm(`Suspend ${c.name}? Their staff are signed out at once and cannot sign in; candidates cannot start new attempts.`)) act(() => api(`/super/companies/${id}`, { method: "PATCH", body: { status: "SUSPENDED" } }), "Suspended. Their staff have been signed out."); }}><PauseCircle className="h-4 w-4" aria-hidden />Suspend</Button>)}
+      {!c.is_platform && <RemoveCompany id={id} name={c.name} />}</>}>
       <p className="-mt-4 mb-4 text-sm text-slate-400"><Link href="/super/companies" className="text-teal-200 underline">Companies</Link> · {MODEL_LABEL[c.plan.model]}: {planSummary(c.plan)}</p>
       {msg && <Alert tone="ok" className="mb-3">{msg}</Alert>}
       {err && <Alert tone="error" className="mb-3">{err}</Alert>}
@@ -141,4 +142,27 @@ function Details({ c, onSaved, onErr }: any) {
       <div className="sm:col-span-2 flex justify-end"><Button variant="primary" type="submit" busy={busy}>Save details</Button></div>
     </form></Card>
   );
+}
+
+function RemoveCompany({ id, name }: { id: string; name: string }) {
+  const router = useRouter(); const qc = useQueryClient();
+  const [open, setOpen] = useState(false); const [typed, setTyped] = useState(""); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const remove = async () => {
+    setBusy(true); setErr(null);
+    try { await api(`/super/companies/${id}`, { method: "DELETE", body: { confirm_name: typed } }); qc.invalidateQueries({ queryKey: ["super-companies"] }); router.replace("/super/companies"); }
+    catch (x) { setErr((x as ApiError).message); setBusy(false); }
+  };
+  return (<>
+    <Button variant="danger" onClick={() => { setTyped(""); setErr(null); setOpen(true); }}><Trash2 className="h-4 w-4" aria-hidden />Remove</Button>
+    <Dialog open={open} onClose={() => setOpen(false)} title={`Remove ${name}?`}>
+      <div className="space-y-3 text-sm">
+        <p>This deletes the company with its staff accounts, assessments, candidates&apos; attempts and scores, the problems it wrote, and its unpaid invoices. It cannot be undone.</p>
+        <p className="text-slate-400">To stop access but keep the records, use Suspend instead. Companies with paid invoices can only be suspended.</p>
+        <Field label={`Type ${name} to confirm`}><input className={inputCls} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></Field>
+        {err && <Alert tone="error">{err}</Alert>}
+        <div className="flex justify-end gap-2"><Button onClick={() => setOpen(false)}>Cancel</Button>
+          <Button variant="danger" busy={busy} disabled={typed.trim().toLowerCase() !== name.toLowerCase()} reason="Type the company name first" onClick={remove}>Remove company</Button></div>
+      </div>
+    </Dialog>
+  </>);
 }

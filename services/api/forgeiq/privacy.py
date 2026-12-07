@@ -146,23 +146,18 @@ def export_candidate(db, org_id: str, email: str) -> dict:
             "note": "Camera stills and identity photos are not included in this file; their number is listed per attempt and they can be shown on request."}
 
 
-def erase_candidate(db, org_id: str, email: str) -> dict:
-    """Delete every record this company holds about one candidate: attempts, prompts, code, runs, scores, events,
-    stills, invitations and links. The person's sign-in account is removed too unless another company also invited them."""
-    u, ss = _candidate_sessions(db, org_id, email)
-    if not ss:
-        return {"attempts_deleted": 0, "account_deleted": False}
+def delete_tree(db, root: str, root_ids: set[str]) -> dict[str, set]:
+    """Delete these rows and every row that hangs off them (children first). Returns the ids removed per table."""
     from .db import Base
-    ids = {"sessions": {s.id for s in ss}}
+    ids = {root: set(root_ids)}
     tables = Base.metadata.sorted_tables
     keyless = []   # child tables without an id column: deleted by their link
-    # walk parent → child: collect every row that hangs off these sessions, then delete children first
-    for t in tables:
-        if t.name == "sessions":
+    for t in tables:   # parent → child: collect every row that depends on the rows already collected
+        if t.name == root:
             continue
         for fk in t.foreign_keys:
             parent = fk.column.table.name
-            if parent in ids and ids[parent]:
+            if parent in ids and ids[parent] and parent != t.name:
                 if "id" not in t.c:
                     keyless.append((t, fk.parent, parent))
                     continue
@@ -174,6 +169,16 @@ def erase_candidate(db, org_id: str, email: str) -> dict:
     for t in reversed(tables):
         if t.name in ids and ids[t.name]:
             db.execute(delete(t).where(t.c.id.in_(ids[t.name])))
+    return ids
+
+
+def erase_candidate(db, org_id: str, email: str) -> dict:
+    """Delete every record this company holds about one candidate: attempts, prompts, code, runs, scores, events,
+    stills, invitations and links. The person's sign-in account is removed too unless another company also invited them."""
+    u, ss = _candidate_sessions(db, org_id, email)
+    if not ss:
+        return {"attempts_deleted": 0, "account_deleted": False}
+    ids = delete_tree(db, "sessions", {s.id for s in ss})
     others = db.execute(select(m.Session.id).where(m.Session.candidate_id == u.id)).first()
     account = False
     if others is None:

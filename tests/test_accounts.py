@@ -101,20 +101,6 @@ def test_runner_self_check_is_shared_across_instances():
         r.set_runner_override(None)
 
 
-def test_guided_demo_start_and_return(admin):
-    r = admin.post("/api/demo/start")
-    assert r.status_code == 200, r.text
-    d = r.json()
-    cand = Api()
-    assert cand.join(d["join_token"]) == d["session_id"]
-    assert cand.get(f"/api/sessions/{d['session_id']}").json()["mode"] == "REPLAY"     # always the free scripted assistant
-    back = Api()
-    r = back.c.post("/api/demo/return", json={"token": d["return_token"]})
-    assert r.status_code == 200 and r.json()["user"]["role"] == "ADMIN"
-    assert Api().c.post("/api/demo/return", json={"token": d["return_token"]}).status_code == 401   # single use
-    assert admin.post("/api/demo/start").json()["assessment_id"] == d["assessment_id"]               # one demo assessment, reused
-
-
 def test_assessment_list_never_scores_expired_attempts_inline(admin):
     aid, cand, sid = started(admin)
     with session_scope() as db:

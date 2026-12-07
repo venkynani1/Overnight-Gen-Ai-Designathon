@@ -315,6 +315,39 @@ def edit_company(oid: str, body: CompanyPatch, ctx: Ctx = Depends(role("SUPER_AD
     return _company_view(db, o)
 
 
+class RemoveIn(BaseModel):
+    confirm_name: str = Field(max_length=200)
+
+
+@router.delete("/api/super/companies/{oid}")
+def remove_company(oid: str, body: RemoveIn, ctx: Ctx = Depends(role("SUPER_ADMIN")), db=Depends(get_db)):
+    """Remove a company and everything it holds: staff, assessments, attempts, problems it wrote, invoices.
+    Kept: candidates who also took another company's assessment (moved to the platform). Refused if any invoice was paid,
+    because paid invoices are tax records; suspend the company instead."""
+    from .privacy import delete_tree
+    o = _company(db, oid)
+    if o.is_platform:
+        raise DomainError(409, "platform", "The platform's own organisation cannot be removed.")
+    if body.confirm_name.strip().lower() != o.name.lower():
+        raise DomainError(422, "confirm_name", f"Type the company name exactly ({o.name}) to confirm.")
+    if db.execute(select(m.Invoice.id).where(m.Invoice.org_id == o.id, m.Invoice.status == "PAID")).first():
+        raise DomainError(409, "paid_invoices", "This company has paid invoices, which must be kept as tax records. Suspend the company instead.")
+    platform = db.execute(select(m.Organization).where(m.Organization.is_platform.is_(True))).scalars().first()
+    own = {a.id for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == o.id)).scalars()}
+    moved = 0
+    for u in db.execute(select(m.User).where(m.User.org_id == o.id, m.User.role == "CANDIDATE")).scalars():
+        elsewhere = db.execute(select(m.Session.id).where(m.Session.candidate_id == u.id, m.Session.assessment_id.not_in(own or {""}))).first()
+        if elsewhere and platform is not None:
+            u.org_id = platform.id
+            moved += 1
+    db.flush()
+    name = o.name
+    removed = delete_tree(db, "organizations", {o.id})
+    db.commit()
+    return {"removed": name, "candidates_kept": moved,
+            "counts": {k: len(v) for k, v in removed.items() if k in ("users", "assessments", "sessions", "challenges", "invoices")}}
+
+
 @router.post("/api/super/companies/{oid}/staff")
 def add_staff(oid: str, body: StaffIn, ctx: Ctx = Depends(role("SUPER_ADMIN")), db=Depends(get_db)):
     o = _company(db, oid)

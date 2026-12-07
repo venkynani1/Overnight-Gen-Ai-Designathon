@@ -25,7 +25,7 @@ export default function Account() {
     catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
   };
   return (
-    <Shell roles={["ADMIN", "EVALUATOR", "SUPER_ADMIN"]} title="Account">
+    <Shell roles={["ADMIN", "EVALUATOR", "SUPER_ADMIN", "CANDIDATE"]} title="Account">
       {first && <Alert tone="warn" className="mb-4 max-w-md" title="Choose your own password">You signed in with a temporary password from HexaIQ. Set your own password to continue; the temporary one stops working.</Alert>}
       <Card className="max-w-md p-6">
         <h2 className="text-lg font-semibold text-slate-50">Change password</h2>

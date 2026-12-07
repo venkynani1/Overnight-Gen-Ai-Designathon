@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import csv
 import io
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from . import models as m
 from .auth import COOKIE, Ctx, client_ip, hash_token, role
@@ -49,6 +50,24 @@ LABELS = {
     "PATCH /api/super/leads/{lid}": "Updated an enquiry",
     "POST /api/super/companies": "Created a company",
     "POST /api/auth/change-password": "Changed their password",
+    "PATCH /api/super/companies/{oid}": "Edited a company",
+    "DELETE /api/super/companies/{oid}": "Removed a company",
+    "POST /api/super/companies/{oid}/staff": "Added a company user",
+    "POST /api/super/users/{uid}/reset-password": "Reset a user's password",
+    "POST /api/super/companies/{oid}/invoices": "Created an invoice",
+    "POST /api/super/invoices/{iid}/{action}": "Updated an invoice",
+    "POST /api/sessions/{sid}/rescore": "Scored an attempt again",
+    "PATCH /api/challenges/{cid}/bank": "Changed a problem's question-bank details",
+    "POST /api/challenge-versions/{vid}/validate": "Checked a problem draft",
+    "POST /api/builder/draft": "Drafted a problem with the AI builder",
+    "POST /api/admin/privacy/purge": "Ran the data clean-up",
+    "POST /api/admin/provider/verify": "Checked the AI connection",
+    "POST /api/admin/provider/live-test": "Tested the AI connection",
+    "POST /api/admin/cost/refresh-prices": "Refreshed AI prices",
+    "PUT /api/admin/cost/assumptions": "Changed cost assumptions",
+    "POST /api/admin/cost/simulate": "Ran a cost estimate",
+    "POST /api/admin/requests/{rid}/reconcile": "Settled an AI usage record",
+    "POST /api/email-templates/preview": "Previewed an email",
 }
 
 
@@ -90,7 +109,7 @@ async def middleware(request: Request, call_next):
     return response
 
 
-def _rows(db, ctx: Ctx, action: str | None, actor: str | None, limit: int):
+def _rows(db, ctx: Ctx, action: str | None, actor: str | None, limit: int, q_: str | None = None):
     q = select(m.AuditEvent).order_by(m.AuditEvent.created_at.desc()).limit(limit)
     if ctx.user.role != "SUPER_ADMIN":
         q = q.where(m.AuditEvent.org_id == ctx.user.org_id)
@@ -98,25 +117,79 @@ def _rows(db, ctx: Ctx, action: str | None, actor: str | None, limit: int):
         q = q.where(m.AuditEvent.action.ilike(f"%{action}%"))
     if actor:
         q = q.where(m.AuditEvent.actor_email.ilike(f"%{actor}%"))
+    if q_:   # one search box: who or what
+        q = q.where(or_(m.AuditEvent.action.ilike(f"%{q_}%"), m.AuditEvent.actor_email.ilike(f"%{q_}%")))
     return db.execute(q).scalars().all()
 
 
-def _view(e: m.AuditEvent) -> dict:
-    return {"id": e.id, "at": e.created_at.isoformat(), "actor": e.actor_email, "role": e.actor_role, "action": e.action,
-            "target": e.target, "status": e.status_code}
+def _about(db, target: dict | None, cache: dict) -> str:
+    """What the action touched, in words (an assessment's title, a candidate's name), instead of record ids."""
+    t = target or {}
+
+    def look(kind, key, fn):
+        if key not in cache:
+            try:
+                cache[key] = fn() or ""
+            except Exception:
+                cache[key] = ""
+        return cache[key]
+    if "sid" in t:
+        def sess():
+            s = db.get(m.Session, t["sid"])
+            if s is None:
+                return ""
+            u, a = db.get(m.User, s.candidate_id), db.get(m.Assessment, s.assessment_id)
+            return f"{u.display_name if u else 'a candidate'} on {a.title if a else 'an assessment'}"
+        return look("s", "s:" + t["sid"], sess)
+    if "aid" in t:
+        return look("a", "a:" + t["aid"], lambda: (db.get(m.Assessment, t["aid"]) or SimpleNamespace(title="")).title)
+    if "cid" in t:
+        return look("c", "c:" + t["cid"], lambda: (db.get(m.Challenge, t["cid"]) or SimpleNamespace(title="")).title)
+    if "vid" in t:
+        def ver():
+            v = db.get(m.ChallengeVersion, t["vid"])
+            c = v and db.get(m.Challenge, v.challenge_id)
+            return f"{c.title} (version {v.version})" if c else ""
+        return look("v", "v:" + t["vid"], ver)
+    if "iid" in t:
+        return look("i", "i:" + t["iid"], lambda: (db.get(m.Invitation, t["iid"]) or SimpleNamespace(email="")).email)
+    if "oid" in t:
+        return look("o", "o:" + t["oid"], lambda: (db.get(m.Organization, t["oid"]) or SimpleNamespace(name="")).name)
+    if "uid" in t:
+        return look("u", "u:" + t["uid"], lambda: (db.get(m.User, t["uid"]) or SimpleNamespace(email="")).email)
+    if "tid" in t:
+        return look("t", "t:" + t["tid"], lambda: (db.get(m.EmailTemplate, t["tid"]) or SimpleNamespace(name="")).name)
+    return ""
+
+
+def _action(e: m.AuditEvent) -> str:
+    a = e.action.removeprefix("Failed: ")   # a refusal is shown by its result, not in the wording
+    if a.split(" ", 1)[0] in ("POST", "PUT", "PATCH", "DELETE"):   # a route with no friendly label yet
+        return "Made a change"
+    return a
+
+
+def _view(e: m.AuditEvent, db=None, cache: dict | None = None) -> dict:
+    return {"id": e.id, "at": e.created_at.isoformat(), "actor": e.actor_email, "role": e.actor_role, "action": _action(e),
+            "about": _about(db, e.target, cache if cache is not None else {}) if db is not None else "",
+            "target": e.target, "status": e.status_code, "ok": e.status_code < 400}
 
 
 @router.get("/api/admin/audit")
-def audit_log(action: str | None = None, actor: str | None = None, limit: int = 300, ctx: Ctx = Depends(role("ADMIN", "SUPER_ADMIN")), db=Depends(get_db)):
-    return [_view(e) for e in _rows(db, ctx, action, actor, max(1, min(limit, 2000)))]
+def audit_log(action: str | None = None, actor: str | None = None, q: str | None = None, limit: int = 300,
+              ctx: Ctx = Depends(role("ADMIN", "SUPER_ADMIN")), db=Depends(get_db)):
+    cache: dict = {}
+    return [_view(e, db, cache) for e in _rows(db, ctx, action, actor, max(1, min(limit, 2000)), q)]
 
 
 @router.get("/api/admin/audit.csv")
-def audit_csv(action: str | None = None, actor: str | None = None, ctx: Ctx = Depends(role("ADMIN", "SUPER_ADMIN")), db=Depends(get_db)):
+def audit_csv(action: str | None = None, actor: str | None = None, q: str | None = None, ctx: Ctx = Depends(role("ADMIN", "SUPER_ADMIN")), db=Depends(get_db)):
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Time (UTC)", "Who", "Role", "Action", "Target", "Result"])
-    for e in _rows(db, ctx, action, actor, 10000):
+    w.writerow(["Time (UTC)", "Who", "Role", "Action", "About", "Result"])
+    cache: dict = {}
+    safe = lambda x: ("'" + x) if x[:1] in "=+-@" else x   # spreadsheet formula injection
+    for e in _rows(db, ctx, action, actor, 10000, q):
         w.writerow([e.created_at.isoformat(timespec="seconds"), e.actor_email or "", e.actor_role or "",
-                    ("'" + e.action) if e.action[:1] in "=+-@" else e.action, " ".join(f"{k}={v}" for k, v in (e.target or {}).items()), e.status_code])
+                    safe(_action(e)), safe(_about(db, e.target, cache)), "done" if e.status_code < 400 else f"refused ({e.status_code})"])
     return Response(buf.getvalue(), media_type="text/csv", headers={"content-disposition": 'attachment; filename="hexaiq-audit-log.csv"'})

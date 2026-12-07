@@ -370,18 +370,17 @@ FULL_PROCTORING = {"enabled": True, "tab_switch": True, "fullscreen": True, "pas
 
 
 def curate_platform(db, keep_prefixes=("Prime Number",)) -> list[str]:
-    """Keep the named assessments (plus the synthetic sample and the guided demo); remove every other one with all its
+    """Keep the named assessments (plus the synthetic sample); remove every other one with all its
     attempts; then create the curated medium-to-hard assessments for the demo candidate."""
     from types import SimpleNamespace
 
-    from .demo import DEMO_TITLE
     from .extras import add_candidates
     from .manage import purge_assessments
     from .providers import default_provider_for_new_assessment
     s = get_settings()
     org = db.execute(select(m.Organization).where(m.Organization.name == DEMO_ORG)).scalar_one()
     keep = {a.id for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == org.id)).scalars()
-            if a.title.startswith(tuple(keep_prefixes)) or a.title == DEMO_TITLE or (a.is_synthetic and a.archived_at is None)}
+            if a.title.startswith(tuple(keep_prefixes)) or (a.is_synthetic and a.archived_at is None)}
     log = [f"removed {purge_assessments(db, org.id, keep)} assessments with all their attempts; kept {len(keep)}"]
     admin = db.execute(select(m.User).where(m.User.email == s.seed_admin_email.lower())).scalar_one()
     demo = db.execute(select(m.User).where(m.User.email == s.seed_candidate_email.lower())).scalar_one()

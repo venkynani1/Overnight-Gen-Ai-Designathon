@@ -106,12 +106,23 @@ def setup(request: Request):
         return {"ok": True, "log": log}
     if step == "schema":
         return {"ok": True, "log": [f"applied {len(STATEMENTS)} idempotent schema statements"]}
+    if step == "remove-assessments":   # named assessments of the platform's own organisation, with all their attempts
+        from .manage import purge_assessments
+        drop = {x for x in request.query_params.get("ids", "").split(",") if x}
+        with session_scope() as db:
+            org = db.execute(select(m.Organization).where(m.Organization.is_platform.is_(True))).scalars().first()
+            mine = {a.id: a.title for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == org.id)).scalars()}
+            unknown = drop - set(mine)
+            if unknown:
+                raise DomainError(404, "not_found", f"Not assessments of the platform organisation: {sorted(unknown)}")
+            n = purge_assessments(db, org.id, keep=set(mine) - drop)
+        return {"ok": True, "log": [f"removed {n} assessments: " + "; ".join(mine[i] for i in sorted(drop))]}
     with redirect_stdout(buf), session_scope() as db:
         from sqlalchemy import select as _sel
         org = db.execute(_sel(m.Organization).where(m.Organization.name == "ForgeIQ Demo Org")).scalar_one_or_none()
         if step in ("all", "core") or org is None:
             org = seed_core(db, validate=request.query_params.get("validate", "1") == "1", only=request.query_params.get("only"))
-        if step in ("all", "synthetic"):
+        if step == "synthetic":   # sample (non-AI) results are no longer added by default
             seed_synthetic(db, org)
     return {"ok": True, "log": buf.getvalue().splitlines(), "runner": get_runner().validate()}
 
@@ -1393,9 +1404,6 @@ app.include_router(_accounts_router)
 from .calibration import router as _calibration_router  # noqa: E402
 
 app.include_router(_calibration_router)
-from .demo import router as _demo_router  # noqa: E402
-
-app.include_router(_demo_router)
 from .billing import router as _billing_router  # noqa: E402
 
 app.include_router(_billing_router)
