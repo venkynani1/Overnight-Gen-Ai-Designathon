@@ -224,6 +224,23 @@ def org_of(db, sess: m.Session) -> str | None:
     return a.org_id if a else None
 
 
+def extract_grade_json(text: str) -> dict | None:
+    """The grading object from a model answer, even when braces appear before it (a quoted prompt such as
+    "return{}"), text or a second object follows it, it sits in a code fence, or a quoted excerpt carries a raw
+    line break (strict=False)."""
+    dec = json.JSONDecoder(strict=False)
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = dec.raw_decode(text, i)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and "prompt_quality" in obj:
+            return obj
+    return None
+
+
 def evaluator_model(sess: m.Session, db=None) -> str:
     """The model that scores prompts. A second, independent model can be configured (platform key or the company's own)."""
     from .config import get_settings
@@ -274,15 +291,12 @@ class ClaudeGrader:
         ledger.record_platform_usage(db, sess.id, req, final["usage"], provider.normalize_usage(final["usage"]), final.get("usage_source") or provider.usage_source)
         if final.get("stop_reason") in ("length", "max_tokens"):
             raise GraderError("Evaluator answer was cut off at the token limit.")
-        mm = re.search(r"\{.*\}", text, re.S)
-        if not mm:
+        if "{" not in text:
             raise GraderError("Evaluator returned no JSON object.")
-        try:
-            # strict=False: an excerpt quoted from a multi-line prompt may carry a raw line break inside a JSON string
-            out = json.loads(mm.group(0), strict=False)
-        except ValueError as e:
+        out = extract_grade_json(text)
+        if out is None:
             req.error = f"unparseable evaluator output: {text[:240]}"
-            raise GraderError("Evaluator returned malformed JSON.") from e
+            raise GraderError("Evaluator returned malformed JSON.")
         out["meta"] = {"evaluator": self.source, "model": model, "request_id": req.id,
                        "input_evidence_hash": hashlib.sha256(user.encode()).hexdigest()}
         return out

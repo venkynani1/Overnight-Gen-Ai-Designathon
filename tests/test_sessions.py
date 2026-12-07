@@ -277,3 +277,11 @@ def test_first_pass_success_earns_improvement_through_the_unsent_build_note(admi
     pi = ev["scorecard"]["components"]["PROMPT_IMPROVEMENT"]
     assert pi["points"] >= 5 and "Draft, not sent" in pi["criteria"][0]["evidence"][0]["label"]
     assert ev["scorecard"]["components"]["DEBUG_TEST_CASES"]["points"] == 20.0
+
+
+def test_grade_json_is_found_despite_braces_before_it_fences_and_line_breaks():
+    body = '{"prompt_quality": [{"message_id": "m", "dimension": "x", "points": 2, "excerpt": "line one\nline two"}], "prompt_improvement": []}'
+    for text in [body, "The prompt says retuern{} so... " + body, "```json\n" + body + "\n```", body + "\nNote: {not json}", '{"a": 1} ' + body]:
+        out = scoring.extract_grade_json(text)
+        assert out and out["prompt_quality"][0]["excerpt"] == "line one\nline two", text[:40]
+    assert scoring.extract_grade_json('{"prompt_quality": [ {"cut off') is None
