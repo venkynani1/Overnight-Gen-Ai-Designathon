@@ -56,6 +56,12 @@ def _llm(system: str, messages: list[dict], max_tokens: int) -> str:
             if e["type"] == "delta":
                 text += e["text"]
     except Exception as e:  # provider errors are shown to the admin in plain words
+        from .providers import ProviderConfigError, ProviderRejected
+        if isinstance(e, (ProviderRejected, ProviderConfigError)) and getattr(e, "status", None) in (401, 403) or "invalid, expired or deactivated" in str(e):
+            raise DomainError(502, "ai_key_invalid", "The AI provider refused HexaIQ's API key (it is invalid, expired or deactivated). "
+                                                     "Renew the AICredits key on the API project, then try again. Nothing was charged.")
+        if isinstance(e, ProviderRejected):
+            raise DomainError(502, "ai_failed", f"The AI provider refused the request: {str(e)[:200]}")
         raise DomainError(502, "ai_failed", f"The AI could not answer ({type(e).__name__}). Try again in a moment.")
     return text
 
