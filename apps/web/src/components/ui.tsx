@@ -1,6 +1,8 @@
 "use client";
 // HexaIQ primitives: Tailwind + accessible markup, motion from `motion/react` (respects reduced-motion via MotionConfig).
 import clsx from "clsx";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import React, { useEffect, useId, useRef, useSyncExternalStore } from "react";
@@ -170,21 +172,15 @@ export function Toaster() {
 }
 
 /** Minimal, safe renderer for the challenge statement (headings, bold, inline code, lists). No raw HTML. */
+/** Problem statements and other trusted-format text. Full Markdown (headings, tables, code blocks, links) via
+ *  react-markdown: raw HTML is never rendered, links open in a new tab. */
 export function Markdown({ text }: { text: string }) {
-  const inline = (s: string, k: number) => s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((p, i) =>
-    p.startsWith("`") ? <code key={`${k}-${i}`}>{p.slice(1, -1)}</code> : p.startsWith("**") ? <strong key={`${k}-${i}`}>{p.slice(2, -2)}</strong> : <React.Fragment key={`${k}-${i}`}>{p}</React.Fragment>);
-  const blocks: React.ReactNode[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
-  const flush = () => { if (list) { const L = list.ordered ? "ol" : "ul"; blocks.push(<L key={`l${blocks.length}`}>{list.items.map((it, i) => <li key={i}>{inline(it, i)}</li>)}</L>); list = null; } };
-  text.split("\n").forEach((line, i) => {
-    const ol = line.match(/^\d+\.\s+(.*)/), ul = line.match(/^- (.*)/);
-    if (ol || ul) { const ordered = !!ol; if (!list || list.ordered !== ordered) { flush(); list = { ordered, items: [] }; } list.items.push((ol || ul)![1]); return; }
-    flush();
-    if (line.startsWith("# ")) blocks.push(<h1 key={`h${i}`}>{line.slice(2)}</h1>);
-    else if (line.trim()) blocks.push(<p key={`p${i}`}>{inline(line, i)}</p>);
-  });
-  flush();
-  return <div className="md text-sm text-slate-300">{blocks}</div>;
+  return (
+    <div className="md text-sm text-slate-300">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml
+        components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> }}>{text || ""}</ReactMarkdown>
+    </div>
+  );
 }
 
 /** A headline number: display numerals, a plain label, one line of context. */

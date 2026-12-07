@@ -796,7 +796,8 @@ def challenges(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db
         out.append({"id": c.id, "slug": c.slug, "title": c.title, "difficulty": c.difficulty, "library": lib, "role": c.role, "level": c.level,
                     "languages": __import__("forgeiq.languages", fromlist=["x"]).supported(c.slug),
                     "versions": [{"id": v.id, "version": v.version, "status": v.status, "language": v.language,
-                                  "tests": len(v.tests), "validated": bool((v.validation_report or {}).get("ok"))} for v in c.versions]})
+                                  "tests": len(v.tests), "validated": bool((v.validation_report or {}).get("ok"))}
+                                 for v in c.versions if not lib or v.status == "PUBLISHED"]})
     return out
 
 
@@ -815,9 +816,47 @@ def _usable_cv(db, ctx: Ctx, vid: str) -> m.ChallengeVersion:
     return _own_cv(db, ctx, vid)
 
 
+def _changes(db, cv: m.ChallengeVersion, private: bool) -> dict | None:
+    """What changed from the previous version of the same problem, in plain terms (None for version 1)."""
+    import difflib
+    q = select(m.ChallengeVersion).where(m.ChallengeVersion.challenge_id == cv.challenge_id, m.ChallengeVersion.version < cv.version)
+    if not private:   # library problems: compare only with what HexaIQ published, never with its drafts
+        q = q.where(m.ChallengeVersion.status == "PUBLISHED")
+    prev = db.execute(q.order_by(m.ChallengeVersion.version.desc())).scalars().first()
+    if prev is None:
+        return None
+    vis = (lambda t: True) if private else (lambda t: t.visibility == "PUBLIC")
+    old = {(t.suite, t.key): t for t in prev.tests if vis(t)}
+    new = {(t.suite, t.key): t for t in cv.tests if vis(t)}
+    same = lambda a, b: (a.input, a.expected, a.visibility, a.name, a.tags) == (b.input, b.expected, b.visibility, b.name, b.tags)
+    lab = lambda k: f"{k[0].title()} {k[1]}"
+    diff = "\n".join(difflib.unified_diff(prev.statement_md.splitlines(), cv.statement_md.splitlines(), f"version {prev.version}", f"version {cv.version}", lineterm="", n=1))
+    out = {"from_version": prev.version, "from_id": prev.id,
+           "statement_changed": prev.statement_md != cv.statement_md, "statement_diff": diff[:12000],
+           "starter_changed": prev.starter_code != cv.starter_code,
+           "tests_added": [lab(k) for k in new if k not in old], "tests_removed": [lab(k) for k in old if k not in new],
+           "tests_changed": [lab(k) for k in new if k in old and not same(old[k], new[k])],
+           "limits_changed": [x for x, a, b in [("time limit", prev.time_limit_s, cv.time_limit_s), ("token budget", prev.token_budget, cv.token_budget)] if a != b],
+           "rubric_changed": (prev.rubric or {}).get("anchors") != (cv.rubric or {}).get("anchors")}
+    if private:
+        out["reference_changed"] = (prev.reference.code if prev.reference else "") != (cv.reference.code if cv.reference else "")
+        out["bug_changed"] = [(r.operator, r.params, r.variant_code) for r in prev.bug_recipes] != [(r.operator, r.params, r.variant_code) for r in cv.bug_recipes]
+    return out
+
+
 @app.get("/api/challenge-versions/{vid}")
 def challenge_version(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
-    return _cv_admin(_own_cv(db, ctx, vid))
+    cv = db.get(m.ChallengeVersion, vid)
+    if cv is not None and cv.challenge.org_id != ctx.user.org_id and cv.challenge.shared and cv.status == "PUBLISHED":
+        # A HexaIQ library problem: readable so a company can see what it is choosing and what changed between versions.
+        # Its hidden tests, reference solution and debug bug stay private to HexaIQ.
+        v = _cv_admin(cv)
+        hidden = sum(t["visibility"] == "HIDDEN" for t in v["tests"])
+        v.update({"library": True, "read_only": True, "reference_code": "", "bug_recipes": [], "hidden_tests": hidden,
+                  "tests": [t for t in v["tests"] if t["visibility"] == "PUBLIC"], "changes": _changes(db, cv, private=False)})
+        return v
+    cv = _own_cv(db, ctx, vid)
+    return {**_cv_admin(cv), "library": False, "read_only": cv.status != "DRAFT", "changes": _changes(db, cv, private=True)}
 
 
 class TestIn(BaseModel):
@@ -848,7 +887,7 @@ class VersionIn(BaseModel):
     reference_code: str = Field(max_length=20000)
     bug_recipes: list[RecipeIn]
     language: str = Field(default="python", pattern="^python$")  # only implemented languages are selectable
-    rubric_anchors: dict[str, str] | None = None   # wording of the four prompt-quality dimensions
+    rubric_anchors: dict | None = None   # wording of the four prompt-quality dimensions (other stored keys are sent back and ignored)
 
 
 class ChallengeIn(BaseModel):
@@ -907,10 +946,11 @@ def update_version(vid: str, body: VersionIn, ctx: Ctx = Depends(role("ADMIN")),
     if body.rubric_anchors is not None:
         from .scoring import PQ_DIMS
         dims = {k for k, _ in PQ_DIMS}
-        if set(body.rubric_anchors) - dims:
-            raise DomainError(422, "bad_rubric", "Unknown prompt-quality dimension.")
         rub = dict(cv.rubric or {})
-        rub["anchors"] = {**(rub.get("anchors") or {}), **{k: v.strip()[:600] for k, v in body.rubric_anchors.items() if v.strip()}}
+        # Only the four dimension wordings can be edited. Seeded problems also keep structured anchor data (for example
+        # score levels) that the editor sends back unchanged; it is ignored here, not rejected.
+        rub["anchors"] = {**(rub.get("anchors") or {}), **{k: v.strip()[:600] for k, v in body.rubric_anchors.items()
+                                                            if k in dims and isinstance(v, str) and v.strip()}}
         cv.rubric = rub
     cv.time_limit_s, cv.token_budget, cv.warn_thresholds = body.time_limit_s, body.token_budget, sorted(body.warn_thresholds)
     cv.tests.clear()

@@ -63,7 +63,14 @@ export default function Assessments() {
   // Several problems: only languages every chosen problem supports.
   const langsFor = (vid: string, more: string[] = f?.more || []) => [vid, ...more].map(langs1).reduce((a, b) => a.filter((x) => b.includes(x)));
   const [kept, setKept] = useState(false);
-  const [waiting, setWaiting] = useState(false);   // an unsaved new assessment is kept but its form is closed   // the form on screen was restored from unsaved work
+  const [waiting, setWaiting] = useState(false);
+  const [justMade, setJustMade] = useState<string | null>(null);   // just created with the AI builder
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("created");
+    if (!id) return;
+    setJustMade(id); window.history.replaceState(null, "", "/admin/assessments");
+    setTimeout(() => document.getElementById(`a-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 600);
+  }, []);   // an unsaved new assessment is kept but its form is closed   // the form on screen was restored from unsaved work
   const loaded = useRef(false);
   const base = useRef("");   // the form as it was opened: unchanged forms are not kept
   const fresh = (nf: Form) => { base.current = JSON.stringify(nf); setF(nf); };
@@ -132,7 +139,8 @@ export default function Assessments() {
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Show archived</label></div>
       {as.isLoading ? <Spinner /> : rows.length === 0 ? <Card className="p-10 text-center text-sm text-slate-500">No assessments yet. Press “New assessment”.</Card> : (
         <div className="grid gap-3 lg:grid-cols-2">{rows.map((a) => (
-          <Card key={a.id} className={clsx("flex flex-col p-4", a.archived && "opacity-60")}>
+          <Card key={a.id} id={`a-${a.id}`} className={clsx("flex flex-col p-4", a.archived && "opacity-60", justMade === a.id && "ring-2 ring-teal-400")}>
+            {justMade === a.id && <p className="mb-2 text-xs font-medium text-teal-300">Just created with AI. Invite candidates from here, or press Edit to adjust it.</p>}
             <div className="flex flex-col-reverse items-start justify-between gap-2 sm:flex-row">
               <div className="min-w-0"><div className="font-semibold text-slate-100">{a.title}</div><div className="text-xs text-slate-500">{(a.problems || []).length > 1 ? `${a.problems.length} problems + debug round: ${a.problems.join(", ")}` : `Problem: ${a.challenge}`}</div></div>
               <div className="flex shrink-0 flex-wrap justify-end gap-1"><ModeBadge mode={a.mode} />{a.difficulty && <Badge>{a.difficulty}</Badge>}{a.proctoring?.enabled && <Badge tone="blue">proctored</Badge>}{a.archived && <Badge>archived</Badge>}</div>
@@ -158,6 +166,9 @@ export default function Assessments() {
       <Dialog open={!!f} onClose={() => close(false)} title={f?.id ? "Edit assessment" : "New assessment"} wide>
         {f && (
           <div className="space-y-5">
+            {!f.id && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-teal-700/50 bg-teal-500/10 px-3 py-2.5 text-sm">
+              <span className="text-slate-200">Rather describe what you need? The AI drafts the problems and tests, checks them, and builds the assessment.</span>
+              <Link href="/admin/builder" className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-md bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-600">Generate with AI</Link></div>}
             {kept && <div className="flex flex-wrap items-center gap-2 rounded-md bg-teal-500/10 px-3 py-2 text-xs text-teal-200"><span>Your unsaved changes were kept while you were away.</span>
               <button className="ml-auto underline" onClick={discardKept}>{f.id ? "Discard my changes" : "Discard and start again"}</button></div>}
             <section>

@@ -307,6 +307,10 @@ def prepare_debug(session_id: str):
         statement = cv.statement_md
         # Never switch a candidate to a different exercise: only defects in THEIR code are used. If nothing applies,
         # the session goes to technical review.
+        # An author-written buggy version (template "debug_buggy_code") is never given to the candidate; it tells the AI
+        # which kind of bug to plant in the candidate's own code.
+        ref = cv.reference.code if cv.reference else ""
+        bug_hint = next((mutation.unified(ref, r["variant_code"]) for r in recipes if r["operator"] == "prepared_variant" and r.get("variant_code") and ref), None)
         recipes = [r for r in recipes if r["operator"] != "prepared_variant"]
         author_rule = bool(recipes)
         db.expunge_all()
@@ -342,7 +346,7 @@ def prepare_debug(session_id: str):
     def ai_candidates():
         from . import aibug
         report: dict = {}
-        out = aibug.propose(session_id, source, lang, statement, report=report)
+        out = aibug.propose(session_id, source, lang, statement, report=report, hint=bug_hint)
         tally["ai_proposed"] += len(out)
         tally["ai_error"] = report.get("error")
         return [("ai_bug", {"operator": "ai_bug", "auto": True, "summary": summary}, mutated) for summary, mutated in out]

@@ -287,13 +287,16 @@ def draft(body: DraftIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     spec = normalize_spec(body.spec)
     if body.index >= len(spec["problems"]):
         raise DomainError(422, "bad_index", "There is no such problem in the plan.")
-    p = spec["problems"][body.index]
+    return _draft_one(ctx, spec["problems"][body.index], body.index, body.avoid)
+
+
+def _draft_one(ctx: Ctx, p: dict, index: int, avoid: list[str]) -> dict:
     mode = _mode(ctx.user.org_id)
     if mode == "SCRIPTED":
-        d = scripted_draft(p, body.index, body.avoid)
+        d = scripted_draft(p, index, avoid)
     else:
         user = (f"Topic: {p['topic']}\nDifficulty: {p['difficulty']}\nPublic tests: exactly {p['public_tests']}\nHidden tests: exactly {p['hidden_tests']}\n"
-                + (f"It must be clearly different from: {', '.join(body.avoid)}\n" if body.avoid else "") + "Return the JSON object now.")
+                + (f"It must be clearly different from: {', '.join(avoid)}\n" if avoid else "") + "Return the JSON object now.")
         d = _json(_llm(DRAFT_SYSTEM, [{"role": "user", "content": user}], 8000, ctx.user.org_id))
         if not d or not all(isinstance(d.get(k), str) and d[k].strip() for k in ("title", "statement_md", "starter_code", "reference_solution")) or not isinstance(d.get("tests"), list):
             return {"ok": False, "errors": ["The AI's draft was incomplete. Press Regenerate to try again."], "mode": mode}
@@ -311,6 +314,34 @@ def draft(body: DraftIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
         tests, errs = _run_reference(d["reference_solution"], tests)
     return {"ok": not errs, "errors": errs, "mode": mode, "problem": {**d, "tests": tests},
             "counts": {"public": pub, "hidden": hid, "asked_public": p["public_tests"], "asked_hidden": p["hidden_tests"]}}
+
+
+class ProblemGenIn(BaseModel):
+    topic: str = Field(min_length=3, max_length=300)
+    difficulty: str = Field(default="medium", pattern="^(easy|medium|hard)$")
+    public_tests: int = Field(default=3, ge=1, le=6)
+    hidden_tests: int = Field(default=5, ge=2, le=12)
+
+
+@router.post("/api/builder/problem")
+def generate_problem(body: ProblemGenIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """New problem with AI, straight into the problem bank: the AI drafts it, the reference solution is run against every
+    test in the isolated runner, and the problem is published only if everything passes (the same checks as an upload)."""
+    from . import auth
+    from .manage import publish_problem
+    auth.rate_limit(db, f"builder-draft:{ctx.user.id}", 30, 600)
+    if _mode(ctx.user.org_id) == "SCRIPTED":
+        raise DomainError(409, "scripted", "AI problem generation needs a live AI connection. Use the template or write the problem yourself.")
+    p = {"topic": body.topic.strip(), "difficulty": body.difficulty, "public_tests": body.public_tests, "hidden_tests": body.hidden_tests}
+    d = _draft_one(ctx, p, 0, [])
+    if not d["ok"]:
+        return {"ok": False, "errors": d["errors"]}
+    pr = d["problem"]
+    tests = [{"suite": "BUILD", "visibility": t["visibility"], "key": t["key"], "name": t["name"], "input": t["input"], "expected": None,
+              "has_expected": False, "tags": [], "weight": 1.0} for t in pr["tests"]]
+    r = publish_problem(db, ctx, {"title": pr["title"], "description": pr["statement_md"], "starter_code": pr["starter_code"],
+                                  "reference_solution": pr["reference_solution"], "difficulty": body.difficulty}, tests)
+    return {**r, "title": pr["title"]}
 
 
 def _fixtures() -> Path:

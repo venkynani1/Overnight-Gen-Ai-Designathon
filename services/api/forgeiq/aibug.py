@@ -49,7 +49,7 @@ def _acceptable(source: str, code: str) -> bool:
     return not any(re.search(r"(#|//|/\*).*\b(bug|defect|wrong|error|fix)\b", l, re.I) for l in added)
 
 
-def propose(session_id: str, source: str, language: str, statement: str, report: dict | None = None) -> list[tuple[str, str]]:
+def propose(session_id: str, source: str, language: str, statement: str, report: dict | None = None, hint: str | None = None) -> list[tuple[str, str]]:
     """Ask the session's live provider for candidate bugs. Returns [(summary, mutated_code)]; [] when no live model is
     available (replay and test sessions) or the call fails, in which case the caller uses its deterministic options."""
     from . import ledger
@@ -69,7 +69,10 @@ def propose(session_id: str, source: str, language: str, statement: str, report:
             report["error"] = "AI provider not configured"
             return []
         user = (f"<problem>\n{statement.strip()}\n</problem>\n\n<language>{LABELS.get(language, language)}</language>\n\n"
-                f"<working_solution>\n{source}\n</working_solution>\n\nReturn the JSON object now.")
+                f"<working_solution>\n{source}\n</working_solution>\n\n"
+                + (f"<author_bug_example>\nThe problem author wants this KIND of bug. Here it is in the author's own solution (a diff):\n{hint}\n"
+                   "Plant the same kind of mistake in the candidate's code above (adapted to their names and structure).\n</author_bug_example>\n\n" if hint else "")
+                + "Return the JSON object now.")
         req = m.ModelRequest(session_id=session_id, idempotency_key=f"debugprep:{hashlib.sha256((session_id + user).encode()).hexdigest()[:24]}:{uuid.uuid4().hex[:12]}",
                              purpose="DEBUG_PREP", provider=sess.provider, model=model, state="STREAMING", settings={"max_tokens": 4000})
         db.add(req)

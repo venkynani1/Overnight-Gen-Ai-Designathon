@@ -33,7 +33,8 @@ def ensure_debug_suite(cv: m.ChallengeVersion) -> bool:
 
 
 def ai_debug(cv: m.ChallengeVersion) -> bool:
-    """The author gave no bug rule: the debug bug is planted per candidate (AI first, deterministic fallback)."""
+    """The author gave no comparison rule: the debug bug is planted per candidate (AI first, deterministic fallback).
+    An author-written buggy version, if any, tells the AI which kind of bug to plant."""
     return not any(r.operator == "cmp_swap" for r in cv.bug_recipes)
 
 

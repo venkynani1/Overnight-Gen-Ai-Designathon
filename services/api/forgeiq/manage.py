@@ -222,9 +222,12 @@ PROBLEM_FIELDS = [
     ("starter_code", 'def solve(payload):\n    """Implement the contract from the problem statement."""\n    raise NotImplementedError\n', "Code the candidate starts from. Must define solve(payload) and must NOT already pass the tests."),
     ("reference_solution", "", "Your correct Python solution. Kept private. Used to check the tests and to compute any expected output you leave blank."),
     ("time_limit_minutes", 45, "Default duration (you can change it per assessment)."),
-    ("debug_bug_from", "<", "OPTIONAL. The comparison in a passing solution that the platform flips to create the DEBUG bug: one of > >= < <= == !=. Leave this and debug_bug_to empty to let the AI plant a realistic bug in each candidate's own code."),
+    ("debug_bug_from", "<", "OPTIONAL, quick option for comparison bugs only. The comparison in a passing solution that the platform flips to create the DEBUG bug: one of > >= < <= == !=. For any other kind of bug use debug_buggy_code instead. Leave all debug_* fields empty to let the AI plant a realistic bug in each candidate's own code."),
     ("debug_bug_to", "<=", "OPTIONAL. What it becomes."),
     ("debug_bug_involves", "due_s, today", "OPTIONAL. Words that must appear in that comparison (comma separated), so the right line is chosen."),
+    ("debug_buggy_code", "", "OPTIONAL, any kind of bug. Paste a full copy of your reference solution containing ONE realistic mistake: off-by-one, wrong variable, "
+                             "missing condition, wrong formula, wrong sort key, and so on. Candidates repair this version in the debug round. It must fail at least "
+                             "one PUBLIC debug test and pass the others. Use either this or debug_bug_from/to, not both."),
 ]
 EXAMPLE_DESCRIPTION = """# Overdue Invoice Summary
 
@@ -297,7 +300,9 @@ def problem_template() -> bytes:
                 ["   stage: BUILD (the main task) or DEBUG (used after the platform injects a bug). visibility: PUBLIC (candidate sees details) or HIDDEN."],
                 ["   expected_json may be left blank: it is then computed by running your reference solution in the isolated runner."],
                 ["   DEBUG tests need debug_role: 'defect' (fails once the bug is injected; at least one must be PUBLIC) or 'stable' (must keep passing)."],
-                ["   DEBUG tests are OPTIONAL: with none, the BUILD tests are reused for the DEBUG round and the AI plants the bug."],
+                ["   DEBUG tests are OPTIONAL: with none, the BUILD tests are reused for the DEBUG round."],
+                ["   The debug bug, three ways: (a) leave every debug_* field empty and the AI plants a realistic bug of any kind in each candidate's own code;"],
+                ["   (b) debug_bug_from / debug_bug_to: flip one comparison such as < into <=; (c) debug_buggy_code: paste your solution with any bug you choose."],
                 ["3. Upload the file in Assessments → New assessment → Upload problem. HexaIQ runs your reference solution and the bug against every test"],
                 ["   and publishes the problem only if everything checks out. Otherwise it lists exactly what to fix."],
                 [""], ["Required: at least one PUBLIC and one HIDDEN BUILD test. If you add DEBUG tests: one PUBLIC with debug_role 'defect' and one 'stable'."]]:
@@ -363,7 +368,14 @@ def parse_problem(data: bytes) -> tuple[dict, list[dict], list[str]]:
         errs.append("Problem sheet: fill both 'debug_bug_from' and 'debug_bug_to', or leave both empty to let the AI plant the debug bug.")
     for k in ("debug_bug_from", "debug_bug_to"):
         if prob.get(k) and str(prob[k]).strip() not in OPS:
-            errs.append(f"Problem sheet: '{k}' must be one of {' '.join(OPS)}.")
+            errs.append(f"Problem sheet: '{k}' must be one of {' '.join(OPS)}. For any other kind of bug, use debug_buggy_code.")
+    buggy = str(prob.get("debug_buggy_code") or "").strip()
+    if buggy and str(prob.get("debug_bug_from") or "").strip():
+        errs.append("Problem sheet: use either debug_buggy_code or debug_bug_from/debug_bug_to, not both.")
+    if buggy and "def solve" not in buggy:
+        errs.append("Problem sheet: debug_buggy_code must be a full copy of your solution, defining solve(payload).")
+    if buggy and buggy == str(prob.get("reference_solution") or "").strip():
+        errs.append("Problem sheet: debug_buggy_code is identical to the reference solution; it must contain the bug.")
     sheet = wb["Test cases"]
     head = [str(c.value or "").strip().lower() for c in sheet[1]]
     if head[:len(TEST_HEAD)] != TEST_HEAD:
@@ -458,6 +470,9 @@ def publish_problem(db, ctx: Ctx, prob: dict, tests: list[dict], commit: bool = 
         involves = [w.strip() for w in str(prob.get("debug_bug_involves") or "").split(",") if w.strip()]
         cv.bug_recipes.append(m.BugRecipe(ordinal=0, operator="cmp_swap", params={"from": OPS[str(prob["debug_bug_from"]).strip()], "to": OPS[str(prob["debug_bug_to"]).strip()], "involves": involves},
                                           description_private=f"{prob['debug_bug_from']} becomes {prob['debug_bug_to']}"))
+    if str(prob.get("debug_buggy_code") or "").strip():   # any kind of bug, written by the author
+        cv.bug_recipes.append(m.BugRecipe(ordinal=len(cv.bug_recipes), operator="prepared_variant", params={}, variant_code=str(prob["debug_buggy_code"]),
+                                          description_private="Author-written buggy version"))
     from .validation import ensure_debug_suite
     ensure_debug_suite(cv)
     cv.reference = m.ReferenceSolution(code=ref)

@@ -2,11 +2,12 @@
 import clsx from "clsx";
 import { Check, Loader2, RefreshCw, RotateCcw, Send, Sparkles } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Shell } from "@/components/shell";
-import { Alert, Badge, Button, Card, inputCls } from "@/components/ui";
+import { Alert, Badge, Button, Card, inputCls, Markdown } from "@/components/ui";
 
 type Msg = { role: "admin" | "ai"; text: string };
 type Draft = { status: "waiting" | "busy" | "ok" | "error"; problem?: any; errors?: string[]; counts?: any };
@@ -30,6 +31,7 @@ export default function Builder() {
   const [created, setCreated] = useState<any>(null);
   const [approveErrs, setApproveErrs] = useState<string[]>([]);
   const [restored, setRestored] = useState(false);
+  const router = useRouter();
   const loaded = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs.length, busy]);
@@ -79,7 +81,11 @@ export default function Builder() {
     setApproving(true); setApproveErrs([]);
     try {
       const r = await api("/builder/approve", { body: { spec, problems: drafts.map((d) => d.problem) } });
-      if (r.ok) setCreated(r); else setApproveErrs(r.errors || ["The problems did not pass validation."]);
+      if (r.ok) {   // done: the conversation is cleared and the new assessment is opened in the list
+        clearDraft(KEY); loaded.current = false;
+        router.push(`/admin/assessments?created=${r.assessment_id}`);
+        setCreated(r);
+      } else setApproveErrs(r.errors || ["The problems did not pass validation."]);
     } catch (e) { setApproveErrs([(e as ApiError).message]); }
     finally { setApproving(false); }
   };
@@ -163,7 +169,8 @@ export default function Builder() {
                 {d.status === "error" && <Alert tone="error" className="mt-3"><ul className="ml-4 list-disc">{(d.errors || []).map((x) => <li key={x}>{x}</li>)}</ul></Alert>}
                 {d.problem && d.status === "ok" && (
                   <div className="mt-3 space-y-3 text-sm">
-                    <details open={i === 0}><summary className="cursor-pointer font-medium">Problem statement</summary>
+                    <div className="max-h-96 overflow-auto rounded-md border border-slate-800 bg-slate-950 p-3"><Markdown text={d.problem.statement_md} /></div>
+                    <details><summary className="cursor-pointer font-medium">Edit the statement (Markdown)</summary>
                       <textarea rows={10} className={inputCls + " mt-2 font-mono text-xs"} value={d.problem.statement_md} onChange={(e) => edit(i, { statement_md: e.target.value })} disabled={mode === "SCRIPTED"} aria-label={`Problem ${i + 1} statement`} /></details>
                     <details><summary className="cursor-pointer font-medium">Tests ({d.counts?.public} public, {d.counts?.hidden} hidden)</summary>
                       <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-xs">

@@ -1,10 +1,35 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { Shell } from "@/components/shell";
 import { Alert, Badge, Button, Card, Field, inputCls, Markdown, Spinner, Tabs } from "@/components/ui";
+
+function Changes({ c, version }: { c: any; version: number }) {
+  const items: string[] = [];
+  if (c.statement_changed) items.push("Problem statement edited");
+  if (c.starter_changed) items.push("Starter code changed");
+  if (c.tests_added.length) items.push(`Tests added: ${c.tests_added.join(", ")}`);
+  if (c.tests_removed.length) items.push(`Tests removed: ${c.tests_removed.join(", ")}`);
+  if (c.tests_changed.length) items.push(`Tests changed: ${c.tests_changed.join(", ")}`);
+  if (c.limits_changed.length) items.push(`Changed: ${c.limits_changed.join(", ")}`);
+  if (c.rubric_changed) items.push("Prompt-quality rubric wording changed");
+  if (c.reference_changed) items.push("Reference solution changed");
+  if (c.bug_changed) items.push("Debug bug changed");
+  return (
+    <Card className="mb-3 p-4">
+      <div className="flex flex-wrap items-baseline gap-2"><h2 className="text-sm font-semibold text-slate-100">What changed since version {c.from_version}</h2>
+        <Link className="text-xs text-teal-200 underline" href={`/admin/challenges/${c.from_id}`}>Open version {c.from_version}</Link></div>
+      {items.length ? <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-slate-300">{items.map((x) => <li key={x}>{x}</li>)}</ul>
+        : <p className="mt-2 text-sm text-slate-400">Nothing visible changed from version {c.from_version} to version {version}.</p>}
+      {c.statement_changed && c.statement_diff && <details className="mt-2"><summary className="cursor-pointer text-xs font-medium text-slate-400">Show the statement changes line by line</summary>
+        <pre className="mt-2 max-h-80 overflow-auto rounded-md border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed">{c.statement_diff.split("\n").map((l: string, i: number) => (
+          <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "text-teal-300" : l.startsWith("-") && !l.startsWith("---") ? "text-red-300" : "text-slate-500"}>{l || " "}</div>))}</pre></details>}
+    </Card>
+  );
+}
 
 const STEPS = [{ id: "statement", label: "1 · Statement" }, { id: "tests", label: "2 · Tests" }, { id: "solution", label: "3 · Reference & bug" }, { id: "settings", label: "4 · Limits & rubric" }, { id: "publish", label: "5 · Validate & publish" }] as const;
 type Step = (typeof STEPS)[number]["id"];
@@ -37,10 +62,12 @@ export default function Authoring() {
       <Badge tone={draft ? "amber" : "teal"}>{d.status}</Badge>
       {draft && <Button busy={busy === "save"} onClick={save}>Save draft</Button>}
     </>}>
-      {!draft && <Alert tone="info" className="mb-3">Published versions stay fixed so attempts in progress never change. Use “Edit content” in the problem library to make a new version, then choose it in each assessment.</Alert>}
+      {d.library ? <Alert tone="info" className="mb-3">A HexaIQ library problem: you can read it and use it in assessments, but not change it. Its {d.hidden_tests} hidden test(s), reference solution and debug bug stay private.</Alert>
+        : !draft && <Alert tone="info" className="mb-3">Published versions stay fixed so attempts in progress never change. Use “Edit content” in the problem library to make a new version, then choose it in each assessment.</Alert>}
+      {d.changes && <Changes c={d.changes} version={d.version} />}
       {msg && <Alert tone={msg.tone} className="mb-3">{msg.text}</Alert>}
       <Card>
-        <Tabs label="Authoring steps" tabs={STEPS as any} value={step} onChange={setStep} />
+        <Tabs label="Authoring steps" tabs={(d.library ? STEPS.filter((x) => x.id !== "solution" && x.id !== "publish").map((x) => ({ ...x, label: x.label.replace(/^\d+ · /, "") })) : STEPS) as any} value={step} onChange={setStep} />
         <div className="p-4">
           {step === "statement" && (
             <div className="grid gap-4 lg:grid-cols-2">

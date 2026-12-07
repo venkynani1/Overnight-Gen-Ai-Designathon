@@ -507,7 +507,7 @@ function WorkspaceView() {
           </div>
           <div className="flex min-h-0 flex-[3] flex-col">
             <div role="tablist" aria-label="Open files" className="flex overflow-x-auto border-b border-slate-800 bg-slate-900 text-[12.5px]">
-              {[["src/solution.py", mainName, FileCode2], ["README.md", "problem.md", FileText], ["tests/public_tests.json", "public_tests.json", FileJson]].map(([f, name, Icon]: any) => (
+              {[["src/solution.py", mainName, FileCode2]].map(([f, name, Icon]: any) => (   /* the problem and public tests live in the left panel */
                 <button key={f} role="tab" aria-selected={file === f} onClick={() => openFile(f)}
                   className={clsx("relative flex shrink-0 items-center gap-1.5 border-r border-slate-800 px-3.5 py-2 transition-colors", file === f ? "bg-slate-950 text-slate-50" : "text-slate-500 hover:text-slate-300")}>
                   {file === f && <span className="absolute inset-x-0 top-0 h-[2px] bg-[linear-gradient(90deg,#7f8dff,#d7f12c)]" aria-hidden />}
@@ -679,9 +679,9 @@ function WorkspaceView() {
             : <Alert tone="warn">This is final. Your current saved code (revision {revRef.current}) will be evaluated and the workspace becomes read-only.{s.stage === "BUILD" && " Your BUILD has not passed yet, so the DEBUG stage will be marked as not reached. Use Submit BUILD first if you want to continue."}</Alert>}
           {s.stage === "DEBUG" && (<>
             <p className="text-xs text-slate-500">Optional reflection. It is shown to evaluators and is <b>not scored</b>.</p>
-            <Field label="What failed?"><input className={inputCls} value={reflection.what_failed} onChange={(e) => setReflection({ ...reflection, what_failed: e.target.value })} maxLength={1000} /></Field>
-            <Field label="Which condition did you change?"><input className={inputCls} value={reflection.what_changed} onChange={(e) => setReflection({ ...reflection, what_changed: e.target.value })} maxLength={1000} /></Field>
-            <Field label="Which regression check protects the fix?"><input className={inputCls} value={reflection.regression_check} onChange={(e) => setReflection({ ...reflection, regression_check: e.target.value })} maxLength={1000} /></Field>
+            <Field label="What was wrong with the code?"><input className={inputCls} value={reflection.what_failed} onChange={(e) => setReflection({ ...reflection, what_failed: e.target.value })} maxLength={1000} /></Field>
+            <Field label="What did you change to fix it?"><input className={inputCls} value={reflection.what_changed} onChange={(e) => setReflection({ ...reflection, what_changed: e.target.value })} maxLength={1000} /></Field>
+            <Field label="How did you check the fix works? (for example, which test now passes)"><input className={inputCls} value={reflection.regression_check} onChange={(e) => setReflection({ ...reflection, regression_check: e.target.value })} maxLength={1000} /></Field>
           </>)}
           <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setSubmitOpen(false)}>Keep working</Button><Button variant="danger" onClick={submit}>Finish and submit</Button></div>
         </div>
