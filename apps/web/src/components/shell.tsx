@@ -7,6 +7,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, loadMe } from "@/lib/api";
+import { clearAllDrafts } from "@/lib/draft";
 import { LegalLinks } from "@/components/legal/legal-page";
 import { Logo } from "./brand";
 import { startDemo } from "./demo-director";
@@ -109,7 +110,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
   const u = me.data.user;
   const org = me.data.org;
   const items = NAV[u.role] || [];
-  const signOut = async () => { await api("/auth/logout", { method: "POST" }); qc.clear(); router.replace("/login"); };
+  const signOut = async () => { await api("/auth/logout", { method: "POST" }); clearAllDrafts(); qc.clear(); router.replace("/login"); };
   const initials = u.display_name.split(" ").map((x) => x[0]).slice(0, 2).join("");
   const footer = (
     <div className="space-y-3">

@@ -1,14 +1,17 @@
 "use client";
 import clsx from "clsx";
-import { Check, Loader2, RefreshCw, Send, Sparkles } from "lucide-react";
+import { Check, Loader2, RefreshCw, RotateCcw, Send, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Shell } from "@/components/shell";
 import { Alert, Badge, Button, Card, inputCls } from "@/components/ui";
 
 type Msg = { role: "admin" | "ai"; text: string };
 type Draft = { status: "waiting" | "busy" | "ok" | "error"; problem?: any; errors?: string[]; counts?: any };
+type Saved = { msgs: Msg[]; text: string; mode: string | null; spec: any; drafts: Draft[]; created: any };
+const KEY = "builder";
 
 const GREETING = "Tell me what you need: how many problems, the topics and the level. I'll ask about anything missing (difficulty, number of tests, duration, prompts), then draft every problem for you to review before anything is published.";
 const STARTERS = ["Create an assessment with 3 problems and a debug round at the end", "One medium Python problem about invoices, 45 minutes", "Use defaults for the rest"];
@@ -26,6 +29,8 @@ export default function Builder() {
   const [approving, setApproving] = useState(false);
   const [created, setCreated] = useState<any>(null);
   const [approveErrs, setApproveErrs] = useState<string[]>([]);
+  const [restored, setRestored] = useState(false);
+  const loaded = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs.length, busy]);
 
@@ -39,18 +44,28 @@ export default function Builder() {
     setDrafts((d) => d.map((x, j) => (j === i ? out : x)));
     return out;
   };
-  const draftAll = async (sp: any) => {
-    setDrafts(sp.problems.map(() => ({ status: "waiting" })));
-    const titles: string[] = [];
-    for (let i = 0; i < sp.problems.length; i++) {   // one at a time, so each problem differs from the ones before it
+  // One at a time, so each problem differs from the ones before it. Problems already drafted are kept.
+  const draftRest = async (sp: any, ds: Draft[]) => {
+    const titles: string[] = ds.filter((d) => d.status === "ok").map((d) => d.problem?.title).filter(Boolean);
+    for (let i = 0; i < sp.problems.length; i++) {
+      if (ds[i] && (ds[i].status === "ok" || ds[i].status === "error")) continue;
       const d = await draftOne(sp, i, titles);
       if (d.problem?.title) titles.push(d.problem.title);
     }
   };
+  const draftAll = async (sp: any) => {
+    const fresh: Draft[] = sp.problems.map(() => ({ status: "waiting" }));
+    setDrafts(fresh);
+    await draftRest(sp, fresh);
+  };
   const send = async (t = text) => {
     const msg = t.trim(); if (!msg || busy) return;
     const next: Msg[] = [...msgs, { role: "admin", text: msg }];
-    setMsgs(next); setText(""); setBusy(true); setErr(null);
+    setMsgs(next); setText("");
+    await ask(next);
+  };
+  const ask = async (next: Msg[]) => {
+    setBusy(true); setErr(null);
     try {
       const r = await api("/builder/chat", { body: { messages: next.slice(1) } });   // the greeting is client-side only
       setMode(r.mode);
@@ -68,6 +83,24 @@ export default function Builder() {
     } catch (e) { setApproveErrs([(e as ApiError).message]); }
     finally { setApproving(false); }
   };
+  // Bring back the conversation and drafts after leaving the page, and finish anything that was cut off.
+  useEffect(() => {
+    const s = loadDraft<Saved>(KEY);
+    loaded.current = true;
+    if (!s || !s.msgs || s.msgs.length < 2) { if (s?.text) setText(s.text); return; }
+    setMsgs(s.msgs); setText(s.text || ""); setMode(s.mode); setSpec(s.spec); setDrafts(s.drafts || []); setCreated(s.created); setRestored(true);
+    if (s.msgs[s.msgs.length - 1].role === "admin") ask(s.msgs);   // the reply never arrived
+    else if (s.spec && !s.created && (s.drafts || []).some((d) => d.status === "waiting" || d.status === "busy")) draftRest(s.spec, s.drafts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!loaded.current) return;
+    if (msgs.length < 2 && !text.trim()) { clearDraft(KEY); return; }
+    saveDraft(KEY, { msgs, text, mode, spec, drafts, created } satisfies Saved);
+  }, [msgs, text, mode, spec, drafts, created]);
+  const startOver = () => {
+    clearDraft(KEY); setMsgs([{ role: "ai", text: GREETING }]); setText(""); setMode(null); setSpec(null); setDrafts([]); setCreated(null); setApproveErrs([]); setErr(null); setRestored(false);
+  };
   const allOk = drafts.length > 0 && drafts.every((d) => d.status === "ok");
 
   return (
@@ -77,7 +110,9 @@ export default function Builder() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {/* ---- chat ---- */}
         <Card className="flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col p-0">
-          <div className="flex items-center gap-2 border-b border-slate-900 px-4 py-3"><Sparkles className="h-4 w-4 text-teal-300" aria-hidden /><span className="font-semibold">Assessment assistant</span></div>
+          <div className="flex items-center gap-2 border-b border-slate-900 px-4 py-3"><Sparkles className="h-4 w-4 text-teal-300" aria-hidden /><span className="font-semibold">Assessment assistant</span>
+            {msgs.length > 1 && <button onClick={startOver} disabled={busy} className="ml-auto flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 disabled:opacity-50"><RotateCcw className="h-3.5 w-3.5" aria-hidden />Start over</button>}</div>
+          {restored && <p className="border-b border-slate-900 bg-teal-500/10 px-4 py-2 text-xs text-teal-200">Your conversation and drafts were kept while you were away. Press “Start over” to begin a new one.</p>}
           <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3 text-sm" aria-live="polite">
             {msgs.map((m, i) => (
               <div key={i} className={clsx("max-w-[90%] whitespace-pre-wrap rounded-lg px-3 py-2", m.role === "admin" ? "ml-auto bg-teal-700 text-white" : "bg-slate-900 text-slate-100")}>{m.text}</div>

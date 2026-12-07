@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Archive, BarChart3, Copy, Download, Mail, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, when } from "@/lib/api";
+import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner } from "@/components/ui";
 
@@ -20,6 +21,9 @@ const BLANK = { id: "", title: "", vid: "", more: [] as string[], difficulty: "m
 const toLocal = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const LANG_LABEL: Record<string, string> = { python: "Python", javascript: "JavaScript", java: "Java", cpp: "C++", c: "C", csharp: "C#", go: "Go" };
 type Form = typeof BLANK;
+// Unsaved form contents are kept per assessment ("new" for one not created yet); OPEN remembers which form was on screen.
+const keyOf = (id: string) => `assessment:${id || "new"}`;
+const OPEN = "assessment:open";
 
 const Toggle = ({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => (
   <label className={clsx("flex items-start gap-2.5 text-sm", disabled && "opacity-50")}><input type="checkbox" className="mt-0.5 h-4 w-4 accent-teal-700" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
@@ -58,10 +62,35 @@ export default function Assessments() {
   const langs1 = (vid: string) => (problems.find((p) => p.v.id === vid)?.c.languages as string[]) || ["python"];
   // Several problems: only languages every chosen problem supports.
   const langsFor = (vid: string, more: string[] = f?.more || []) => [vid, ...more].map(langs1).reduce((a, b) => a.filter((x) => b.includes(x)));
-  const openNew = () => { setErr(null); setUpload(null); const vid = latest[0]?.v.id || ""; setF({ ...BLANK, weights: { ...W0 }, anchors: {}, vid, langs: langsFor(vid, []) }); };
-  const openEdit = (a: any) => {
-    setErr(null); setUpload(null);
-    setF({ id: a.id, title: a.title, vid: a.challenge_version_id, more: (a.problem_version_ids || []).slice(1), difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
+  const [kept, setKept] = useState(false);
+  const [waiting, setWaiting] = useState(false);   // an unsaved new assessment is kept but its form is closed   // the form on screen was restored from unsaved work
+  const loaded = useRef(false);
+  const base = useRef("");   // the form as it was opened: unchanged forms are not kept
+  const fresh = (nf: Form) => { base.current = JSON.stringify(nf); setF(nf); };
+  useEffect(() => {
+    loaded.current = true;
+    const open = loadDraft<string>(OPEN); const d = open ? loadDraft<Form>(`assessment:${open}`) : null;
+    if (d) { base.current = ""; setF(d); setKept(true); } else setWaiting(!!loadDraft<Form>(keyOf("")));
+  }, []);
+  useEffect(() => {
+    if (!loaded.current || !f) return;
+    if (JSON.stringify(f) === base.current) { clearDraft(keyOf(f.id)); clearDraft(OPEN); return; }
+    saveDraft(keyOf(f.id), f); saveDraft(OPEN, f.id || "new");
+  }, [f]);
+  // Closing with Esc or a click outside keeps the unsaved work for next time; Cancel discards it.
+  const close = (discard: boolean) => { if (f && discard) clearDraft(keyOf(f.id)); clearDraft(OPEN); setF(null); setKept(false); setWaiting(!!loadDraft<Form>(keyOf(""))); };
+  const resume = (id: string, extra: Partial<Form> = {}) => { const d = loadDraft<Form>(keyOf(id)); if (!d) return false; setWaiting(false); setErr(null); setUpload(null); base.current = ""; setF({ ...d, ...extra }); setKept(true); return true; };
+  const openNew = () => { if (!resume("")) openNewFresh(); };
+  const openEdit = (a: any) => { if (!resume(a.id, { started: a.started || 0 })) openEditFresh(a); };
+  const discardKept = () => {
+    if (!f) return; clearDraft(keyOf(f.id)); setKept(false);
+    const a = f.id ? (as.data || []).find((x) => x.id === f.id) : null;
+    if (f.id) { if (a) openEditFresh(a); else close(true); } else openNewFresh();
+  };
+  const openNewFresh = () => { setErr(null); setUpload(null); setKept(false); const vid = latest[0]?.v.id || ""; fresh({ ...BLANK, weights: { ...W0 }, anchors: {}, vid, langs: langsFor(vid, []) }); };
+  const openEditFresh = (a: any) => {
+    setErr(null); setUpload(null); setKept(false);
+    fresh({ id: a.id, title: a.title, vid: a.challenge_version_id, more: (a.problem_version_ids || []).slice(1), difficulty: a.difficulty || "medium", skills: (a.skill_tags || []).join(", "), minutes: Math.round(a.time_limit_s / 60),
       pass: a.pass_mark, prompts: a.prompt_limit, target: a.token_target ? String(a.token_target) : "", langs: a.languages || ["python"], model: a.provider === "aicredits" ? a.model : "", live: a.provider === "aicredits", proctor: { ...PROCTOR0, ...(a.proctoring || {}) },
       weights: { ...W0, ...(a.scoring?.weights || {}) }, anchors: Object.fromEntries((a.scoring?.anchors || []).map((x: any) => [x.key, x.override || ""])),
       problemAnchors: Object.fromEntries((a.scoring?.anchors || []).map((x: any) => [x.key, x.problem || ""])), deadline: toLocal(a.deadline_at), inviteHours: a.invite_valid_hours || 72, started: a.started || 0 });
@@ -77,7 +106,7 @@ export default function Assessments() {
       if (f.id) { const r = await api(`/assessments/${f.id}`, { method: "PATCH", body: { ...common, token_target: f.target ? +f.target : 0, deadline_at: deadline, problem_version_ids: [f.vid, ...f.more] } });
         note(`Saved. ${r.updated_waiting_candidates} invited candidate(s) who have not started get the new settings${r.moved_attempts ? " and problems" : ""}. Candidates already in progress keep what they started with.`); }
       else { await api("/assessments", { body: { ...common, challenge_version_id: f.vid, ...(f.more.length ? { problem_version_ids: [f.vid, ...f.more] } : {}), token_budget: 15000, warn_thresholds: [0.7, 0.9], token_target: f.target ? +f.target : null, ...(deadline ? { deadline_at: deadline } : {}) } }); note("Assessment created. Invite candidates from the Invitations section."); }
-      setF(null); refresh();
+      clearDraft(keyOf(f.id)); clearDraft(OPEN); setF(null); setKept(false); refresh();
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
   const onUpload = async (file: File) => {
@@ -96,6 +125,9 @@ export default function Assessments() {
   return (
     <Shell roles={["ADMIN"]} title="Assessments" actions={<div className="flex gap-2"><Link href="/admin/builder" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-teal-600 px-3 text-sm font-medium text-teal-200 hover:bg-teal-500/10">Build with AI</Link><Button variant="primary" onClick={openNew}><Plus className="h-4 w-4" aria-hidden />New assessment</Button></div>}>
       {toast && <Alert tone="info" className="mb-4">{toast}</Alert>}
+      {waiting && !f && <Alert tone="info" className="mb-4"><span className="flex flex-wrap items-center gap-3">You have a new assessment you haven't created yet.
+        <Button size="sm" variant="primary" onClick={openNew}>Continue it</Button>
+        <button className="text-xs underline" onClick={() => { clearDraft(keyOf("")); setWaiting(false); }}>Discard it</button></span></Alert>}
       <div className="mb-3 flex items-center justify-between gap-3 text-sm text-slate-400"><span>An assessment has one or more problems and a debug round, with its own time, scoring, prompt allowance and proctoring. Everything can be edited later.</span>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Show archived</label></div>
       {as.isLoading ? <Spinner /> : rows.length === 0 ? <Card className="p-10 text-center text-sm text-slate-500">No assessments yet. Press “New assessment”.</Card> : (
@@ -123,9 +155,11 @@ export default function Assessments() {
           </Card>))}</div>
       )}
 
-      <Dialog open={!!f} onClose={() => setF(null)} title={f?.id ? "Edit assessment" : "New assessment"} wide>
+      <Dialog open={!!f} onClose={() => close(false)} title={f?.id ? "Edit assessment" : "New assessment"} wide>
         {f && (
           <div className="space-y-5">
+            {kept && <div className="flex flex-wrap items-center gap-2 rounded-md bg-teal-500/10 px-3 py-2 text-xs text-teal-200"><span>Your unsaved changes were kept while you were away.</span>
+              <button className="ml-auto underline" onClick={discardKept}>{f.id ? "Discard my changes" : "Discard and start again"}</button></div>}
             <section>
               <H>Problem</H>
               {f.id && f.started > 0 && <p className="mb-2 rounded bg-amber-500/10 p-2 text-xs text-amber-200">{f.started} candidate(s) have already started; they keep the problems they started with. Changes apply to everyone else.</p>}
@@ -211,7 +245,7 @@ export default function Assessments() {
             {err && <Alert tone="error">{err}</Alert>}
             <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-4">
               <span className="text-xs text-slate-500">{f.id ? "Changes apply to candidates who have not started yet; those in progress keep their conditions." : "Next: invite candidates from the Invitations section."}</span>
-              <div className="flex gap-2"><Button onClick={() => setF(null)}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.title.trim() || f.title.trim().length < 3 || !f.vid || Object.values(f.weights).reduce((a, b) => a + (+b || 0), 0) !== 100} reason="Enter a name, choose a problem and make the score parts add up to 100" onClick={save}>{f.id ? "Save changes" : "Create assessment"}</Button></div>
+              <div className="flex gap-2"><Button onClick={() => close(true)}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.title.trim() || f.title.trim().length < 3 || !f.vid || Object.values(f.weights).reduce((a, b) => a + (+b || 0), 0) !== 100} reason="Enter a name, choose a problem and make the score parts add up to 100" onClick={save}>{f.id ? "Save changes" : "Create assessment"}</Button></div>
             </div>
           </div>
         )}
