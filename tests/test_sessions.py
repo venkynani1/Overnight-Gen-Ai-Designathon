@@ -202,10 +202,62 @@ def test_malformed_model_grade_becomes_review_required_and_grading_is_not_charge
     pq = card["components"]["PROMPT_QUALITY"]["criteria"]
     assert all(c["state"] == "Review required — not scored" and c["points"] == 0 and c["needs_review"] for c in pq)
     grading = [e for e in ev["ledger"] if e["purpose"] == "GRADING"]
-    assert len(grading) == 1 and grading[0]["processed_tokens"] == 950
-    assert ev["session"]["tokens_used"] == used and ev["session"]["platform_tokens"] == 950   # separate analytics
+    assert len(grading) == 2 and all(g["processed_tokens"] == 950 for g in grading)   # asked once more, then left for review
+    assert ev["session"]["tokens_used"] == used and ev["session"]["platform_tokens"] == 1900   # separate analytics
     # an evaluator must score unscored dimensions explicitly before confirming
     assert evaluator.post(f"/api/review/sessions/{sid}/review", {"overrides": []}).status_code == 422
+
+
+class CutOffThenGoodGrader(ReplayProvider):
+    """First answer is cut off at the token limit (as a reasoning model can be); the second is a valid grade."""
+    name = "anthropic"
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.calls, self.limits = 0, []
+
+    def stream_completion(self, system, messages, max_tokens, meta=None):
+        import json, re
+        self.calls += 1
+        self.limits.append(max_tokens)
+        if self.calls == 1:
+            yield {"type": "delta", "text": '{"prompt_quality":[{"message_id":"'}
+            yield {"type": "final", "request_id": "g1", "stop_reason": "length", "usage": {"input_tokens": 900, "output_tokens": 50}}
+            return
+        body = json.loads(re.search(r"<evidence>(.*)</evidence>", messages[0]["content"], re.S).group(1))
+        pq = [{"message_id": p_["message_id"], "dimension": d, "points": 0, "rationale": "absent", "excerpt": ""}
+              for p_ in body["prompts_to_score"] for d in ("task_output_clarity", "constraints_edge_cases", "appropriate_guidance", "verification_awareness")]
+        yield {"type": "delta", "text": json.dumps({"prompt_quality": pq, "prompt_improvement": []})}
+        yield {"type": "final", "request_id": "g2", "stop_reason": "stop", "usage": {"input_tokens": 900, "output_tokens": 50}}
+
+
+def test_cut_off_evaluator_answer_is_asked_again_and_failed_scoring_can_be_rerun(admin, evaluator):
+    _, cand, sid = started(admin)
+    ask(cand, sid, VAGUE)
+    with session_scope() as db:
+        db.get(m.Session, sid).provider = "anthropic"
+    g = CutOffThenGoodGrader()
+    providers.set_provider_override(g)
+    cand.post(f"/api/sessions/{sid}/submit", {})
+    card = evaluator.get(f"/api/review/sessions/{sid}").json()["scorecard"]
+    assert g.calls == 2 and min(g.limits) >= 4000 and card["evaluator_meta"]["error"] is None
+    assert all(not c["needs_review"] for c in card["components"]["PROMPT_QUALITY"]["criteria"])
+
+    # a failed evaluation can be run again from the scorecard
+    providers.set_provider_override(None)
+    _, cand2, sid2 = started(admin)
+    ask(cand2, sid2, VAGUE)
+    with session_scope() as db:
+        db.get(m.Session, sid2).provider = "anthropic"
+    providers.set_provider_override(BadJsonGrader())
+    cand2.post(f"/api/sessions/{sid2}/submit", {})
+    assert evaluator.get(f"/api/review/sessions/{sid2}").json()["scorecard"]["evaluator_meta"]["error"]
+    providers.set_provider_override(CutOffThenGoodGrader())
+    r = admin.post(f"/api/sessions/{sid2}/rescore").json()
+    assert r["error"] is None and r["status"] in ("COMPLETED", "REVIEW_REQUIRED")
+    card2 = evaluator.get(f"/api/review/sessions/{sid2}").json()["scorecard"]
+    assert card2["version"] == 2 and card2["evaluator_meta"]["error"] is None
+    assert cand2.post(f"/api/sessions/{sid2}/rescore").status_code in (401, 403)   # candidates cannot re-score
 
 
 def test_first_pass_success_earns_improvement_through_the_unsent_build_note(admin, evaluator):

@@ -125,6 +125,25 @@ def set_decision(sid: str, body: DecisionIn, ctx: Ctx = Depends(role("ADMIN", "E
     return {"session_id": s.id, "decision": body.decision}
 
 
+@router.post("/api/sessions/{sid}/rescore")
+def rescore(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_db)):
+    """Score a finished attempt again when the AI evaluator failed (for example a cut-off answer).
+    Test results are kept; only the prompt marks are worked out again. A reviewer's confirmed marks are never replaced."""
+    from .scoring import build_scorecard
+    s = db.get(m.Session, sid)
+    if s is None or db.get(m.Assessment, s.assessment_id).org_id != ctx.user.org_id:
+        raise DomainError(404, "not_found", "Attempt not found.")
+    if s.status not in ("REVIEW_REQUIRED", "COMPLETED"):
+        raise DomainError(409, "not_finished", "Only finished, scored attempts can be scored again.")
+    cur = db.execute(select(m.Scorecard).where(m.Scorecard.session_id == s.id, m.Scorecard.is_current)).scalar_one_or_none()
+    if cur is not None and cur.status == "REVIEWED":
+        raise DomainError(409, "already_reviewed", "A reviewer has already confirmed these marks, so they are kept.")
+    card = build_scorecard(db, s)
+    s.status = "REVIEW_REQUIRED" if card.status == "REVIEW_REQUIRED" else "COMPLETED"
+    db.commit()
+    return {"session_id": s.id, "status": s.status, "total": card.total, "error": (card.evaluator_meta or {}).get("error")}
+
+
 # ------------------------------------------------------------------ analytics
 
 @router.get("/api/admin/analytics")

@@ -20,7 +20,7 @@ export default function ReviewSession() {
   const q = useQuery({ queryKey: ["review", sid], queryFn: () => api(`/review/sessions/${sid}`) });
   const d = q.data;
   const [sel, setSel] = useState<string | null>(null);
-  const [resuming, setResuming] = useState(false);
+  const [resuming, setResuming] = useState(false); const [rescoring, setRescoring] = useState(false); const [rescoreMsg, setRescoreMsg] = useState<string | null>(null);
   const [resumeMsg, setResumeMsg] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [tab, setTab] = useState<"replay" | "timeline" | "tokens" | "events" | "proctor">("replay");
@@ -105,6 +105,14 @@ export default function ReviewSession() {
                 <div className="text-right"><StatusBadge s={card.status} /><div className="mt-1 text-xs text-slate-500">scorecard v{card.version} · rubric {card.rubric_version}</div></div></div>
               <p className="mt-2 text-xs text-slate-500">{card.formula}</p>
             </Card>
+            {card.evaluator_meta?.error && card.status !== "REVIEWED" && <Alert tone="warn" title="Prompt marks were not worked out">
+              The AI evaluator could not score this candidate's prompts ({card.evaluator_meta.error}), so those marks show 0 for now. Test marks are unaffected.
+              <div className="mt-2 flex flex-wrap items-center gap-2"><Button size="sm" variant="primary" busy={rescoring} onClick={async () => {
+                setRescoring(true); setRescoreMsg(null);
+                try { const r = await api(`/sessions/${sid}/rescore`, { method: "POST" }); setRescoreMsg(r.error ? `Still not scored: ${r.error} Try again in a moment, or set the marks yourself below.` : "Prompts scored."); qc.invalidateQueries(); }
+                catch (e) { setRescoreMsg((e as Error).message); } finally { setRescoring(false); } }}>Score prompts again</Button>
+                <span className="text-xs">or set the prompt marks yourself below.</span></div>
+              {rescoreMsg && <div className="mt-2 text-sm font-medium">{rescoreMsg}</div>}</Alert>}
             {Object.entries(LABEL).map(([k, label]) => {
               const c = card.components[k]; if (!c) return null;
               return (

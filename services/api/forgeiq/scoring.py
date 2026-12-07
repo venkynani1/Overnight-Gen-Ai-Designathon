@@ -8,6 +8,7 @@ Token efficiency, integrity signals, reflections and cost never change the total
 from __future__ import annotations
 
 import hashlib
+import uuid
 import json
 import re
 
@@ -212,6 +213,12 @@ Improvement maxima: identify_failure 3, address_cause 3, focused_change 2, verif
 """
 
 
+# Room for the evaluator's hidden reasoning plus about a dozen scored rows: reasoning models count both against
+# max_tokens, and 1,500 cut answers off mid-JSON ("malformed JSON"). One retry covers an occasional bad answer.
+GRADE_MAX_TOKENS = 6000
+GRADE_ATTEMPTS = 2
+
+
 def evaluator_model(sess: m.Session) -> str:
     """The model that scores prompts. A second, independent model can be configured for the AICredits gateway."""
     from .config import get_settings
@@ -237,14 +244,14 @@ class ClaudeGrader:
                 "prompts_to_score": prompts,
                 "aggregate_outcomes": [{"component": c["component"], "state": c["state"]} for c in tc]}
         user = "<evidence>\n" + json.dumps(body, indent=1) + "\n</evidence>\nReturn the JSON object now."
-        req = m.ModelRequest(session_id=sess.id, idempotency_key=f"grade:{hashlib.sha256(user.encode()).hexdigest()[:24]}",
+        req = m.ModelRequest(session_id=sess.id, idempotency_key=f"grade:{hashlib.sha256(user.encode()).hexdigest()[:24]}:{uuid.uuid4().hex[:8]}",
                              purpose="GRADING", provider=sess.provider, model=model, state="STREAMING",
-                             settings={"max_tokens": 1500, "evaluator_prompt_sha": hashlib.sha256(EVALUATOR_SYSTEM.encode()).hexdigest()[:16]})
+                             settings={"max_tokens": GRADE_MAX_TOKENS, "evaluator_prompt_sha": hashlib.sha256(EVALUATOR_SYSTEM.encode()).hexdigest()[:16]})
         db.add(req)
         db.flush()
         text, final = "", None
         try:
-            for e in provider.stream_completion(EVALUATOR_SYSTEM, [{"role": "user", "content": user}], 1500, {}):
+            for e in provider.stream_completion(EVALUATOR_SYSTEM, [{"role": "user", "content": user}], GRADE_MAX_TOKENS, {}):
                 if e["type"] == "delta":
                     text += e["text"]
                 elif e["type"] == "final":
@@ -257,6 +264,8 @@ class ClaudeGrader:
             raise GraderError("Evaluator stream ended early.")
         req.state = "COMPLETED"
         ledger.record_platform_usage(db, sess.id, req, final["usage"], provider.normalize_usage(final["usage"]), final.get("usage_source") or provider.usage_source)
+        if final.get("stop_reason") in ("length", "max_tokens"):
+            raise GraderError("Evaluator answer was cut off at the token limit.")
         mm = re.search(r"\{.*\}", text, re.S)
         if not mm:
             raise GraderError("Evaluator returned no JSON object.")
@@ -386,10 +395,15 @@ def build_scorecard(db, sess: m.Session) -> m.Scorecard:
     grader = get_grader(sess)
     out, error = None, None
     if ev["initial"] is not None:
-        try:
-            out = validate_grade(grader.grade(db, sess, cv, ev), ev)
-        except (GraderError, ProviderConfigError) as e:
-            error = str(e)
+        for _ in range(GRADE_ATTEMPTS if grader.source == "model_evaluator" else 1):
+            try:
+                out, error = validate_grade(grader.grade(db, sess, cv, ev), ev), None
+                break
+            except ProviderConfigError as e:   # not fixable by asking again
+                error = str(e)
+                break
+            except GraderError as e:
+                error = str(e)
     rows = scale_rows(qualitative_rows(out, ev, grader.source, error) + test_components(db, sess), sess.scoring)
     review = out is None or grader.auto_review_required or any(r.get("needs_review") for r in rows)
     meta = {**((out or {}).get("meta") or {"evaluator": grader.source}), "error": error,
