@@ -330,7 +330,7 @@ def preview_template(body: TemplateIn, ctx: Ctx = Depends(role("ADMIN"))):
 def dashboard_stats(db, org_id: str) -> dict:
     asms = db.execute(select(m.Assessment).where(m.Assessment.org_id == org_id, m.Assessment.is_synthetic.is_(False))).scalars().all()
     by_id = {a.id: a for a in asms}
-    ss = db.execute(select(m.Session).where(m.Session.assessment_id.in_(list(by_id) or [""]))).scalars().all()
+    ss = db.execute(select(m.Session).where(m.Session.assessment_id.in_(list(by_id) or [""]), m.Session.mode != "SYNTHETIC")).scalars().all()
     cards = dict(db.execute(select(m.Scorecard.session_id, m.Scorecard.total).where(m.Scorecard.is_current, m.Scorecard.session_id.in_([s.id for s in ss] or [""]))).all())
     started = [s for s in ss if s.status != "READY"]
     done = [s for s in ss if s.id in cards]
@@ -339,7 +339,7 @@ def dashboard_stats(db, org_id: str) -> dict:
             "candidates_invited": len(ss), "candidates_started": len(started), "candidates_scored": len(done),
             "completion_rate": round(100 * len(done) / len(started), 1) if started else None,
             "passed": passed, "failed": len(done) - passed, "average_score": round(sum(cards.values()) / len(cards), 1) if cards else None,
-            "note": "Excludes the synthetic demo cohort. Pass/fail uses each assessment's pass mark."}
+            "note": "Excludes synthetic sample attempts. Pass/fail uses each assessment's pass mark."}
 
 
 # ------------------------------------------------------------------ camera evidence

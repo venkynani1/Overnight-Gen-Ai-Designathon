@@ -31,6 +31,7 @@ LABELS = {
     "POST /api/challenges": "Created a problem",
     "PATCH /api/challenges/{cid}": "Renamed a problem",
     "PUT /api/challenge-versions/{vid}": "Edited a problem draft",
+    "DELETE /api/challenge-versions/{vid}": "Discarded a problem draft",
     "POST /api/challenge-versions/{vid}/publish": "Published a problem version",
     "POST /api/challenges/{cid}/versions": "Started a new problem version",
     "POST /api/problems/upload": "Uploaded a problem",

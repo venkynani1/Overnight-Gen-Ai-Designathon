@@ -1,0 +1,781 @@
+{
+ "schema": "forgeiq.synthetic-cohort/3",
+ "label": "SYNTHETIC",
+ "challenge_slug": "ticket-routing",
+ "attach_to_assessment": "Support Ticket Routing",
+ "title": "Synthetic cohort \u2014 Support Ticket Routing (SYNTHETIC)",
+ "base_time": "2026-12-01T09:00:00+00:00",
+ "provider": "synthetic",
+ "model": "synthetic-fixture-model",
+ "token_budget": 60000,
+ "time_limit_s": 2700,
+ "warn_thresholds": [
+  0.7,
+  0.9
+ ],
+ "prompt_limit": 50,
+ "token_target": 12000,
+ "usage_source": "synthetic_fixture",
+ "pricing": {
+  "id": "synthetic-planning-inr-10-50",
+  "currency": "INR",
+  "effective_date": "2026-11-24",
+  "input_per_mtok": 10.0,
+  "output_per_mtok": 50.0,
+  "cache_read_per_mtok": 1.0,
+  "cache_write_per_mtok": 12.5,
+  "note": "Illustrative planning rate (INR 10 / 50 per million tokens). SYNTHETIC cost fixture, not a provider price."
+ },
+ "mutation": {
+  "operator": "order_swap",
+  "recipe": {
+   "operator": "order_swap",
+   "auto": true,
+   "kind": "key_direction",
+   "line": 7,
+   "byte_span": [
+    177,
+    191
+   ]
+  },
+  "code": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], -t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "public_failing_key": "D1"
+ },
+ "mutated_fails": [
+  "D1",
+  "D5"
+ ],
+ "code": {
+  "V_FULL": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "V_SEV_TEXT": "def solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"], reverse=True)\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "V_SEV_ONLY": "def solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"])\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "V_SEV_DEADLINE": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "V_NO_CREATED": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "V_NO_ID": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "M_MUTATED": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], -t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "M_WRONG": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n",
+  "M_FIXED": "RANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n"
+ },
+ "candidates": [
+  {
+   "id": "SYN-A",
+   "name": "SYN-A (synthetic)",
+   "profile": "Strong first-pass solution, verification note, clean manual debug",
+   "grade": {
+    "initial": [
+     10,
+     10,
+     8,
+     8
+    ],
+    "final": [
+     10,
+     8,
+     8,
+     10
+    ],
+    "pi": [
+     3,
+     3,
+     2,
+     2
+    ],
+    "initial_why": [
+     "Names solve, the output shape and the empty case.",
+     "Covers all four ordering rules, the severity mapping and empty input.",
+     "Scoped and specific without padding.",
+     "Asks for a check against the statement example."
+    ],
+    "final_why": [
+     "States clearly that no change is needed.",
+     "Names untested ties, negatives and a single ticket.",
+     "Explicitly keeps the working sort key.",
+     "Names P1 and P3 as regression checks."
+    ],
+    "pi_why": [
+     "Identifies risks the public tests do not cover.",
+     "Says what would be checked for each risk.",
+     "Keeps passing behaviour unchanged.",
+     "Names concrete regression checks."
+    ]
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 3.0,
+     "text": "Implement solve(payload) returning {\"order\": [ids]}. Sort tickets by severity with P1 most urgent first (map P1..P4 to 0..3, do not sort the strings), then earlier deadline_s, then earlier created_s, then id in ascending string order. An empty tickets list returns {\"order\": []}. Use the standard library only and check the statement example gives [\"c\", \"b\", \"a\"].",
+     "code": "V_FULL",
+     "usage": [
+      980,
+      240
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 4.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "note",
+     "t": 6.0,
+     "text": "All public tests pass, so no change is needed. Before submitting I would still check the cases the public tests do not show: two tickets equal on severity, deadline and created_s (id decides, so k10 comes before k2 in string order), negative deadline_s values, and a single ticket. Keep the four-level sort key unchanged; P1 and P3 must still pass."
+    },
+    {
+     "type": "run",
+     "t": 7.0,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 7.5
+    },
+    {
+     "type": "run",
+     "t": 9.0,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "manual",
+     "t": 13.0,
+     "code": "M_FIXED"
+    },
+    {
+     "type": "run",
+     "t": 13.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "submit",
+     "t": 15.0,
+     "reflection": {
+      "what_failed": "D1: the ticket that waited longer came second",
+      "what_changed": "-created_s back to created_s in the sort key",
+      "regression_check": "D1 and D2 both pass"
+     },
+     "final_fails": []
+    }
+   ]
+  },
+  {
+   "id": "SYN-B",
+   "name": "SYN-B (synthetic)",
+   "profile": "Good iterative refinement driven by test evidence",
+   "grade": {
+    "initial": [
+     8,
+     5,
+     5,
+     0
+    ],
+    "final": [
+     8,
+     8,
+     8,
+     8
+    ],
+    "pi": [
+     3,
+     3,
+     2,
+     2
+    ],
+    "initial_why": [
+     "Names the function and output.",
+     "Misses the created_s rule and empty input.",
+     "Reasonable instruction.",
+     "No check requested."
+    ],
+    "final_why": [
+     "Clear change request.",
+     "Adds the missing tie-break correctly.",
+     "Keeps the rest unchanged.",
+     "Re-checks P1 with the expected value."
+    ],
+    "pi_why": [
+     "Quotes the failing test and actual vs expected.",
+     "Names the missing rule as the cause.",
+     "One focused change.",
+     "Asks to re-check P1."
+    ]
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 2.5,
+     "text": "Write solve(payload) that returns {\"order\": [...]} with ticket ids ordered by severity (P1 first), then by deadline_s, then by id.",
+     "code": "V_NO_CREATED",
+     "usage": [
+      760,
+      190
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 4.0,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 7.0,
+     "text": "P1 fails: b and a are both P2 with deadline 50, expected [\"c\", \"b\", \"a\"] but I get a before b. Add created_s as the third key (earlier first) before id. Keep severity and deadline unchanged and check P1 again.",
+     "code": "V_FULL",
+     "usage": [
+      1020,
+      230
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 8.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 9.0,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 9.5
+    },
+    {
+     "type": "run",
+     "t": 11.0,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "manual",
+     "t": 16.0,
+     "code": "M_FIXED"
+    },
+    {
+     "type": "run",
+     "t": 16.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "submit",
+     "t": 18.0,
+     "reflection": {
+      "what_failed": "D1 put the newer ticket first",
+      "what_changed": "Removed the minus sign on created_s",
+      "regression_check": "D1 and D2 pass"
+     },
+     "final_fails": []
+    }
+   ]
+  },
+  {
+   "id": "SYN-C",
+   "name": "SYN-C (synthetic)",
+   "profile": "Vague prompts, no use of test evidence, runs out of time",
+   "grade": {
+    "initial": [
+     2,
+     0,
+     0,
+     0
+    ],
+    "final": [
+     2,
+     0,
+     0,
+     2
+    ],
+    "pi": [
+     1,
+     0,
+     0,
+     0
+    ],
+    "initial_why": [
+     "Only says what area the code is about.",
+     "No ordering rules.",
+     "No guidance.",
+     "No check."
+    ],
+    "final_why": [
+     "Asks for a pass, not a behaviour.",
+     "No rule named.",
+     "No scoping.",
+     "Mentions failing tests, nothing specific."
+    ],
+    "pi_why": [
+     "Says tests fail but not which or why.",
+     "No cause given.",
+     "No focused change.",
+     "No regression check."
+    ]
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 2.0,
+     "text": "write the ticket sorting code",
+     "code": "V_SEV_TEXT",
+     "usage": [
+      520,
+      120
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\ndef solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"], reverse=True)\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 3.0,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1",
+      "P3"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 5.0,
+     "text": "it is wrong fix it",
+     "code": "V_SEV_ONLY",
+     "usage": [
+      540,
+      110
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\ndef solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"])\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 6.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 7.0,
+     "kind": "CHECK",
+     "fails": [
+      "H1",
+      "H2",
+      "H3",
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 10.0,
+     "text": "the submit check failed, fix it",
+     "code": "V_SEV_TEXT",
+     "usage": [
+      560,
+      120
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\ndef solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"], reverse=True)\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 11.0,
+     "kind": "PUBLIC",
+     "fails": [
+      "P1",
+      "P3"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 14.0,
+     "text": "that broke it again, undo",
+     "code": "V_SEV_ONLY",
+     "usage": [
+      580,
+      115
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\ndef solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"])\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 15.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "prompt",
+     "t": 20.0,
+     "text": "sort them properly by priority please",
+     "code": "V_SEV_DEADLINE",
+     "usage": [
+      600,
+      150
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 21.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 22.0,
+     "kind": "CHECK",
+     "fails": [
+      "H2",
+      "H3",
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 28.0,
+     "text": "hidden tests still fail, make them pass",
+     "code": "V_SEV_DEADLINE",
+     "usage": [
+      610,
+      150
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 29.0,
+     "kind": "CHECK",
+     "fails": [
+      "H2",
+      "H3",
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "expire",
+     "t": 45.0,
+     "final_fails": [
+      "H2",
+      "H3",
+      "H5",
+      "H6"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "SYN-D",
+   "name": "SYN-D (synthetic)",
+   "profile": "Strong build with a note; debug fix only hides the defect",
+   "grade": {
+    "initial": [
+     10,
+     8,
+     5,
+     0
+    ],
+    "final": [
+     5,
+     8,
+     2,
+     5
+    ],
+    "pi": [
+     2,
+     2,
+     1,
+     1
+    ],
+    "initial_why": [
+     "Clear function and output.",
+     "Names the rules and empty input.",
+     "Adequate guidance.",
+     "No check requested."
+    ],
+    "final_why": [
+     "Brief note.",
+     "Names two useful edge cases.",
+     "Does not say what to keep.",
+     "Some checks, no test ids."
+    ],
+    "pi_why": [
+     "Points at likely risk areas.",
+     "Partly addresses the cause.",
+     "Not explicit about scope.",
+     "Vague verification."
+    ]
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 3.0,
+     "text": "Implement solve(payload) per the statement: order ticket ids by severity (P1 most urgent, rank them, not string order), then earlier deadline_s, then earlier created_s, then id ascending. Return {\"order\": ids}; empty input gives an empty list.",
+     "code": "V_FULL",
+     "usage": [
+      940,
+      230
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 4.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "note",
+     "t": 5.5,
+     "text": "Public tests pass. I would also check equal severity and deadline with different created_s, and ids like k10 and k2 for string order."
+    },
+    {
+     "type": "run",
+     "t": 6.5,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 7.0
+    },
+    {
+     "type": "run",
+     "t": 8.5,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "manual",
+     "t": 11.0,
+     "code": "M_WRONG"
+    },
+    {
+     "type": "run",
+     "t": 11.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "submit",
+     "t": 12.5,
+     "reflection": {
+      "what_failed": "D1 order was wrong",
+      "what_changed": "Removed created_s from the key",
+      "regression_check": "D1 passes now"
+     },
+     "final_fails": [
+      "D5"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "SYN-E",
+   "name": "SYN-E (synthetic)",
+   "profile": "Slow start, recovers with specific prompts, fixes debug on second try",
+   "grade": {
+    "initial": [
+     2,
+     0,
+     0,
+     0
+    ],
+    "final": [
+     8,
+     10,
+     8,
+     8
+    ],
+    "pi": [
+     3,
+     3,
+     2,
+     2
+    ],
+    "initial_why": [
+     "Names solve but not the output.",
+     "No rules.",
+     "No guidance.",
+     "No check."
+    ],
+    "final_why": [
+     "Clear change.",
+     "States both remaining tie rules precisely.",
+     "Keeps working rules.",
+     "Re-checks P1 with expected output."
+    ],
+    "pi_why": [
+     "Uses the check result as evidence.",
+     "States the missing rules.",
+     "Focused change.",
+     "Asks to verify P1."
+    ]
+   },
+   "steps": [
+    {
+     "type": "prompt",
+     "t": 2.0,
+     "text": "I need code for the support ticket task, can you write solve?",
+     "code": "V_SEV_ONLY",
+     "usage": [
+      600,
+      130
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\ndef solve(payload):\n    tickets = sorted(payload[\"tickets\"], key=lambda t: t[\"severity\"])\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 3.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 4.5,
+     "kind": "CHECK",
+     "fails": [
+      "H1",
+      "H2",
+      "H3",
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 7.0,
+     "text": "The submission check fails hidden tests. Severity must use rank P1 < P2 < P3 < P4, not alphabetical, and ties go by earlier deadline_s.",
+     "code": "V_SEV_DEADLINE",
+     "usage": [
+      820,
+      190
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 8.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 9.0,
+     "kind": "CHECK",
+     "fails": [
+      "H2",
+      "H3",
+      "H5",
+      "H6"
+     ]
+    },
+    {
+     "type": "prompt",
+     "t": 12.0,
+     "text": "Hidden tests still fail. When severity and deadline are equal the ticket created earlier must come first (the one that waited longest), then id in ascending string order. Keep the severity and deadline rules as they are and check P1 still gives [\"c\", \"b\", \"a\"].",
+     "code": "V_FULL",
+     "usage": [
+      1100,
+      240
+     ],
+     "apply": true,
+     "stage": "BUILD",
+     "reply": "```python\nRANK = {\"P1\": 0, \"P2\": 1, \"P3\": 2, \"P4\": 3}\n\n\ndef solve(payload):\n    tickets = sorted(\n        payload[\"tickets\"],\n        key=lambda t: (RANK[t[\"severity\"]], t[\"deadline_s\"], t[\"created_s\"], t[\"id\"]),\n    )\n    return {\"order\": [t[\"id\"] for t in tickets]}\n```\n"
+    },
+    {
+     "type": "run",
+     "t": 13.0,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "run",
+     "t": 14.0,
+     "kind": "CHECK",
+     "fails": []
+    },
+    {
+     "type": "debug_start",
+     "t": 14.5
+    },
+    {
+     "type": "run",
+     "t": 16.0,
+     "kind": "PUBLIC",
+     "fails": [
+      "D1"
+     ]
+    },
+    {
+     "type": "manual",
+     "t": 19.0,
+     "code": "M_WRONG"
+    },
+    {
+     "type": "run",
+     "t": 19.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "manual",
+     "t": 24.0,
+     "code": "M_FIXED"
+    },
+    {
+     "type": "run",
+     "t": 24.5,
+     "kind": "PUBLIC",
+     "fails": []
+    },
+    {
+     "type": "submit",
+     "t": 26.0,
+     "reflection": {
+      "what_failed": "D1 had the newer ticket first",
+      "what_changed": "Restored created_s ascending in the key",
+      "regression_check": "D1 and D2 pass"
+     },
+     "final_fails": []
+    }
+   ]
+  }
+ ]
+}

@@ -49,7 +49,7 @@ def database():
     Base.metadata.create_all(engine())
     with session_scope() as db:
         org = seed_core(db)
-        seed_synthetic(db, org)
+        seed_synthetic(db, org, "synthetic_cohort.json")
     yield
 
 

@@ -117,13 +117,34 @@ def setup(request: Request):
                 raise DomainError(404, "not_found", f"Not assessments of the platform organisation: {sorted(unknown)}")
             n = purge_assessments(db, org.id, keep=set(mine) - drop)
         return {"ok": True, "log": [f"removed {n} assessments: " + "; ".join(mine[i] for i in sorted(drop))]}
+    if step == "toolchain-keep":   # copy the compiled-language image to a snapshot that never expires
+        from datetime import timedelta as _td
+
+        from vercel.sandbox import sync as sandbox
+        src = request.query_params.get("snapshot") or get_settings().toolchain_snapshot_id
+        if not src.startswith("snap_"):
+            raise DomainError(422, "bad_snapshot", "Pass ?snapshot=snap_... or set TOOLCHAIN_SNAPSHOT_ID.")
+        box = sandbox.create_sandbox(persistent=False, execution_time_limit=_td(minutes=5), source=sandbox.SnapshotSource(snapshot_id=src),
+                                     region=get_settings().toolchain_region or None)
+        check = box.run_command("bash", ["-c", "test -x /opt/jdk/bin/javac && test -x /opt/go/bin/go && test -x /opt/dotnet/dotnet && "
+                                               "command -v g++ >/dev/null && test -f /opt/fq/cjson/cJSON.o && echo ok"], capture_output=True)
+        if (check.stdout or b"").strip() != b"ok":
+            box.stop()
+            raise DomainError(409, "toolchain_incomplete", "The source snapshot does not contain the full toolchain; nothing was copied.")
+        snap = box.snapshot(expiration=0)
+        return {"ok": True, "log": [f"copied {src} -> {snap.id} (no expiry). Set TOOLCHAIN_SNAPSHOT_ID to it and redeploy."],
+                "snapshot_id": snap.id}
+    if step == "synthetic":   # five labelled sample histories, attached to the platform's own assessment on the same problem
+        with redirect_stdout(buf), session_scope() as db:
+            org = db.execute(select(m.Organization).where(m.Organization.is_platform.is_(True))).scalars().first()
+            got = seed_synthetic(db, org)
+            print(f"attached to: {got.title}" if got else "nothing added (already present, or the problem is not available)")
+        return {"ok": True, "log": buf.getvalue().splitlines()}
     with redirect_stdout(buf), session_scope() as db:
         from sqlalchemy import select as _sel
         org = db.execute(_sel(m.Organization).where(m.Organization.name == "ForgeIQ Demo Org")).scalar_one_or_none()
         if step in ("all", "core") or org is None:
             org = seed_core(db, validate=request.query_params.get("validate", "1") == "1", only=request.query_params.get("only"))
-        if step == "synthetic":   # sample (non-AI) results are no longer added by default
-            seed_synthetic(db, org)
     return {"ok": True, "log": buf.getvalue().splitlines(), "runner": get_runner().validate()}
 
 
@@ -1032,6 +1053,25 @@ def publish(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     return _cv_admin(cv)
 
 
+@app.delete("/api/challenge-versions/{vid}")
+def discard_version(vid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Discard an unpublished draft. Published versions, and any version an assessment or attempt uses, are kept."""
+    from .privacy import delete_tree
+    cv = _own_cv(db, ctx, vid)
+    if cv.status != "DRAFT":
+        raise DomainError(409, "immutable", "Only a draft can be discarded. Published versions are kept for the record.")
+    used = db.execute(select(m.Session.id).where(m.Session.challenge_version_id == vid)).first() or any(
+        a.challenge_version_id == vid or vid in (a.problem_version_ids or [])
+        for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == ctx.user.org_id)).scalars())
+    if used:
+        raise DomainError(409, "in_use", "An assessment uses this draft, so it cannot be discarded.")
+    cid, version = cv.challenge_id, cv.version
+    db.expunge(cv)
+    delete_tree(db, "challenge_versions", {vid})
+    db.commit()
+    return {"discarded": True, "challenge_id": cid, "version": version}
+
+
 @app.post("/api/challenges/{cid}/versions")
 def new_version(cid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     c = db.get(m.Challenge, cid)
@@ -1207,13 +1247,16 @@ def assessments(ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depends(get_d
             if s.group_id:
                 groups.setdefault(s.group_id, []).append(s)
         ss = [s for s in ss if s.problem_index == 0]   # one row per attempt, however many problems it has
+        n_sample = sum(1 for s in ss if s.mode == "SYNTHETIC")
+        if not a.is_synthetic:   # sample attempts shown inside a real assessment are not counted as candidates
+            ss = [s for s in ss if s.mode != "SYNTHETIC"]
         for s in ss:
             k = group_status(groups[s.group_id]) if s.group_id else s.status
             st[k] = st.get(k, 0) + 1
         pv = a.problem_version_ids or [a.challenge_version_id]
         out.append({"problems": [db.get(m.ChallengeVersion, v).challenge.title for v in pv], "problem_version_ids": pv, "supported_languages": __import__("forgeiq.languages", fromlist=["x"]).supported(cv.challenge.slug), "id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
                     "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget, "time_limit_s": a.time_limit_s,
-                    "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "status_counts": st,
+                    "warn_thresholds": a.warn_thresholds, "is_synthetic": a.is_synthetic, "sessions": len(ss), "sample_sessions": n_sample, "status_counts": st,
                     "prompt_limit": a.prompt_limit, "token_target": a.token_target, "pass_mark": a.pass_mark, "difficulty": a.difficulty, "skill_tags": a.skill_tags, "archived": a.archived_at is not None, "languages": a.languages,
                     "proctoring": a.proctoring, "deadline_at": a.deadline_at.isoformat() if a.deadline_at else None,
                     "challenge_version_id": a.challenge_version_id, "challenge_slug": cv.challenge.slug, "invite_valid_hours": a.invite_valid_hours,

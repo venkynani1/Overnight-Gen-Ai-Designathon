@@ -72,7 +72,8 @@ def similarity(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=Depe
     unusually alike. Advisory evidence for a reviewer; it never changes a score. AI-written code is naturally similar,
     so prompt similarity is the stronger signal."""
     a = _own_assessment(db, ctx, aid)
-    sessions = db.execute(select(m.Session).where(m.Session.assessment_id == a.id, m.Session.started_at.is_not(None))).scalars().all()
+    sessions = db.execute(select(m.Session).where(m.Session.assessment_id == a.id, m.Session.started_at.is_not(None),
+                                                  m.Session.mode != "SYNTHETIC")).scalars().all()   # sample attempts are not compared
     by_problem: dict[str, list] = defaultdict(list)
     for s in sessions:
         texts = db.execute(select(m.PromptMessage.text).where(m.PromptMessage.session_id == s.id, m.PromptMessage.role == "candidate",
@@ -116,6 +117,8 @@ def set_decision(sid: str, body: DecisionIn, ctx: Ctx = Depends(role("ADMIN", "E
     s = db.get(m.Session, sid)
     if s is None or db.get(m.Assessment, s.assessment_id).org_id != ctx.user.org_id:
         raise DomainError(404, "not_found", "Attempt not found.")
+    if s.mode == "SYNTHETIC":
+        raise DomainError(409, "synthetic", "This is a sample attempt, not a real candidate, so it cannot be given a hiring decision.")
     group = db.execute(select(m.Session).where(m.Session.group_id == s.group_id)).scalars().all() if s.group_id else [s]
     for x in group:
         x.decision, x.decided_at = body.decision, utcnow() if body.decision else None
@@ -151,7 +154,8 @@ def analytics(days: int = 90, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_
     """Funnel, outcomes and spend per assessment and per role/level over the last `days` days (by invitation date)."""
     since = utcnow() - timedelta(days=max(1, min(days, 730)))
     rows = db.execute(select(m.Session, m.Assessment).join(m.Assessment, m.Assessment.id == m.Session.assessment_id)
-                      .where(m.Assessment.org_id == ctx.user.org_id, m.Assessment.is_synthetic.is_(False), m.Session.created_at >= since)).all()
+                      .where(m.Assessment.org_id == ctx.user.org_id, m.Assessment.is_synthetic.is_(False), m.Session.mode != "SYNTHETIC",
+                             m.Session.created_at >= since)).all()
     sids = [s.id for s, _ in rows]
     cost = dict(db.execute(select(m.TokenLedger.session_id, func.sum(m.TokenLedger.estimated_cost))
                            .where(m.TokenLedger.session_id.in_(sids or [""]), m.TokenLedger.entry_type.in_(["SETTLE", "ADJUST"]))

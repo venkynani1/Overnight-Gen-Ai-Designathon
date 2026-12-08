@@ -74,6 +74,7 @@ export default function Preflight() {
     "Pasting into the prompt box, and copying from the workspace, are switched off.",
     "The editor is read-only in BUILD. In the debug round you edit by hand and the AI is off.",
     "Run Tests unlocks after your first prompt. You get a reminder every 5 prompts.",
+    "If your code passes first time, write the verification note in BUILD (above the prompt box). It uses no prompt and is how you earn Prompt Improvement marks.",
     "The server keeps the time; reloading does not reset it. Code is saved automatically.",
   ];
   return (

@@ -101,14 +101,34 @@ def seed_core(db, validate: bool = True, only: str | None = None, reset_password
     return org
 
 
-def seed_synthetic(db, org: m.Organization) -> m.Assessment | None:
-    doc = json.loads((FIXTURES / "sessions" / "synthetic_cohort.json").read_text())
-    if db.execute(select(m.Assessment).where(m.Assessment.title == doc["title"])).first():
+SYNTHETIC_FIXTURE = "synthetic_ticket_routing.json"
+
+
+def seed_synthetic(db, org: m.Organization, fixture: str = SYNTHETIC_FIXTURE) -> m.Assessment | None:
+    """Five labelled SYNTHETIC candidate histories. When the fixture names a live assessment on the same problem, the
+    histories are attached to it (sessions in mode SYNTHETIC, kept out of every real metric and bill); otherwise a
+    separate synthetic assessment is created. Running it twice adds nothing."""
+    doc = json.loads((FIXTURES / "sessions" / fixture).read_text())
+    ch = db.execute(select(m.Challenge).where(m.Challenge.slug == doc["challenge_slug"])).scalars().first()
+    if ch is None:
         return None
-    ch = db.execute(select(m.Challenge).where(m.Challenge.slug == doc["challenge_slug"])).scalar_one()
-    cv = [v for v in ch.versions if v.status == "PUBLISHED"][-1]
-    for old in db.execute(select(m.Assessment).where(m.Assessment.is_synthetic, m.Assessment.archived_at.is_(None))).scalars():
-        old.archived_at = m.now()   # earlier synthetic cohorts were authored for superseded rules; kept, but closed
+    target = None
+    if doc.get("attach_to_assessment"):
+        target = db.execute(select(m.Assessment).join(m.ChallengeVersion, m.ChallengeVersion.id == m.Assessment.challenge_version_id)
+                            .where(m.Assessment.org_id == org.id, m.Assessment.archived_at.is_(None), m.Assessment.is_synthetic.is_(False),
+                                   m.ChallengeVersion.challenge_id == ch.id)
+                            .order_by((m.Assessment.title == doc["attach_to_assessment"]).desc(), m.Assessment.created_at)).scalars().first()
+    if target is not None:
+        if db.execute(select(m.Session.id).where(m.Session.assessment_id == target.id, m.Session.mode == "SYNTHETIC")).first():
+            return None
+        asm, cv = target, db.get(m.ChallengeVersion, target.challenge_version_id)
+    else:
+        if db.execute(select(m.Assessment).where(m.Assessment.title == doc["title"])).first():
+            return None
+        cv = [v for v in ch.versions if v.status == "PUBLISHED"][-1]
+    keys = {t.key for t in cv.tests}
+    assert all(f in keys for c in doc["candidates"] for st in c["steps"] for f in st.get("fails", []) + st.get("final_fails", [])), \
+        "the fixture's test ids must exist in the problem version"
     pr = doc["pricing"]
     if not db.get(m.PricingVersion, pr["id"]):
         db.add(m.PricingVersion(id=pr["id"], provider=doc["provider"], model=doc["model"], currency=pr["currency"],
@@ -116,12 +136,15 @@ def seed_synthetic(db, org: m.Organization) -> m.Assessment | None:
                                 output_per_mtok=pr["output_per_mtok"], cache_read_per_mtok=pr["cache_read_per_mtok"],
                                 cache_write_per_mtok=pr["cache_write_per_mtok"], is_synthetic=True, note=pr["note"]))
     base = datetime.fromisoformat(doc["base_time"])
-    asm = m.Assessment(org_id=org.id, challenge_version_id=cv.id, title=doc["title"], provider=doc["provider"], model_id=doc["model"],
-                       mode="SYNTHETIC", token_budget=doc["token_budget"], time_limit_s=doc["time_limit_s"],
-                       warn_thresholds=doc["warn_thresholds"], is_synthetic=True, created_at=base,
-                       prompt_limit=doc.get("prompt_limit", 50), token_target=doc.get("token_target"))
-    db.add(asm)
-    db.flush()
+    if target is None:
+        for old in db.execute(select(m.Assessment).where(m.Assessment.is_synthetic, m.Assessment.archived_at.is_(None))).scalars():
+            old.archived_at = m.now()   # earlier synthetic cohorts were authored for superseded rules; kept, but closed
+        asm = m.Assessment(org_id=org.id, challenge_version_id=cv.id, title=doc["title"], provider=doc["provider"], model_id=doc["model"],
+                           mode="SYNTHETIC", token_budget=doc["token_budget"], time_limit_s=doc["time_limit_s"],
+                           warn_thresholds=doc["warn_thresholds"], is_synthetic=True, created_at=base,
+                           prompt_limit=doc.get("prompt_limit", 50), token_target=doc.get("token_target"))
+        db.add(asm)
+        db.flush()
     tests = {s: [t for t in cv.tests if t.suite == s] for s in ("BUILD", "DEBUG")}
     recipes = [{"operator": r.operator, "params": r.params, "variant_code": r.variant_code, "ordinal": r.ordinal} for r in cv.bug_recipes]
     for ci, c in enumerate(doc["candidates"]):
@@ -233,9 +256,12 @@ def seed_synthetic(db, org: m.Organization) -> m.Assessment | None:
             elif st["type"] == "debug_start":
                 source = db.get(m.CodeSnapshot, sess.build_frozen_snapshot_id).content
                 seed = zlib.crc32(c["id"].encode()) & 0x7FFFFFFF
-                op, recipe, mutated, fallback = next(mutation.candidates(source, recipes, seed))
+                if doc.get("mutation"):   # the defect the platform's own planter produced when the fixture was authored
+                    op, recipe, mutated, fallback = doc["mutation"]["operator"], doc["mutation"]["recipe"], doc["mutation"]["code"], "NONE"
+                else:
+                    op, recipe, mutated, fallback = next(mutation.candidates(source, recipes, seed))
+                    assert fallback == "NONE" and ">= cutoff" in mutated, "synthetic histories assume the seeded cutoff mutation"
                 sess.stage, sess.debug_state = "DEBUG", "ATTEMPTED"
-                assert fallback == "NONE" and ">= cutoff" in mutated, "synthetic histories assume the seeded cutoff mutation"
                 sn = snapshot(mutated, "MUTATED", when)
                 db.add(m.MutationEvent(session_id=sess.id, seed=seed, operator=op, recipe=recipe, source_sha=mutation.sha(source),
                                        mutated_sha=sn.sha256, private_diff=mutation.unified(source, mutated),

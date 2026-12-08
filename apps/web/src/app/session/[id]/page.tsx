@@ -10,6 +10,7 @@ import { LANGS } from "@/lib/langs";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { useMe } from "@/components/shell";
+import { VerificationNote } from "@/components/verification-note";
 import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spinner, Tabs, toast as pushToast } from "@/components/ui";
 
 const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai.failed", "ai.rejected", "budget.updated", "budget.warning", "budget.exception",
@@ -365,6 +366,7 @@ function WorkspaceView() {
   const g = s.group;
   const frozen = build && s.build_passed;          // multi-problem: this problem's BUILD passed and waits for the debug round
   const needPrompt = build && pr.used + pr.pending === 0;
+  const savedNote = (mq.data || []).find((m: any) => m.kind === "DRAFT" && m.role === "candidate") || null;
   const firstPromptToast = () => setToast({ tone: "warn", text: "Send your first prompt before running tests. In the BUILD stage your code comes from your prompts." });
   const SaveIcon = saveState === "saved" ? Check : saveState === "saving" ? Loader2 : saveState === "offline" ? CloudOff : AlertTriangle;
   const saveText = { saved: "Saved", saving: "Saving…", dirty: "Unsaved changes", offline: "Offline — not saved", conflict: "Conflict" }[saveState];
@@ -602,7 +604,7 @@ function WorkspaceView() {
             <div className="min-h-0 flex-1 space-y-2.5 overflow-auto p-3.5 text-sm" aria-live="polite">
               {s.mode === "REPLAY" && <div className="rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-1.5 text-xs text-amber-200">Scripted replay assistant — not a live model. It reacts only to what your requests ask for.</div>}
               {!build && <div role="note" className="rounded-lg border border-violet-400/30 bg-violet-400/10 p-2.5 text-xs text-violet-100">The assistant is switched off in the DEBUG stage. Read the failing test, edit the code yourself, run the tests and submit.</div>}
-              {!mq.data?.length && !stream && build && (
+              {!(mq.data || []).some((m: any) => m.kind !== "DRAFT") && !stream && build && (
                 <div className="rounded-xl border border-dashed border-slate-700 p-4 text-[13px] text-slate-400">
                   <Bot className="mb-2 h-5 w-5 text-lime" />
                   <p>The assistant writes code straight into the editor. It does not reply in words, and it cannot see the problem statement or your earlier prompts.</p>
@@ -629,6 +631,7 @@ function WorkspaceView() {
               <div ref={chatEnd} />
             </div>
             <div className="border-t border-slate-800 p-3.5">
+              {build && !frozen && active && <VerificationNote sessionId={id} saved={savedNote} onPaste={blocked("paste_blocked")} />}
               {preview?.hints?.length > 0 && (
                 <ul className="mb-2 space-y-1">{preview.hints.map((h: any) => (
                   <li key={h.id} className={clsx("flex gap-1.5 rounded-lg border p-1.5 text-xs", h.severity === "warn" ? "border-amber-400/35 bg-amber-400/[0.08] text-amber-100" : "border-sky-400/30 bg-sky-400/[0.07] text-sky-100")}><Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{h.text}</li>
@@ -669,6 +672,7 @@ function WorkspaceView() {
           <ul className="ml-5 list-disc space-y-1 marker:text-slate-500"><li>If any test fails, nothing is frozen and you keep working.</li>
             {g ? <li>If all pass, this problem&apos;s code and BUILD marks are frozen. The debug round starts for all problems together when you choose <b className="text-slate-50">Start debug round</b>.</li>
               : <li>If all pass, your code and BUILD marks are frozen, and the DEBUG stage starts automatically: the assistant is switched off and you repair a defect by hand.</li>}</ul>
+          {!savedNote && <VerificationNote variant="dialog" sessionId={id} saved={null} onPaste={blocked("paste_blocked")} />}
           <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setBuildOpen(false)}>Keep working</Button><Button variant="primary" onClick={() => { setBuildOpen(false); runTests("CHECK"); }}>Submit BUILD</Button></div>
         </div>
       </Dialog>

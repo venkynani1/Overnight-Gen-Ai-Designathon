@@ -1,11 +1,11 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { Shell } from "@/components/shell";
-import { Alert, Badge, Button, Card, Field, inputCls, Markdown, Spinner, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Markdown, Spinner, Tabs, toast } from "@/components/ui";
 
 function Changes({ c, version }: { c: any; version: number }) {
   const items: string[] = [];
@@ -44,6 +44,8 @@ export default function Authoring() {
   const [testsText, setTestsText] = useState(""); const [recipesText, setRecipesText] = useState("");
   const [msg, setMsg] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const router = useRouter();
   useEffect(() => { if (q.data) { setD(q.data); setTestsText(JSON.stringify(q.data.tests, null, 1)); setRecipesText(JSON.stringify(q.data.bug_recipes, null, 1)); } }, [q.data]);
   if (!d) return <Shell roles={["ADMIN"]} title="Challenge"><Spinner /></Shell>;
   const draft = d.status === "DRAFT";
@@ -55,13 +57,25 @@ export default function Authoring() {
   });
   const validate = () => act("validate", async () => { const r = await api(`/challenge-versions/${vid}/validate`, { method: "POST" }); setD({ ...d, validation_report: r }); setMsg(r.ok ? { tone: "ok", text: "Validation passed on the isolated runner." } : { tone: "error", text: "Validation failed. See the report." }); });
   const publish = () => act("publish", async () => { const r = await api(`/challenge-versions/${vid}/publish`, { method: "POST" }); setD(r); qc.invalidateQueries({ queryKey: ["challenges"] }); setMsg({ tone: "ok", text: "Published. This version is now immutable." }); });
+  const discard = () => act("discard", async () => {
+    await api(`/challenge-versions/${vid}`, { method: "DELETE" }); qc.invalidateQueries({ queryKey: ["challenges"] });
+    toast(`Draft version ${d.version} discarded.`); router.replace("/admin/challenges");
+  });
   const rep = d.validation_report;
   const tests = d.tests as any[];
   return (
     <Shell roles={["ADMIN"]} title={`${d.title} — version ${d.version}`} actions={<>
       <Badge tone={draft ? "amber" : "teal"}>{d.status}</Badge>
+      {draft && <Button variant="ghost" onClick={() => setDiscardOpen(true)}>Discard draft</Button>}
       {draft && <Button busy={busy === "save"} onClick={save}>Save draft</Button>}
     </>}>
+      <Dialog open={discardOpen} onClose={() => setDiscardOpen(false)} title={`Discard draft version ${d.version}?`}>
+        <div className="space-y-3 text-sm text-slate-300">
+          <p>This deletes the unpublished draft and its tests. Published versions of {d.title} are not affected. This cannot be undone.</p>
+          <div className="flex justify-end gap-2"><Button onClick={() => setDiscardOpen(false)}>Keep it</Button>
+            <Button variant="danger" busy={busy === "discard"} onClick={() => { setDiscardOpen(false); discard(); }}>Discard draft</Button></div>
+        </div>
+      </Dialog>
       {d.library ? <Alert tone="info" className="mb-3">A HexaIQ library problem: you can read it and use it in assessments, but not change it. Its {d.hidden_tests} hidden test(s), reference solution and debug bug stay private.</Alert>
         : !draft && <Alert tone="info" className="mb-3">Published versions stay fixed so attempts in progress never change. Use “Edit content” in the problem library to make a new version, then choose it in each assessment.</Alert>}
       {d.changes && <Changes c={d.changes} version={d.version} />}

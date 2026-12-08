@@ -41,7 +41,8 @@ function Detail({ aid }: { aid: string }) {
   const d = q.data;
   if (!d) return <Spinner />;
   const slug = d.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
-  const scored = d.rows.filter((r: any) => r.total !== null);
+  const real = d.is_synthetic ? d.rows : d.rows.filter((r: any) => !r.is_synthetic);
+  const scored = real.filter((r: any) => r.total !== null);
   const avg = scored.length ? scored.reduce((s: number, r: any) => s + r.total, 0) / scored.length : null;
   return (
     <div>
@@ -54,7 +55,8 @@ function Detail({ aid }: { aid: string }) {
       </div>
       {err && <Alert tone="error" className="mb-3">{err}</Alert>}
       {d.is_synthetic && <Alert tone="warn" className="mb-3" title="Synthetic demonstration data">These five candidates are authored examples (prompts, token usage and scores) that show how HexaIQ reports results. They are not real participants.</Alert>}
-      <Stagger className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">{[["Invited", d.rows.length], ["Scored", scored.length], ["Average score", avg === null ? "—" : score(avg)],
+      {!d.is_synthetic && d.rows.some((r: any) => r.is_synthetic) && <Alert tone="info" className="mb-3" title="Includes sample attempts">Rows marked “Sample” are authored demonstration attempts on this problem, not real candidates. They are left out of the figures below, the dashboard, analytics and billing.</Alert>}
+      <Stagger className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">{[["Invited", real.length], ["Scored", scored.length], ["Average score", avg === null ? "—" : score(avg)],
         ["Passed", scored.filter((r: any) => r.total >= d.pass_mark).length]].map(([k, v]) => (
         <Stat key={k as string} label={k as string} value={v as any} />))}</Stagger>
       <Card className="overflow-x-auto">
@@ -62,17 +64,17 @@ function Detail({ aid }: { aid: string }) {
           <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt quality</th><th className="text-right">Improvement</th><th className="text-right">Build tests</th><th className="text-right">Debug tests</th><th className="text-right">Total /100</th><th className="px-2">Result</th><th className="px-2">Decision</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>{d.rows.length === 0 ? <tr><td colSpan={10} className="p-6 text-center text-slate-500">No candidates yet. Invite them from the Invitations section.</td></tr> : d.rows.map((r: any) => (
             <tr key={r.session_id} className="border-b border-slate-900">
-              <td className="p-2.5"><div className="font-medium">{r.candidate}{r.attempt > 1 && <span className="ml-1.5 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">Attempt {r.attempt}</span>}</div>{r.email && <div className="text-xs text-slate-500">{r.email}</div>}{r.problem_count > 1 && <div className="text-xs font-medium text-teal-200">Problem {r.problem_index + 1} of {r.problem_count} · {r.problem_title}</div>}</td>
+              <td className="p-2.5"><div className="font-medium">{r.candidate}{r.is_synthetic && !d.is_synthetic && <span className="ml-1.5 rounded bg-amber-400/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">Sample</span>}{r.attempt > 1 && <span className="ml-1.5 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">Attempt {r.attempt}</span>}</div>{r.email && <div className="text-xs text-slate-500">{r.email}</div>}{r.problem_count > 1 && <div className="text-xs font-medium text-teal-200">Problem {r.problem_index + 1} of {r.problem_count} · {r.problem_title}</div>}</td>
               <td><StatusBadge s={r.status} /></td>
               {["PROMPT_QUALITY", "PROMPT_IMPROVEMENT", "TEST_CASES", "DEBUG_TEST_CASES"].map((k) => <td key={k} className="text-right tabular-nums">{score(r.scores[k])}</td>)}
               <td className="text-right font-semibold tabular-nums">{score(r.total)}</td>
               <td className="px-2">{r.total === null ? <span className="text-xs text-slate-500">not finished</span> : <Badge tone={r.total >= d.pass_mark ? "teal" : "red"}>{r.total >= d.pass_mark ? "pass" : "below"}</Badge>}
                 {r.review_status === "REVIEW_REQUIRED" && <div className="text-[11px] text-amber-300">prompt marks to confirm</div>}</td>
-              <td className="px-2"><select aria-label={`Hiring decision for ${r.candidate}`} className={inputCls + " h-8 w-[8.5rem] py-0 text-xs"} value={r.decision || ""} disabled={d.is_synthetic}
+              <td className="px-2"><select aria-label={`Hiring decision for ${r.candidate}`} className={inputCls + " h-8 w-[8.5rem] py-0 text-xs"} value={r.decision || ""} disabled={d.is_synthetic || r.is_synthetic}
                 onChange={async (e) => { try { await api(`/sessions/${r.session_id}/decision`, { method: "PATCH", body: { decision: e.target.value || null } }); q.refetch(); toast("Decision saved."); } catch (x) { toast((x as ApiError).message); } }}>
                 <option value="">Not decided</option><option value="SHORTLISTED">Shortlisted</option><option value="HIRED">Hired</option><option value="ON_HOLD">On hold</option><option value="REJECTED">Rejected</option></select></td>
               <td className="pr-2 text-right"><span className="inline-flex items-center gap-2">{r.total !== null && <Link className="text-teal-200 underline" href={`/review/session/${r.session_id}`}>Scorecard</Link>}
-                {r.total !== null && !d.is_synthetic && <button className="text-xs text-slate-300 underline underline-offset-2" onClick={async () => {
+                {r.total !== null && !d.is_synthetic && !r.is_synthetic && <button className="text-xs text-slate-300 underline underline-offset-2" onClick={async () => {
                   try { const l = await api(`/sessions/${r.session_id}/share`, { body: { days: 14 } }); await navigator.clipboard?.writeText(l.url).catch(() => {}); toast(`Read-only link copied (valid 14 days): ${l.url}`); } catch (x) { toast((x as ApiError).message); } }}>Share</button>}</span></td>
             </tr>))}</tbody></table>
       </Card>

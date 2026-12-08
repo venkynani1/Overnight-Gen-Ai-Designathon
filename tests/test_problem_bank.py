@@ -108,3 +108,17 @@ def test_one_problem_can_be_generated_with_ai_into_the_bank(admin, monkeypatch):
 
 def test_the_assistant_is_told_not_to_hand_over_unspecified_complete_programs():
     assert "Never hand over a complete program" in context.SYSTEM_TEMPLATE and context.POLICY_VERSION == "assistant-policy-5"
+
+
+def test_a_draft_version_can_be_discarded_but_a_published_one_cannot(admin):
+    ch = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "rate-limiter")
+    pub = next(v for v in ch["versions"] if v["status"] == "PUBLISHED")
+    r = admin.post(f"/api/challenges/{ch['id']}/versions")
+    assert r.status_code == 200, r.text
+    vid = r.json()["version_id"]
+    assert admin.delete(f"/api/challenge-versions/{pub['id']}").status_code == 409
+    r = admin.delete(f"/api/challenge-versions/{vid}")
+    assert r.status_code == 200 and r.json()["discarded"], r.text
+    assert admin.get(f"/api/challenge-versions/{vid}").status_code == 404
+    after = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "rate-limiter")
+    assert [v["id"] for v in after["versions"]] == [v["id"] for v in ch["versions"]]
