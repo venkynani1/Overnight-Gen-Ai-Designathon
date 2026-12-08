@@ -1,11 +1,11 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BookOpen, BarChart3, Building2, ClipboardList, CreditCard, FileText, Gauge, LayoutDashboard, KeyRound, LogOut, Mail, Menu, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
+import { BookOpen, BarChart3, Building2, ClipboardList, CreditCard, FileText, Gauge, LayoutDashboard, KeyRound, LogOut, Mail, Menu, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, loadMe } from "@/lib/api";
 import { clearAllDrafts } from "@/lib/draft";
 import { LegalLinks } from "@/components/legal/legal-page";
@@ -58,58 +58,17 @@ function SideNav({ items, path, onNavigate, counts = {} }: { items: NavItem[]; p
   );
 }
 
-/** ⌘K: jump anywhere this role can go. */
-function Palette({ open, onClose, items, onSignOut }: { open: boolean; onClose: () => void; items: NavItem[]; onSignOut: () => void }) {
-  const router = useRouter();
-  const [q, setQ] = useState(""); const [i, setI] = useState(0);
-  const all = useMemo(() => [...items.map((n) => ({ ...n, run: () => router.push(n.href) })), { href: "/account", label: "Account and password", icon: UserRound, run: () => router.push("/account") },
-    { href: "#signout", label: "Sign out", icon: LogOut, run: onSignOut }], [items, router, onSignOut]);
-  const list = all.filter((x) => x.label.toLowerCase().includes(q.toLowerCase()));
-  useEffect(() => { if (open) { setQ(""); setI(0); } }, [open]);
-  const go = (k: number) => { const x = list[k]; if (x) { onClose(); x.run(); } };
-  return (
-    <AnimatePresence>
-      {open && (
-        <motion.div className="fixed inset-0 z-[60] flex items-start justify-center bg-[#03050f]/60 px-4 pt-[14vh] backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-          <motion.div role="dialog" aria-label="Go to" initial={{ opacity: 0, y: -10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 500, damping: 38 }} className="edge-lit w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700 bg-slate-900">
-            <div className="flex items-center gap-2 border-b border-slate-800 px-4">
-              <Search className="h-4 w-4 text-slate-500" aria-hidden />
-              <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setI(0); }} placeholder="Go to…" aria-label="Go to"
-                onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setI((x) => Math.min(list.length - 1, x + 1)); } if (e.key === "ArrowUp") { e.preventDefault(); setI((x) => Math.max(0, x - 1)); } if (e.key === "Enter") go(i); if (e.key === "Escape") onClose(); }}
-                className="h-12 flex-1 bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none" />
-              <kbd className="rounded border border-slate-700 px-1.5 text-[10px] text-slate-400">esc</kbd>
-            </div>
-            <ul className="max-h-80 overflow-auto p-1.5">
-              {list.map((x, k) => { const Icon = x.icon; return (
-                <li key={x.href}><button onMouseEnter={() => setI(k)} onClick={() => go(k)} className={clsx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm", k === i ? "bg-slate-800 text-white" : "text-slate-300")}>
-                  <Icon className={clsx("h-4 w-4", k === i ? "text-teal-300" : "text-slate-500")} />{x.label}</button></li>); })}
-              {list.length === 0 && <li className="px-3 py-6 text-center text-sm text-slate-500">Nothing matches “{q}”.</li>}
-            </ul>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
-
 export function Shell({ roles, children, title, actions }: { roles: string[]; children: React.ReactNode; title: string; actions?: React.ReactNode }) {
   const me = useMe(roles);
   const path = usePathname();
   const router = useRouter();
   const qc = useQueryClient();
   const [drawer, setDrawer] = useState(false);
-  const [palette, setPalette] = useState(false);
   const mustChange = !!me.data?.user.must_change_password && path !== "/account";
   // Super admin: how many enquiries are waiting, refreshed every minute, so nobody has to open the page to find out.
   const newLeads = useQuery({ queryKey: ["leads", "new-count"], queryFn: () => api<{ new: number }>("/super/leads/new-count"),
     enabled: me.data?.user.role === "SUPER_ADMIN", refetchInterval: 60_000 });
   useEffect(() => { if (mustChange) router.replace("/account?first=1"); }, [mustChange, router]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((v) => !v); } };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, []);
   if (!me.data || mustChange) return <div className="app-canvas min-h-full"><div className="mx-auto max-w-md pt-24"><Spinner label="Checking sign-in…" /></div></div>;
   const u = me.data.user;
   const org = me.data.org;
@@ -176,7 +135,6 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
           </motion.div>
         </main>
       </div>
-      <Palette open={palette} onClose={() => setPalette(false)} items={items} onSignOut={signOut} />
     </div>
   );
 }
