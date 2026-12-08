@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Copy, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError, inr } from "@/lib/api";
 import { Credentials } from "@/components/credentials";
 import { DEFAULT_PLAN, MODEL_LABEL, MonthPicker, Plan, PlanEditor, planSummary, thisMonth } from "@/components/billing";
@@ -12,13 +12,27 @@ import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Spinner } from "@/
 
 function NewCompany({ open, onClose, onCreated, lead }: { open: boolean; onClose: () => void; onCreated: (r: any) => void; lead?: any }) {
   const [f, setF] = useState({ name: "", contact_name: "", contact_email: "", gstin: "", billing_address: "", admin_name: "", admin_email: "", send_email: false });
-  // Opened from a sales enquiry: prefill the company and its first admin from what the person wrote.
-  useEffect(() => { if (lead) setF((x) => ({ ...x, name: lead.company || "", contact_name: lead.name, contact_email: lead.email, admin_name: lead.name, admin_email: lead.email })); }, [lead]);
+  // Opened from a sales enquiry: prefill the company and its first admin from what the person wrote, once per enquiry,
+  // so a background refresh of the enquiry never overwrites what the super admin has since typed.
+  const filled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!lead || filled.current === lead.id) return;
+    filled.current = lead.id;
+    setF((x) => ({ ...x, name: lead.company || "", contact_name: lead.name, contact_email: lead.email, admin_name: lead.name, admin_email: lead.email }));
+  }, [lead]);
+  // Each email is one HexaIQ login: say so while typing, not only after pressing Create.
+  const [taken, setTaken] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const [made, setMade] = useState<any>(null);
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
-  const close = () => { setMade(null); setErr(null); setF({ name: "", contact_name: "", contact_email: "", gstin: "", billing_address: "", admin_name: "", admin_email: "", send_email: false }); setPlan(DEFAULT_PLAN); onClose(); };
+  useEffect(() => {
+    const e = f.admin_email.trim(); setTaken(null);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return;
+    const t = setTimeout(() => { api<any>(`/super/email-check?email=${encodeURIComponent(e)}`).then((r) => setTaken(r.free ? null : r.reason)).catch(() => {}); }, 400);
+    return () => clearTimeout(t);
+  }, [f.admin_email]);
+  const close = () => { filled.current = null; setMade(null); setErr(null); setF({ name: "", contact_name: "", contact_email: "", gstin: "", billing_address: "", admin_name: "", admin_email: "", send_email: false }); setPlan(DEFAULT_PLAN); onClose(); };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
     try { const r = await api("/super/companies", { body: { ...f, plan, ...(lead ? { lead_id: lead.id } : {}) } }); setMade(r); onCreated(r); }
@@ -41,8 +55,9 @@ function NewCompany({ open, onClose, onCreated, lead }: { open: boolean; onClose
           <section><h3 className="mb-2 text-sm font-semibold text-slate-50">Their first admin login</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Admin name"><input className={inputCls} required minLength={2} value={f.admin_name} onChange={(e) => set("admin_name", e.target.value)} /></Field>
-              <Field label="Admin email"><input className={inputCls} required type="email" value={f.admin_email} onChange={(e) => set("admin_email", e.target.value)} /></Field>
+              <Field label="Admin email"><input className={inputCls} required type="email" aria-invalid={!!taken} value={f.admin_email} onChange={(e) => set("admin_email", e.target.value)} /></Field>
             </div>
+            {taken && <Alert tone="warn" className="mt-2">{taken}. Each email can be one HexaIQ login, so enter a different email for this admin, such as their work address.</Alert>}
             <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-teal-700" checked={f.send_email} onChange={(e) => set("send_email", e.target.checked)} />Email the login details to the admin</label>
             <p className="mt-1 text-xs text-slate-500">A temporary password is generated and shown once. The admin must replace it at first sign-in.</p></section>
           <div className="flex justify-end gap-2"><Button type="button" onClick={close}>Cancel</Button><Button variant="primary" type="submit" busy={busy}><KeyRound className="h-4 w-4" aria-hidden />Create company and login</Button></div>

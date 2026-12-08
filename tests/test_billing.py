@@ -122,3 +122,16 @@ def test_removing_a_company_deletes_its_data_but_keeps_shared_candidates(admin):
         assert db.query(m.Organization).filter_by(id=oid).count() == 0
     me_org = admin.get("/api/auth/me").json()["org"]["id"]
     assert sup.c.request("DELETE", f"/api/super/companies/{me_org}", json={"confirm_name": "x"}, headers={"x-csrf-token": sup.csrf}).status_code in (404, 409, 422)
+
+
+def test_admin_email_clashes_are_explained_before_and_on_create(admin):
+    sup = _super()
+    _, [(cand, _sid)] = launch(admin, slug="payment-settlement")
+    taken = cand.get("/api/auth/me").json()["user"]["email"]
+    chk = sup.get(f"/api/super/email-check?email={taken.upper()}").json()
+    assert chk["free"] is False and "candidate" in chk["reason"]
+    assert sup.get("/api/super/email-check?email=brand-new-admin@fresh.test").json() == {"free": True, "reason": None}
+    r = sup.post("/api/super/companies", {"name": "Clash Co", "plan": {"model": "per_attempt", "price_per_attempt": 250},
+                                          "admin_name": "Clash Admin", "admin_email": taken, "send_email": False})
+    assert r.status_code == 409 and "candidate" in r.json()["error"]["message"] and "different email" in r.json()["error"]["message"]
+    assert "Clash Co" not in {c["name"] for c in sup.get("/api/super/companies").json()["companies"]}   # nothing half-created

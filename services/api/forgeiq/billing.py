@@ -248,12 +248,32 @@ def _credentials_email(db, u: m.User, org: m.Organization, password: str) -> dic
     return {"email_status": out.status, "email_error": out.error}
 
 
+def email_in_use(db, email: str) -> str | None:
+    """Why this email cannot become a new staff login (each email is one HexaIQ account), in plain words; None if free."""
+    u = db.execute(select(m.User).where(m.User.email == email.lower().strip())).scalar_one_or_none()
+    if u is None:
+        return None
+    if u.role == "CANDIDATE":
+        return f"{u.email} is already used by a candidate who took a HexaIQ assessment"
+    org = db.get(m.Organization, u.org_id) if u.org_id else None
+    who = {"SUPER_ADMIN": "HexaIQ super admin", "ADMIN": "an admin", "EVALUATOR": "a reviewer"}.get(u.role, "a user")
+    return f"{u.email} is already {who}" + (f" at {org.name}" if org and u.role != "SUPER_ADMIN" else "")
+
+
+@router.get("/api/super/email-check")
+def email_check(email: str, ctx: Ctx = Depends(role("SUPER_ADMIN")), db=Depends(get_db)):
+    why = email_in_use(db, email)
+    return {"free": why is None, "reason": why}
+
+
 def _new_staff(db, org: m.Organization, name: str, email: str, role_: str, send: bool) -> dict:
     email = email.lower().strip()
     if "@" not in email:
         raise DomainError(422, "bad_email", "Enter a valid email address.")
-    if db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none():
-        raise DomainError(409, "email_taken", f"{email} already has a HexaIQ account. Use a different email for this company's admin.")
+    why = email_in_use(db, email)
+    if why:
+        raise DomainError(409, "email_taken", f"{why}. Each email can be one HexaIQ login, so use a different email for this company's admin "
+                                              "(for example their work address).")
     pw = _temp_password()
     u = m.User(org_id=org.id, email=email, display_name=name.strip(), role=role_, password_hash=auth.hash_password(pw), must_change_password=True)
     db.add(u)
