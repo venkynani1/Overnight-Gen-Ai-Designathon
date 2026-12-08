@@ -37,7 +37,7 @@ const NAV: Record<string, NavItem[]> = {
 const ROLE_LABEL: Record<string, string> = { SUPER_ADMIN: "Super admin", ADMIN: "Administrator", EVALUATOR: "Evaluator", CANDIDATE: "Candidate" };
 const isActive = (href: string, path: string) => (href === "/admin" || href === "/super" ? path === href : path.startsWith(href));
 
-function SideNav({ items, path, onNavigate }: { items: NavItem[]; path: string; onNavigate?: () => void }) {
+function SideNav({ items, path, onNavigate, counts = {} }: { items: NavItem[]; path: string; onNavigate?: () => void; counts?: Record<string, number> }) {
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       {items.map((n) => {
@@ -51,6 +51,7 @@ function SideNav({ items, path, onNavigate }: { items: NavItem[]; path: string; 
             <Icon className={clsx("relative h-4 w-4 transition-colors", active ? "text-teal-300" : "text-slate-500 group-hover:text-slate-300")} />
             <span className="relative">{n.label}</span>
             {n.hint && <span className="relative ml-auto rounded bg-lime/15 px-1.5 text-[10px] font-semibold tracking-wide text-lime">{n.hint}</span>}
+            {!!counts[n.href] && <span className="relative ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold tabular-nums text-white" aria-label={`${counts[n.href]} new`} title={`${counts[n.href]} new, not yet picked up`}>{counts[n.href] > 99 ? "99+" : counts[n.href]}</span>}
           </Link>);
       })}
     </nav>
@@ -101,6 +102,9 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const mustChange = !!me.data?.user.must_change_password && path !== "/account";
+  // Super admin: how many enquiries are waiting, refreshed every minute, so nobody has to open the page to find out.
+  const newLeads = useQuery({ queryKey: ["leads", "new-count"], queryFn: () => api<{ new: number }>("/super/leads/new-count"),
+    enabled: me.data?.user.role === "SUPER_ADMIN", refetchInterval: 60_000 });
   useEffect(() => { if (mustChange) router.replace("/account?first=1"); }, [mustChange, router]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((v) => !v); } };
@@ -110,6 +114,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
   const u = me.data.user;
   const org = me.data.org;
   const items = NAV[u.role] || [];
+  const counts: Record<string, number> = { "/super/leads": newLeads.data?.new || 0 };
   const signOut = async () => { await api("/auth/logout", { method: "POST" }); clearAllDrafts(); qc.clear(); router.replace("/login"); };
   const initials = u.display_name.split(" ").map((x) => x[0]).slice(0, 2).join("");
   const footer = (
@@ -136,7 +141,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
         <button onClick={() => setPalette(true)} className="mb-5 flex h-9 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 text-sm text-slate-500 transition-colors hover:border-slate-700 hover:text-slate-300">
           <Search className="h-3.5 w-3.5" aria-hidden />Go to…<kbd className="ml-auto flex items-center gap-0.5 rounded border border-slate-700 px-1 text-[10px]"><Command className="h-2.5 w-2.5" />K</kbd></button>
         <div className="mb-2 px-2.5 text-[11px] font-medium text-slate-500">{u.role === "SUPER_ADMIN" ? "Platform" : u.role === "CANDIDATE" ? "Your work" : "Workspace"}</div>
-        <SideNav items={items} path={path} />
+        <SideNav items={items} path={path} counts={counts} />
         <div className="mt-auto">{footer}<LegalLinks className="mt-3 px-1 text-[11px] text-slate-400" /></div>
       </aside>
 
@@ -152,7 +157,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
             <motion.aside initial={{ x: -280 }} animate={{ x: 0 }} exit={{ x: -280 }} transition={{ type: "spring", stiffness: 420, damping: 40 }} onClick={(e) => e.stopPropagation()}
               className="flex h-full w-[272px] flex-col border-r border-slate-800 bg-slate-900 px-4 py-4">
               <div className="mb-6 flex items-center justify-between"><Logo light size="sm" /><button onClick={() => setDrawer(false)} aria-label="Close menu" className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800"><X className="h-5 w-5" /></button></div>
-              <SideNav items={items} path={path} onNavigate={() => setDrawer(false)} />
+              <SideNav items={items} path={path} counts={counts} onNavigate={() => setDrawer(false)} />
               <div className="mt-auto">{footer}</div>
             </motion.aside>
           </motion.div>

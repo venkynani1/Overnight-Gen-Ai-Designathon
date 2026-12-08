@@ -198,7 +198,10 @@ def test_contact_form_feeds_the_enquiry_pipeline_and_a_won_sale_becomes_a_compan
     body = {"kind": "SALES", "name": "Meera Iyer", "email": "Meera@Acme-Hiring.example", "company": "Acme Hiring Pvt", "team_size": "51–200",
             "message": "We hire 80 backend developers a year and want a demo.", "consent": True}
     assert Api().post("/api/contact", {**body, "consent": False}).status_code == 422
+    before = sup.get("/api/super/leads/new-count").json()["new"]
     r = Api().post("/api/contact", body)
+    assert sup.get("/api/super/leads/new-count").json()["new"] == before + 1      # the number on the Enquiries menu item
+    assert admin.get("/api/super/leads/new-count").status_code == 403            # super admins only
     assert r.status_code == 200 and r.json()["ref"].startswith("HXQ-") and len(r.json()["next_steps"]) == 4
     bot = Api().post("/api/contact", {**body, "website": "spam.example"})
     assert bot.status_code == 200                                     # answered normally, but nothing is kept

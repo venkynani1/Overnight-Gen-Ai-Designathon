@@ -95,6 +95,13 @@ def _view(db, x: m.Lead) -> dict:
             "created_at": x.created_at.isoformat(), "updated_at": x.updated_at.isoformat()}
 
 
+@router.get("/api/super/leads/new-count")
+def new_count(ctx: Ctx = Depends(role("SUPER_ADMIN")), db=Depends(get_db)):
+    """Enquiries nobody has picked up yet (status NEW), for the number on the Enquiries menu item."""
+    from sqlalchemy import func
+    return {"new": db.execute(select(func.count(m.Lead.id)).where(m.Lead.status == "NEW")).scalar() or 0}
+
+
 @router.get("/api/super/leads")
 def leads(kind: str | None = None, status: str | None = None, ctx: Ctx = Depends(role("SUPER_ADMIN")), db=Depends(get_db)):
     q = select(m.Lead).order_by(m.Lead.created_at.desc())

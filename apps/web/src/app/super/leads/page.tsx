@@ -1,5 +1,5 @@
 "use client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { api, ApiError, when } from "@/lib/api";
@@ -12,9 +12,10 @@ const TONE: Record<string, string> = { NEW: "amber", CONTACTED: "blue", DEMO: "v
 export default function Leads() {
   const [kind, setKind] = useState(""); const [status, setStatus] = useState("");
   const qs = new URLSearchParams({ ...(kind ? { kind } : {}), ...(status ? { status } : {}) }).toString();
+  const qc = useQueryClient();
   const q = useQuery({ queryKey: ["leads", qs], queryFn: () => api(`/super/leads${qs ? `?${qs}` : ""}`) });
   const [sel, setSel] = useState<any>(null); const [note, setNote] = useState(""); const [err, setErr] = useState<string | null>(null);
-  const patch = async (body: any) => { setErr(null); try { const r = await api(`/super/leads/${sel.id}`, { method: "PATCH", body }); setSel(r); setNote(""); q.refetch(); toast("Saved."); } catch (e) { setErr((e as ApiError).message); } };
+  const patch = async (body: any) => { setErr(null); try { const r = await api(`/super/leads/${sel.id}`, { method: "PATCH", body }); setSel(r); setNote(""); q.refetch(); qc.invalidateQueries({ queryKey: ["leads", "new-count"] }); toast("Saved."); } catch (e) { setErr((e as ApiError).message); } };
   const c = q.data?.counts || {};
   const newCount = (k: string) => (c[k]?.NEW || 0);
   return (
