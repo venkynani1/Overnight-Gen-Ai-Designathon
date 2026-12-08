@@ -32,7 +32,7 @@ export default function Challenges() {
   const [busy, setBusy] = useState(false); const [result, setResult] = useState<any>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [edit, setEdit] = useState<any>(null);
-  const [fLevel, setFLevel] = useState(""); const [fText, setFText] = useState("");
+  const [fText, setFText] = useState("");
 
   const openNew = () => { setErr(null); setResult(null); setOpen(true); };
   const done = async (r: any) => { setResult(r); await qc.invalidateQueries({ queryKey: ["challenges"] }); };
@@ -53,7 +53,7 @@ export default function Challenges() {
     await api(`/challenges/${edit.id}/bank`, { method: "PATCH", body: { role: edit.role || "", level: edit.level || "" } });
     setEdit(null); qc.invalidateQueries({ queryKey: ["challenges"] }); } catch (x) { setErr((x as ApiError).message); } };
   const roles = Array.from(new Set((q.data || []).map((c: any) => c.role).filter(Boolean))) as string[];
-  const shown = (q.data || []).filter((c: any) => (!fLevel || (c.level || "") === fLevel) && (!fText || c.title.toLowerCase().includes(fText.toLowerCase())));
+  const shown = (q.data || []).filter((c: any) => (!fText || c.title.toLowerCase().includes(fText.toLowerCase())));
   const newVersion = async (cid: string) => { try { const r = await api(`/challenges/${cid}/versions`, { method: "POST" }); qc.invalidateQueries({ queryKey: ["challenges"] }); router.push(`/admin/challenges/${r.version_id}`); } catch (x) { setErr((x as ApiError).message); } };
 
   return (
@@ -62,7 +62,6 @@ export default function Challenges() {
       <p className="mb-3 text-sm text-slate-400">Your question bank, plus the HexaIQ library. Open any version to read it and see what changed from the version before.</p>
       <div className="mb-4 flex flex-wrap gap-2">
         <input aria-label="Search problems" className={inputCls + " !w-56"} placeholder="Search by name" value={fText} onChange={(e) => setFText(e.target.value)} />
-        <select aria-label="Filter by level" className={inputCls + " !w-auto"} value={fLevel} onChange={(e) => setFLevel(e.target.value)}><option value="">All levels</option><option value="junior">Junior</option><option value="mid">Mid</option><option value="senior">Senior</option></select>
         <Button className="ml-auto" onClick={() => download("/problem-template.xlsx", "hexaiq-problem-template.xlsx").catch(() => setErr("Download failed."))}><Download className="h-4 w-4" aria-hidden />Sample template</Button>
       </div>
       {q.isLoading ? <Spinner /> : (
