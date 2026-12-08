@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BookOpen, BarChart3, Building2, ClipboardList, Command, CreditCard, FileText, Gauge, LayoutDashboard, KeyRound, LogOut, Mail, Menu, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
+import { BookOpen, BarChart3, Building2, ClipboardList, CreditCard, FileText, Gauge, LayoutDashboard, KeyRound, LogOut, Mail, Menu, Search, UserRound, Wand2, X, LineChart, Plug, ShieldCheck, ScrollText, Inbox, LifeBuoy } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -138,8 +138,6 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
       {/* desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-slate-800/80 bg-slate-900/85 px-4 py-5 backdrop-blur-xl lg:flex">
         <Link href="/" className="mb-6 px-1"><Logo light size="sm" /></Link>
-        <button onClick={() => setPalette(true)} className="mb-5 flex h-9 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 text-sm text-slate-500 transition-colors hover:border-slate-700 hover:text-slate-300">
-          <Search className="h-3.5 w-3.5" aria-hidden />Go to…<kbd className="ml-auto flex items-center gap-0.5 rounded border border-slate-700 px-1 text-[10px]"><Command className="h-2.5 w-2.5" />K</kbd></button>
         <div className="mb-2 px-2.5 text-[11px] font-medium text-slate-500">{u.role === "SUPER_ADMIN" ? "Platform" : u.role === "CANDIDATE" ? "Your work" : "Workspace"}</div>
         <SideNav items={items} path={path} counts={counts} />
         <div className="mt-auto">{footer}<LegalLinks className="mt-3 px-1 text-[11px] text-slate-400" /></div>
