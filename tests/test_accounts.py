@@ -203,3 +203,20 @@ def test_sort_key_solutions_get_an_ordering_bug():
     assert any("b.deadline_s - a.deadline_s" in m for m in jm) and any("b.id.localeCompare(a.id)" in m for m in jm)
     cs = 'var o = t.OrderBy(x => (int)x["deadline_s"]).ThenBy(x => (string)x["id"]);'
     assert any("ThenByDescending" in m for _, r, m in mutation.auto_candidates(cs, 1, "csharp"))
+
+
+def test_demo_buttons_sign_in_only_fixed_demo_accounts_and_only_in_demo_mode(admin, monkeypatch):
+    from forgeiq import api as api_mod
+    from forgeiq.config import get_settings
+    em = admin.get("/api/auth/me").json()["user"]["email"]
+    monkeypatch.setattr(api_mod, "DEMO_BUTTONS", [("HexaIQ admin", em)])
+    monkeypatch.setattr(get_settings(), "demo_mode", True)
+    d = Api().get("/api/auth/demo-accounts").json()
+    assert d["buttons"] == [{"label": "HexaIQ admin", "email": em}] and "password" not in str(d).lower()
+    c = Api()
+    r = c.c.post("/api/auth/demo-login", json={"email": em.upper()})
+    assert r.status_code == 200 and r.json()["user"]["role"] == "ADMIN"
+    assert Api().c.post("/api/auth/demo-login", json={"email": "someone@else.test"}).status_code == 403   # not a demo account
+    monkeypatch.setattr(get_settings(), "demo_mode", False)
+    assert Api().c.post("/api/auth/demo-login", json={"email": em}).status_code == 404            # switched off with DEMO_MODE
+    assert Api().get("/api/auth/demo-accounts").json() == {"demo_mode": False, "accounts": []}

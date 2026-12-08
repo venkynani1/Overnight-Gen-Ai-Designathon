@@ -208,7 +208,43 @@ def demo_accounts(db=Depends(get_db)):
     plat = [o.id for o in db.execute(select(m.Organization).where(m.Organization.is_platform.is_(True))).scalars()]
     us = db.execute(select(m.User).where(m.User.is_synthetic.is_(False), m.User.password_hash.is_not(None), m.User.role.in_(["ADMIN", "CANDIDATE", "EVALUATOR"]),
                                          m.User.org_id.in_(plat) if plat else True).order_by(m.User.role)).scalars()
-    return {"demo_mode": True, "accounts": [{"email": u.email, "role": u.role} for u in us]}
+    return {"demo_mode": True, "accounts": [{"email": u.email, "role": u.role} for u in us],
+            "buttons": [{"label": label, "email": email} for label, email in DEMO_BUTTONS
+                        if db.execute(select(m.User.id).where(m.User.email == email)).first()]}
+
+
+# One-click sign-in on the sign-in page. Only while DEMO_MODE is on, and only for these fixed demo accounts:
+# no password travels to the browser. Turn DEMO_MODE off before real customers use the site.
+DEMO_BUTTONS = [("Super admin", "hexaiqsuper@hexaware.com"), ("HexaIQ admin", "hexaiqadmin@hexaware.com"), ("Candidate", "demo@hexaware.com"),
+                ("Nvidia admin", "admin@nvidia-demo.test"), ("Google admin", "admin@google-demo.test"), ("TCS admin", "admin@tcs-demo.test")]
+
+
+class DemoLoginIn(BaseModel):
+    email: str = Field(max_length=200)
+
+
+@app.post("/api/auth/demo-login")
+def demo_login(body: DemoLoginIn, request: Request, response: Response, db=Depends(get_db)):
+    if not get_settings().demo_mode:
+        raise DomainError(404, "not_found", "Not found.")
+    auth.rate_limit(db, f"demo-login:{auth.client_ip(request)}", 30, 60)
+    email = body.email.lower().strip()
+    if email not in {e for _, e in DEMO_BUTTONS}:
+        raise DomainError(403, "not_demo", "Only the demo accounts can sign in this way.")
+    u = db.execute(select(m.User).where(m.User.email == email)).scalar_one_or_none()
+    if u is None or u.is_synthetic:
+        raise DomainError(404, "no_demo_account", "That demo account does not exist on this site.")
+    if u.role in ("ADMIN", "EVALUATOR"):
+        from .billing import org_active
+        if not org_active(db, u.org_id):
+            raise DomainError(403, "company_suspended", "This demo company is suspended.")
+    tok, a = auth.create_auth_session(db, u)
+    if u.role in ("ADMIN", "EVALUATOR", "SUPER_ADMIN"):
+        from .audit import record
+        record(db, u, "Signed in with a demo button", request)
+    db.commit()
+    auth.set_cookie(response, tok)
+    return _me(Ctx(u, a), db)
 
 
 # ============================================================ candidate session
