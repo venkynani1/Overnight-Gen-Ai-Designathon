@@ -271,6 +271,10 @@ def generate(request_id: str):
             req.provider_request_id = final.get("request_id") or req.provider_request_id
             req.latency_ms = final.get("latency_ms") or int((m.now() - req.requested_at).total_seconds() * 1000)
             req.response_mode = ev_extra.get("response_mode")
+            truncated = final.get("stop_reason") in ("length", "max_tokens") and not amsg.code_artifact
+            if truncated:   # cut off by our length limit before any usable code: the prompt is not counted against the candidate
+                req.response_mode = "TRUNCATED"
+                amsg.evidence = {**(amsg.evidence or {}), "truncated": True}
             before = ledger.balance(db, sess.id, sess.token_budget)
             ledger.settle(db, req, final["usage"], norm, final.get("usage_source") or provider.usage_source)
             db.flush()
@@ -299,7 +303,7 @@ def generate(request_id: str):
             if applied:   # kept on the message so the prompt history can show "+added −removed"
                 amsg.evidence = {**(amsg.evidence or {}), "applied": applied}
             emit(db, sess.id, "ai.completed", {"request_id": req.id, "message_id": amsg.id, "has_code": bool(amsg.code_artifact),
-                                                "usage": norm, "late": bool(late), "applied": applied})
+                                                "usage": norm, "late": bool(late), "applied": applied, "truncated": truncated})
         emit(db, sess.id, "budget.updated", {})
 
 

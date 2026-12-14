@@ -201,6 +201,7 @@ function WorkspaceView() {
         const a = e.payload.applied;
         if (a && (a.added || a.removed)) setToast({ tone: "ok", text: `Code updated in the editor: +${a.added} −${a.removed} lines.` });
         else if (a) setToast({ tone: "info", text: "The generated code is the same as your current code." });
+        else if (e.payload.truncated) setToast({ tone: "warn", text: "The answer was too long and was cut off before the code was complete, so nothing changed in the editor. This prompt is not counted. Send it again, or ask for a shorter solution." });
         else if (!e.payload.has_code) setToast({ tone: "warn", text: "No code came back for that prompt. Rewrite it with the full requirement and send it again." });
         break;
       }

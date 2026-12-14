@@ -139,7 +139,9 @@ def prompt_usage(db, sess: m.Session) -> dict:
     Released (pre-acceptance failure) and rejected requests do not count; uncertain ones stay counted until reconciled."""
     rows = dict(db.execute(select(m.ModelRequest.state, func.count()).where(
         m.ModelRequest.session_id == sess.id, m.ModelRequest.purpose == "WORKSPACE").group_by(m.ModelRequest.state)).all())
-    used = rows.get("COMPLETED", 0) + rows.get("PENDING_RECONCILIATION", 0)
+    cut = db.execute(select(func.count()).where(m.ModelRequest.session_id == sess.id, m.ModelRequest.purpose == "WORKSPACE",
+                                                m.ModelRequest.state == "COMPLETED", m.ModelRequest.response_mode == "TRUNCATED")).scalar() or 0
+    used = rows.get("COMPLETED", 0) - cut + rows.get("PENDING_RECONCILIATION", 0)   # replies cut off by our length limit are free
     reserved = rows.get("RESERVED", 0) + rows.get("STREAMING", 0)
     return {"limit": sess.prompt_limit, "used": used, "pending": reserved, "remaining": max(0, sess.prompt_limit - used - reserved)}
 

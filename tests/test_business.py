@@ -274,3 +274,26 @@ def test_failed_webhook_is_retried_with_the_same_id_then_resent(admin, monkeypat
     assert r.status_code == 200 and r.json()["attempts"] == 3
     assert admin.get("/api/cron/webhooks").status_code == 404           # the sweep needs the cron secret
     admin.put("/api/admin/integrations/webhook", {"url": "", "enabled": False})
+
+
+def test_reply_cut_off_by_length_is_free_and_flagged(admin):
+    from conftest import started
+    from forgeiq import providers
+
+    class CutOff(providers.ReplayProvider):
+        def stream_completion(self, system, messages, max_tokens, meta=None):
+            yield {"type": "delta", "text": "Here is the code:\n\n```python\ndef solve(p):\n    x = ["}
+            yield {"type": "final", "request_id": "cut", "stop_reason": "length", "usage": {"input_tokens": 50, "output_tokens": 4000}}
+    aid, cand, sid = started(admin)
+    before = cand.get(f"/api/sessions/{sid}").json()["prompts"]["used"]
+    prev = providers._override
+    providers.set_provider_override(CutOff())
+    try:
+        r = cand.post(f"/api/sessions/{sid}/ai/requests", {"text": "Write solve(payload) for the settlement problem.", "idempotency_key": "cut-off-001"})
+        assert r.status_code == 200 and r.json()["state"] == "COMPLETED", r.text
+    finally:
+        providers.set_provider_override(prev)
+    st = cand.get(f"/api/sessions/{sid}").json()
+    assert st["prompts"]["used"] == before and st["code_revision"] == 1           # not counted, editor untouched
+    msg = [x for x in cand.get(f"/api/sessions/{sid}/messages").json() if x["role"] == "assistant"][-1]
+    assert msg["evidence"]["truncated"] is True and msg["code_artifact"] is None

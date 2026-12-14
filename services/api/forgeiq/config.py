@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     toolchain_snapshot_id: str = ""        # Vercel Sandbox snapshot with gcc, g++, javac, .NET 8, Go and their JSON libraries            # JavaScript uses the deterministic JS comparison mutation (no substitute exercise)
     anthropic_api_key: str = ""
     anthropic_model: str = ""
-    ai_max_output_tokens: int = 1500
+    ai_max_output_tokens: int = 4000   # room for a complete C/C#/Java solution; only tokens actually produced are billed
     ai_timeout_s: int = 90
     token_estimate_margin: float = 0.10
 
