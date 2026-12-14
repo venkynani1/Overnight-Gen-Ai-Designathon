@@ -14,10 +14,13 @@ from .events import emit, integrity
 from .service import DomainError, utcnow
 
 router = APIRouter()
+from . import integrity_guard as guard  # noqa: E402
 VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste", "camera_off": "webcam", "mic_off": "microphone",
-                   "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam"}
+                   "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam",
+                   "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
-REVIEW_ONLY_TYPES = {"looking_away", "voice_detected", "device_detected"}
+REVIEW_ONLY_TYPES = {"looking_away", "voice_detected", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
+                     "monitoring_silent", "fullscreen_return"}
 
 
 # ------------------------------------------------------------------ proctoring
@@ -389,5 +392,7 @@ def proctor_evidence(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), d
     return {"proctoring": sess.proctoring or {}, "identity": {"name": sess.identity_name, "photo": sess.identity_photo},
             "counts": counts, "counted_types": sorted(VIOLATION_TYPES), "review_only_types": sorted(REVIEW_ONLY_TYPES),
             "violations": violation_count(db, sess),
-            "events": [{"type": e.type, "meta": e.meta, "at": e.created_at.isoformat()} for e in events],
+            "severity": guard.summarise([e.type for e in events]),
+            "events": [{"type": e.type, "meta": e.meta, "at": e.created_at.isoformat(),
+                        "severity": None if e.type in guard.NOT_SIGNALS else guard.severity_of(e.type)} for e in events],
             "snapshots": [{"id": s.id, "kind": s.kind, "event_type": s.event_type, "image": s.image, "meta": s.meta, "at": s.created_at.isoformat()} for s in snaps]}

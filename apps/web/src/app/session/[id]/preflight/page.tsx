@@ -8,6 +8,7 @@ import { useMe } from "@/components/shell";
 import { Alert, Button, Card, inputCls, ModeBadge, Spinner } from "@/components/ui";
 import { ProctorSetup } from "@/components/proctor-setup";
 import { langLabel } from "@/lib/langs";
+import { enterFullscreen, screenCheckSupported, screensExtended, watchScreens } from "@/lib/guard";
 
 export default function Preflight() {
   const { id } = useParams<{ id: string }>();
@@ -24,6 +25,7 @@ export default function Preflight() {
   const videoRef = useRef<HTMLVideoElement>(null); const streamRef = useRef<MediaStream | null>(null);
   useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
   const [busy, setBusy] = useState(false);
+  const [display, setDisplay] = useState<"ok" | "extended" | "unsupported" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const s = q.data;
   useEffect(() => { if (s && s.status !== "READY") router.replace(s.status === "ACTIVE" || s.status === "TRANSITIONING" ? `/session/${id}` : `/session/${id}/result`); }, [s, id, router]);
@@ -41,11 +43,19 @@ export default function Preflight() {
     const c = document.createElement("canvas"); c.width = 320; c.height = Math.round((320 * v.videoHeight) / v.videoWidth);
     c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height); setPhoto(c.toDataURL("image/jpeg", 0.7));
   };
+  const secureDisplay = !!(s?.proctoring?.enabled && s.proctoring.fullscreen);
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  useEffect(() => {
+    if (!secureDisplay) return;
+    const read = () => setDisplay(!screenCheckSupported() ? "unsupported" : screensExtended() ? "extended" : "ok");
+    read();
+    return watchScreens(read);
+  }, [secureDisplay]);
   if (!s) return q.error ? <Alert tone="error" className="m-6">{(q.error as Error).message}</Alert> : <Spinner />;
   const start = async () => {
     setBusy(true); setErr(null);
     try {
-      if (s.proctoring?.enabled && s.proctoring.fullscreen) { try { await document.documentElement.requestFullscreen(); } catch { /* the workspace will prompt again */ } }
+      if (s.proctoring?.enabled && s.proctoring.fullscreen) await enterFullscreen();   // the workspace prompts again if refused
       const r = await api(`/sessions/${id}/start`, { body: { consent, language: lang || s.languages[0], identity_name: fullName || null, identity_photo: photo || null } }); qc.setQueryData(["session", id], r); router.replace(`/session/${id}`); }
     catch (e) { setErr((e as ApiError).message); setBusy(false); }
   };
@@ -128,7 +138,10 @@ export default function Preflight() {
           <h2 className="font-semibold">Proctoring rules</h2><p className="mt-1">This assessment is monitored. Read what is checked, then give your consent.</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {s.proctoring.tab_switch && <li>Leaving this browser tab or window is detected and counted.</li>}
-            {s.proctoring.fullscreen && <li>You must stay in full-screen mode; leaving it is counted.</li>}
+            {s.proctoring.fullscreen && <li>You must stay in full-screen mode. Leaving it pauses your workspace until you return, and is counted. In Chrome and Edge, hold Esc to leave full screen.</li>}
+            {s.proctoring.fullscreen && <li>Use one display only, in Chrome or Edge. A second monitor or projector blocks the start, and connecting one later pauses your workspace and is counted.</li>}
+            {s.proctoring.tab_switch && <li>Keep this attempt open in one tab only. Opening it in a second tab is counted.</li>}
+            <li>The monitoring on this page checks in with the server every 20 seconds. Blocking it, using browser developer tools or a virtual camera, or inserting text you did not type is recorded for the evaluator.</li>
             {s.proctoring.paste && <li>Large pastes are counted. Only their size is recorded, never the content.</li>}
             <li>You have {s.proctoring.max_warnings ?? 3} warning{(s.proctoring.max_warnings ?? 3) === 1 ? "" : "s"}. After that {s.proctoring.policy === "auto_submit" ? "your work is submitted automatically" : "your session is flagged for the evaluator"}.</li>
             {s.proctoring.webcam && <li>Your camera must stay on. A still photo is taken about once a minute and whenever a possible issue is detected: no face, another person, a mobile phone, or looking away for a long time. Turning the camera off is counted.</li>}
@@ -159,9 +172,11 @@ export default function Preflight() {
           <span className="mt-1 block text-xs text-slate-500">The starter code, runtime and assistant follow this choice. It cannot be changed after you start.</span></label></Card>
       )}
       {s.deadline_to_start && <p className="mt-3 text-sm text-slate-400">Start before {new Date(s.deadline_to_start).toLocaleString()}.</p>}
+      {secureDisplay && display === "unsupported" && <Alert tone="error" className="mt-4" title="Use Google Chrome or Microsoft Edge">This assessment checks that only one display is connected, which this browser cannot do. Open the same link in an up-to-date Chrome or Edge.</Alert>}
+      {secureDisplay && display === "extended" && <Alert tone="error" className="mt-4" title="Disconnect the second display">More than one display is connected. Unplug the extra monitor or projector (mirroring counts as one display), then wait a moment; this message clears by itself.</Alert>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
       <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them. <span className="font-normal text-slate-400">How your prompts, code{s.proctoring?.enabled ? ", camera stills" : ""} and results are used is explained in the <a className="underline underline-offset-2" href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></span></label>
-      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={!agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={!agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
+      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={(secureDisplay && display !== "ok") || !agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={secureDisplay && display !== "ok" ? "Use Chrome or Edge with a single display" : !agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
     </motion.main>
     </div>
   );

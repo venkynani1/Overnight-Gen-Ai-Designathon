@@ -61,8 +61,8 @@ function Detail({ aid }: { aid: string }) {
         <Stat key={k as string} label={k as string} value={v as any} />))}</Stagger>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm"><thead><tr className="border-b bg-slate-950/50 text-left text-xs text-slate-500">
-          <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt quality</th><th className="text-right">Improvement</th><th className="text-right">Build tests</th><th className="text-right">Debug tests</th><th className="text-right">Total /100</th><th className="px-2">Result</th><th className="px-2">Decision</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{d.rows.length === 0 ? <tr><td colSpan={10} className="p-6 text-center text-slate-500">No candidates yet. Invite them from the Invitations section.</td></tr> : d.rows.map((r: any) => (
+          <th className="p-2.5">Candidate</th><th>Status</th><th className="text-right">Prompt quality</th><th className="text-right">Improvement</th><th className="text-right">Build tests</th><th className="text-right">Debug tests</th><th className="text-right">Total /100</th><th className="px-2">Result</th><th className="px-2" title="Monitoring signals by severity (advisory, never a penalty)">Integrity</th><th className="px-2">Decision</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>{d.rows.length === 0 ? <tr><td colSpan={11} className="p-6 text-center text-slate-500">No candidates yet. Invite them from the Invitations section.</td></tr> : d.rows.map((r: any) => (
             <tr key={r.session_id} className="border-b border-slate-900">
               <td className="p-2.5"><div className="font-medium">{r.candidate}{r.is_synthetic && !d.is_synthetic && <span className="ml-1.5 rounded bg-amber-400/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">Sample</span>}{r.attempt > 1 && <span className="ml-1.5 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">Attempt {r.attempt}</span>}</div>{r.email && <div className="text-xs text-slate-500">{r.email}</div>}{r.problem_count > 1 && <div className="text-xs font-medium text-teal-200">Problem {r.problem_index + 1} of {r.problem_count} · {r.problem_title}</div>}</td>
               <td><StatusBadge s={r.status} /></td>
@@ -70,6 +70,11 @@ function Detail({ aid }: { aid: string }) {
               <td className="text-right font-semibold tabular-nums">{score(r.total)}</td>
               <td className="px-2">{r.total === null ? <span className="text-xs text-slate-500">not finished</span> : <Badge tone={r.total >= d.pass_mark ? "teal" : "red"}>{r.total >= d.pass_mark ? "pass" : "below"}</Badge>}
                 {r.review_status === "REVIEW_REQUIRED" && <div className="text-[11px] text-amber-300">prompt marks to confirm</div>}</td>
+              <td className="px-2">{r.integrity && (r.integrity.high + r.integrity.medium + r.integrity.low) > 0
+                ? <span title={`High ${r.integrity.high} · Medium ${r.integrity.medium} · Low ${r.integrity.low} · risk ${r.integrity.risk_score}/100`}>
+                    <Badge tone={r.integrity.risk_level === "high" ? "red" : r.integrity.risk_level === "medium" ? "amber" : "slate"}>
+                      {r.integrity.risk_level} · {r.integrity.high}/{r.integrity.medium}/{r.integrity.low}</Badge></span>
+                : <span className="text-xs text-slate-500">none</span>}</td>
               <td className="px-2"><select aria-label={`Hiring decision for ${r.candidate}`} className={inputCls + " h-8 w-[8.5rem] py-0 text-xs"} value={r.decision || ""} disabled={d.is_synthetic || r.is_synthetic}
                 onChange={async (e) => { try { await api(`/sessions/${r.session_id}/decision`, { method: "PATCH", body: { decision: e.target.value || null } }); q.refetch(); toast("Decision saved."); } catch (x) { toast((x as ApiError).message); } }}>
                 <option value="">Not decided</option><option value="SHORTLISTED">Shortlisted</option><option value="HIRED">Hired</option><option value="ON_HOLD">On hold</option><option value="REJECTED">Rejected</option></select></td>

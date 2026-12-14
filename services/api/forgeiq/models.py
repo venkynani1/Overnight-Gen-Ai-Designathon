@@ -298,6 +298,7 @@ class Session(Base):
     language: Mapped[str] = mapped_column(String(20), default="python", server_default="python")
     identity_name: Mapped[str | None] = mapped_column(String(200))
     identity_photo: Mapped[str | None] = mapped_column(Text)  # small JPEG data URL captured with consent; staff-only
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))   # last monitoring report from the page
     created_at: Mapped[datetime] = ts(default=now)
 
 

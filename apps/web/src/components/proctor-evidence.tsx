@@ -6,7 +6,10 @@ import { Alert, Badge, Dialog, Spinner } from "./ui";
 
 const LABEL: Record<string, string> = { phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_away: "Looking away",
   voice_detected: "Sustained talking", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
-  large_paste: "Large paste", device_detected: "Other device" };
+  large_paste: "Large paste", device_detected: "Other device", second_screen: "Second display", multiple_tabs: "Second tab",
+  virtual_camera: "Virtual camera", devtools_suspected: "Developer tools", monitoring_silent: "Monitoring went silent",
+  prompt_not_typed: "Prompt not typed", large_edit: "Large code change", focus_lost: "Window lost focus", snapshot_restore: "Restored earlier code" };
+const SEV_TONE: Record<string, "red" | "amber" | "slate"> = { high: "red", medium: "amber", low: "slate" };
 
 /** Staff view of the camera evidence: identity selfie, flagged moments with their photo, and the periodic photos. */
 export function ProctorEvidence({ sid }: { sid: string }) {
@@ -24,10 +27,15 @@ export function ProctorEvidence({ sid }: { sid: string }) {
       <div className="flex flex-wrap gap-4">
         {d.identity.photo && <figure><img src={d.identity.photo} alt="Identity selfie" className="h-32 rounded-lg border" /><figcaption className="mt-1 text-xs text-slate-400">Identity selfie · {d.identity.name || "no name typed"}</figcaption></figure>}
         <div>
+          {d.severity && <div className="mb-3 flex flex-wrap items-center gap-2"><span className="font-semibold">Risk: {d.severity.risk_level}</span>
+            <Badge tone="red">High × {d.severity.high}</Badge><Badge tone="amber">Medium × {d.severity.medium}</Badge><Badge tone="slate">Low × {d.severity.low}</Badge>
+            <span className="text-xs text-slate-500">score {d.severity.risk_score}/100, advisory</span></div>}
           <div className="mb-1 font-semibold">Signals ({d.violations} counted towards the warning limit of {d.proctoring.max_warnings ?? 3})</div>
-          <div className="flex flex-wrap gap-1.5">{Object.entries(d.counts).filter(([k]) => LABEL[k]).map(([k, n]: any) => <Badge key={k} tone={counted.has(k) ? "red" : "amber"}>{LABEL[k]} × {n}</Badge>)}
+          <div className="flex flex-wrap gap-1.5">{Object.entries(d.counts).filter(([k]) => LABEL[k]).map(([k, n]: any) => {
+            const sev = d.events.find((e: any) => e.type === k)?.severity || "low";
+            return <Badge key={k} tone={SEV_TONE[sev]}>{LABEL[k]} × {n}{counted.has(k) ? " · counts" : ""}</Badge>; })}
             {!Object.keys(d.counts).some((k) => LABEL[k]) && <span className="text-slate-500">No monitoring signals.</span>}</div>
-          <p className="mt-1 text-xs text-slate-500">Red signals count as warnings; amber ones are noted for review only. Signals are evidence for a human decision and never change the score.</p>
+          <p className="mt-1 text-xs text-slate-500">Red is high severity, amber medium, grey low. Signals marked "counts" count towards the warning limit; the rest are for review only. Signals are evidence for a human decision and never change the score.</p>
         </div>
       </div>
       <div>

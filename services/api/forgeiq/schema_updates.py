@@ -87,4 +87,6 @@ STATEMENTS = [
     "ALTER TABLE challenges ADD COLUMN IF NOT EXISTS level VARCHAR(20)",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS decision VARCHAR(16)",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ",
+    # Monitoring heartbeat (server-side check that the page's monitoring is still running)
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_heartbeat_at TIMESTAMPTZ",
 ]

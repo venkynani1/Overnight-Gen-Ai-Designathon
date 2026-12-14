@@ -61,9 +61,11 @@ def test_full_assessment_journey(admin, evaluator):
     # DEBUG is manual: generation, application of BUILD artifacts and restore are all rejected; manual saves work
     used = st["prompts"]["used"]
     assert ask(cand, sid, DEBUG_FIX).json()["error"]["code"] == "ai_disabled"
-    art = [x for x in cand.get(f"/api/sessions/{sid}/messages").json() if x["role"] == "assistant" and x["code_artifact"]][-1]
+    assert not [x for x in cand.get(f"/api/sessions/{sid}/messages").json() if x["code_artifact"]]   # BUILD code hidden in DEBUG
+    art = [x for x in evaluator.get(f"/api/sessions/{sid}/messages").json() if x["role"] == "assistant" and x["code_artifact"]][-1]
     assert cand.post(f"/api/sessions/{sid}/apply", {"message_id": art["id"], "expected_revision": st["code_revision"]}).json()["error"]["code"] == "ai_disabled"
-    good = [s for s in cand.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
+    assert not [s for s in cand.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"]   # hidden from the candidate
+    good = [s for s in evaluator.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
     assert cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]}).status_code == 403
     assert cand.post(f"/api/sessions/{sid}/drafts", {"text": "late note"}).status_code == 409        # scored note is frozen
     fixed = st["code"].replace(">= cutoff", "> cutoff")
@@ -148,7 +150,7 @@ def test_debug_cannot_be_solved_by_restoring_the_passing_version(admin, evaluato
     aid, [(cand, sid)] = launch(admin)
     cand.post(f"/api/sessions/{sid}/start")
     st = to_debug(cand, sid)
-    good = [s for s in cand.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
+    good = [s for s in evaluator.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
     r = cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]})
     assert r.status_code == 403 and r.json()["error"]["code"] == "restore_disabled"
     assert "private_diff" not in cand.get(f"/api/sessions/{sid}").text and "recipe" not in cand.get(f"/api/sessions/{sid}").text

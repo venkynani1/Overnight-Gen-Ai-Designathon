@@ -26,6 +26,7 @@ from .service import DomainError, utcnow
 from .tasks import enqueue
 from .runner import shared_validate as _shared_validate
 from . import tasks as _tasks
+from . import integrity_guard as guard
 
 app = FastAPI(title="ForgeIQ API", version="1.0.0",
               description="AI-assisted coding challenge assessment platform. See docs/API.md.")
@@ -460,7 +461,10 @@ class CodeIn(BaseModel):
 def autosave(sid: str, body: CodeIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     authorize_session(db, ctx, sid)
     sess = service.lock_session(db, sid)
+    before = db.get(m.CodeSnapshot, sess.current_snapshot_id).content if sess.current_snapshot_id else ""
     snap = service.save_code(db, sess, body.content, body.expected_revision)
+    guard.check_large_edit(db, sess, before, body.content)
+    guard.check_monitoring(db, sess)
     db.commit()
     return {"revision": sess.code_revision, "sha": snap.sha256[:12], "saved_at": utcnow().isoformat()}
 
@@ -513,6 +517,8 @@ class PromptIn(BaseModel):
 
 class AiIn(PromptIn):
     idempotency_key: str = Field(min_length=8, max_length=80)
+    keys: int | None = Field(default=None, ge=0, le=100_000)   # keys typed for this prompt (typed-vs-inserted check)
+    kept: int = Field(default=0, ge=0, le=8000)                # characters of the previous prompt kept and extended
 
 
 @app.post("/api/sessions/{sid}/ai/preview")
@@ -534,6 +540,10 @@ def ai_submit(sid: str, body: AiIn, ctx: Ctx = Depends(role("CANDIDATE")), db=De
     authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"ai:{sid}", 12, 60)
     req, created = service.submit_ai(db, sid, body.text, body.idempotency_key)
+    if created:
+        sess = db.get(m.Session, sid)
+        guard.check_prompt_typed(db, sess, body.text, body.keys, body.kept)
+        guard.check_monitoring(db, sess)
     db.commit()
     if created:
         enqueue("generate", req.id)
@@ -574,8 +584,12 @@ def messages_view(db, sid: str) -> list[dict]:
 
 @app.get("/api/sessions/{sid}/messages")
 def messages(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
-    authorize_session(db, ctx, sid)
-    return messages_view(db, sid)
+    sess = authorize_session(db, ctx, sid)
+    out = messages_view(db, sid)
+    if guard.debug_locked(ctx, sess):   # the BUILD code would reveal the planted bug
+        out = [{**x, "code_artifact": None, "text": x["text"] if x["role"] != "assistant" else ""} if x["stage"] == "BUILD" else x
+               for x in out]
+    return out
 
 
 def snapshots_view(db, sid: str, with_content: bool = False) -> list[dict]:
@@ -587,15 +601,16 @@ def snapshots_view(db, sid: str, with_content: bool = False) -> list[dict]:
 
 @app.get("/api/sessions/{sid}/snapshots")
 def snapshots(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
-    authorize_session(db, ctx, sid)
-    return snapshots_view(db, sid)
+    sess = authorize_session(db, ctx, sid)
+    out = snapshots_view(db, sid)
+    return [x for x in out if x["stage"] == "DEBUG"] if guard.debug_locked(ctx, sess) else out
 
 
 @app.get("/api/sessions/{sid}/snapshots/{snap_id}")
 def snapshot(sid: str, snap_id: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
-    authorize_session(db, ctx, sid)
+    sess = authorize_session(db, ctx, sid)
     s = db.get(m.CodeSnapshot, snap_id)
-    if s is None or s.session_id != sid:
+    if s is None or s.session_id != sid or (guard.debug_locked(ctx, sess) and s.stage != "DEBUG"):
         raise DomainError(404, "not_found", "Snapshot not found.")
     return {"id": s.id, "revision": s.revision, "origin": s.origin, "stage": s.stage, "content": s.content, "sha": s.sha256[:12]}
 
@@ -610,6 +625,7 @@ def create_run(sid: str, body: RunIn, ctx: Ctx = Depends(role("CANDIDATE")), db=
     auth.rate_limit(db, f"run:{sid}", 20, 60)
     sess = service.lock_session(db, sid)
     run = service.create_run(db, sess, body.kind)
+    guard.check_monitoring(db, sess)
     db.commit()
     enqueue("execute_run", run.id)
     db.refresh(run)
@@ -728,7 +744,7 @@ def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=D
 
 class IntegrityIn(BaseModel):
     type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked"
-                            "|phone_detected|multiple_faces|face_missing|looking_away|voice_detected|device_detected)$")
+                            "|phone_detected|multiple_faces|face_missing|looking_away|voice_detected|device_detected)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -737,7 +753,7 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     """Review signals only (never automatic penalties). Paste CONTENT is never accepted, only its size."""
     authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"integrity:{sid}", 120, 60)
-    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id")
+    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id", "label", "screens", "keys")
             and isinstance(v, (int, float, str)) and len(str(v)) < 40}
     integrity(db, sid, body.type, meta)
     from .extras import enforce_proctoring
@@ -748,11 +764,35 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     return {"ok": True, **out}
 
 
-def _events_after(sid: str, after: int, limit: int = 200) -> list[dict]:
+class HeartbeatIn(BaseModel):
+    visible: bool | None = None
+    focused: bool | None = None
+    fullscreen: bool | None = None
+    extended: bool | None = None      # window.screen.isExtended (more than one display)
+    camera: bool | None = None
+    devtools: bool | None = None
+
+
+@app.post("/api/sessions/{sid}/heartbeat")
+def heartbeat(sid: str, body: HeartbeatIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """The page's monitoring reports its state every 20 s. Silence while the candidate keeps working is flagged."""
+    sess = authorize_session(db, ctx, sid)
+    auth.rate_limit(db, f"hb:{sid}", 12, 60)
+    if sess.status != "ACTIVE":
+        return {"ok": True}
+    flagged = guard.record_heartbeat(db, sess, body.model_dump())
+    db.commit()
+    return {"ok": True, "flagged": flagged, "every_s": guard.HEARTBEAT_S}
+
+
+def _events_after(sid: str, after: int, limit: int = 200, redact: bool = False) -> list[dict]:
     with session_scope() as db:
         rows = db.execute(select(m.SessionEvent).where(m.SessionEvent.session_id == sid, m.SessionEvent.seq > after)
                           .order_by(m.SessionEvent.seq).limit(limit)).scalars().all()
-        return [{"seq": e.seq, "type": e.type, "payload": e.payload, "at": e.created_at.isoformat()} for e in rows]
+        out = [{"seq": e.seq, "type": e.type, "payload": e.payload, "at": e.created_at.isoformat()} for e in rows]
+    if redact:   # debug round: replayed AI text from BUILD would reveal the code before the bug was planted
+        out = [{**e, "payload": {k: v for k, v in (e["payload"] or {}).items() if k != "text"}} if e["type"] == "ai.delta" else e for e in out]
+    return out
 
 
 @app.get("/api/sessions/{sid}/events/poll")
@@ -760,14 +800,15 @@ def poll_events(sid: str, after: int = 0, ctx: Ctx = Depends(current), db=Depend
     """Bounded polling fallback. Reads the same persisted events; it is not a second state store."""
     sess = authorize_session(db, ctx, sid)
     _touch(db, sess)
-    return {"events": _events_after(sid, after), "server_time": utcnow().isoformat()}
+    return {"events": _events_after(sid, after, redact=guard.debug_locked(ctx, sess)), "server_time": utcnow().isoformat()}
 
 
 @app.get("/api/sessions/{sid}/events")
 async def stream_events(sid: str, request: Request, ctx: Ctx = Depends(current), db=Depends(get_db)):
     """Server-sent events with persisted IDs. Reconnecting with Last-Event-ID replays only THIS session's
     events and never triggers another model request."""
-    authorize_session(db, ctx, sid)
+    sess = authorize_session(db, ctx, sid)
+    redact = guard.debug_locked(ctx, sess)
     last = int(request.headers.get("last-event-id") or request.query_params.get("after") or 0)
 
     async def gen():
@@ -775,7 +816,7 @@ async def stream_events(sid: str, request: Request, ctx: Ctx = Depends(current),
         idle = 0
         yield "retry: 2000\n\n"
         while not await request.is_disconnected():
-            evs = await run_in_threadpool(_events_after, sid, last)
+            evs = await run_in_threadpool(_events_after, sid, last, 200, redact)
             for e in evs:
                 last = e["seq"]
                 yield f"id: {e['seq']}\nevent: {e['type']}\ndata: {json.dumps(e)}\n\n"
@@ -1282,6 +1323,14 @@ def assessment_detail(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), 
     cv = db.get(m.ChallengeVersion, a.challenge_version_id)
     ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id).order_by(m.Session.created_at)).scalars().all()
     rows = sorted((_session_row(db, s) for s in ss), key=lambda r: r["candidate"])
+    # integrity summary per attempt: one grouped query over the indexed session_id, not one query per student
+    by_sid: dict = {}
+    for sid_, typ, n in db.execute(select(m.IntegrityEvent.session_id, m.IntegrityEvent.type, func.count())
+                                   .where(m.IntegrityEvent.session_id.in_([s.id for s in ss] or [""]))
+                                   .group_by(m.IntegrityEvent.session_id, m.IntegrityEvent.type)).all():
+        by_sid.setdefault(sid_, []).extend([typ] * n)
+    for r in rows:
+        r["integrity"] = guard.summarise(by_sid.get(r["session_id"], []))
     pricing = ledger.pricing_for(db, a.provider, a.model_id)
     return {"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
             "is_synthetic": a.is_synthetic, "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget,

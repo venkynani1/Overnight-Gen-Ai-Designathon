@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
+import { devtoolsSuspected, enterFullscreen, keyCounter, lockEscape, screensExtended, virtualCamera, watchScreens, watchTabs } from "@/lib/guard";
 import { LANGS } from "@/lib/langs";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
@@ -104,6 +105,11 @@ function WorkspaceView() {
   const [folders, setFolders] = useState<Record<string, boolean>>({ src: true, tests: true });
   const [theme, setTheme] = useState("light");
   const [needFullscreen, setNeedFullscreen] = useState(false);
+  const [secondScreen, setSecondScreen] = useState(false);
+  const [dupTab, setDupTab] = useState(false);
+  const keys = useRef(keyCounter());
+  const lastSent = useRef("");
+  const camLive = useRef<boolean | null>(null);
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
   const chatEnd = useRef<HTMLDivElement>(null);
@@ -241,11 +247,49 @@ function WorkspaceView() {
   useEffect(() => {
     if (!active || !proctor?.enabled) return;
     const vis = () => { if (document.hidden && proctor.tab_switch) report("tab_hidden"); };
-    const fs = () => { const out = !document.fullscreenElement; setNeedFullscreen(out); if (out) report("fullscreen_exit"); };
+    let outAt: number | null = null;
+    const fs = () => {
+      const out = !document.fullscreenElement; setNeedFullscreen(out);
+      if (out) { outAt = Date.now(); report("fullscreen_exit"); }
+      else { lockEscape(); if (outAt) { report("fullscreen_return", { seconds: Math.round((Date.now() - outAt) / 1000) }); outAt = null; } }
+    };
+    const menu = (e: Event) => e.preventDefault();   // no context menu (copy, inspect) inside a monitored attempt
     document.addEventListener("visibilitychange", vis);
-    if (proctor.fullscreen) { document.addEventListener("fullscreenchange", fs); setNeedFullscreen(!document.fullscreenElement); }
-    return () => { document.removeEventListener("visibilitychange", vis); document.removeEventListener("fullscreenchange", fs); };
+    document.addEventListener("contextmenu", menu);
+    if (proctor.fullscreen) { document.addEventListener("fullscreenchange", fs); setNeedFullscreen(!document.fullscreenElement); lockEscape(); }
+    return () => { document.removeEventListener("visibilitychange", vis); document.removeEventListener("fullscreenchange", fs); document.removeEventListener("contextmenu", menu); };
   }, [active, proctor?.enabled, proctor?.tab_switch, proctor?.fullscreen, report]);
+
+  // ---- second display, duplicate tab, developer tools, heartbeat (each backed by a server-side check)
+  useEffect(() => {
+    if (!active || !proctor?.enabled || !proctor.fullscreen) return;
+    const ext = screensExtended();
+    if (ext) { setSecondScreen(true); report("second_screen", { screens: 2 }); }
+    return watchScreens((on) => { setSecondScreen(on); if (on) report("second_screen", { screens: 2 }); });
+  }, [active, proctor?.enabled, proctor?.fullscreen, report]);
+  useEffect(() => {
+    if (!active || !proctor?.enabled) return;
+    let told = false;
+    return watchTabs(id, () => { setDupTab(true); if (!told) { told = true; report("multiple_tabs"); } });
+  }, [active, proctor?.enabled, id, report]);
+  useEffect(() => {
+    if (!active || !proctor?.enabled) return;
+    let was = false, lastTold = 0;
+    const t = setInterval(() => {
+      const now = devtoolsSuspected();
+      if (now && !was && Date.now() - lastTold > 300_000) { lastTold = Date.now(); report("devtools_suspected"); }
+      was = now;
+    }, 2000);
+    return () => clearInterval(t);
+  }, [active, proctor?.enabled, report]);
+  useEffect(() => {
+    if (!active || !proctor?.enabled) return;
+    const beat = () => api(`/sessions/${id}/heartbeat`, { body: { visible: !document.hidden, focused: document.hasFocus(),
+      fullscreen: !!document.fullscreenElement, extended: screensExtended(), camera: camLive.current, devtools: devtoolsSuspected() } }).catch(() => {});
+    beat();
+    const t = setInterval(beat, 20_000);
+    return () => clearInterval(t);
+  }, [active, proctor?.enabled, id]);
 
   const camRef = useRef<HTMLVideoElement>(null);
   const [monitorStatus, setMonitorStatus] = useState("Starting camera…");
@@ -256,7 +300,8 @@ function WorkspaceView() {
       if (stopped) { st.getTracks().forEach((t) => t.stop()); return; }
       stream = st;
       if (camRef.current && proctor.webcam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
-      st.getTracks().forEach((t) => { t.onended = () => { if (!stopped) report(t.kind === "video" ? "camera_off" : "mic_off"); }; });
+      if (proctor.webcam) { camLive.current = true; const vc = virtualCamera(st); if (vc) report("virtual_camera", { label: vc }); }
+      st.getTracks().forEach((t) => { t.onended = () => { if (t.kind === "video") camLive.current = false; if (!stopped) report(t.kind === "video" ? "camera_off" : "mic_off"); }; });
       if (camRef.current) stopMonitor = startMonitor({ sid: id, video: camRef.current, stream: st, camera: !!proctor.webcam, mic: !!proctor.microphone,
         report: (type, meta) => report(type, meta), onStatus: setMonitorStatus });
     }).catch(() => { if (proctor.webcam) report("camera_off"); if (proctor.microphone) report("mic_off"); });
@@ -277,7 +322,9 @@ function WorkspaceView() {
     const key = pendingKey.current ?? crypto.randomUUID();
     pendingKey.current = key; setSending(true); setNotice(null);
     try {
-      const r = await api(`/sessions/${id}/ai/requests`, { body: { text: prompt, idempotency_key: key } });
+      const kept = lastSent.current && prompt.startsWith(lastSent.current) ? lastSent.current.length : 0;
+      const r = await api(`/sessions/${id}/ai/requests`, { body: { text: prompt, idempotency_key: key, keys: keys.current.value(), kept } });
+      keys.current.reset(); lastSent.current = prompt;
       pendingKey.current = null; setPreview(null);   // the prompt stays in the box so the next one can extend it
       if (["RESERVED", "STREAMING"].includes(r.state)) setStream({ id: r.id, text: "" });
       qc.invalidateQueries({ queryKey: ["messages", id] }); qc.invalidateQueries({ queryKey: ["session", id] });
@@ -382,6 +429,24 @@ function WorkspaceView() {
       onCopyCapture={(e) => { if ((e.target as HTMLElement).id !== "prompt") { e.preventDefault(); blockedCopy("copy"); } }}
       onCutCapture={(e) => { if ((e.target as HTMLElement).id !== "prompt") { e.preventDefault(); blockedCopy("cut"); } }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).id !== "prompt") e.preventDefault(); }}>
+      {active && proctor?.enabled && ((proctor.fullscreen && needFullscreen) || secondScreen || dupTab) && (
+        <div role="alertdialog" aria-modal="true" aria-labelledby="gate-title"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#03050f]/95 p-6 backdrop-blur-sm">
+          <div className="max-w-md rounded-2xl border border-amber-300/40 bg-slate-900 p-6 text-center shadow-2xl">
+            <Lock className="mx-auto h-8 w-8 text-amber-200" aria-hidden />
+            <h2 id="gate-title" className="mt-3 text-lg font-semibold text-slate-100">
+              {secondScreen ? "Disconnect the second display" : dupTab ? "This attempt is open in another tab" : "Return to full screen to continue"}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">
+              {secondScreen ? "More than one display is connected. Your workspace is paused until you unplug the extra monitor or projector. The timer keeps running."
+                : dupTab ? "Keep the assessment in one tab only. Close the other tab, then continue here. This has been recorded for the evaluator."
+                : "Your workspace is paused while you are outside full screen. The timer keeps running, and the time outside is recorded for the evaluator."}</p>
+            {!secondScreen && (
+              <Button variant="primary" className="mt-4" onClick={() => { if (dupTab) setDupTab(false); if (proctor.fullscreen && !document.fullscreenElement) enterFullscreen(); }}>
+                {dupTab ? "I closed the other tab" : "Return to full screen"}</Button>
+            )}
+          </div>
+        </div>
+      )}
       {/* ---------- header ---------- */}
       <header className="relative flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 bg-slate-900 px-3 py-2 text-sm">
         <span className="flex items-center gap-2 font-[family-name:var(--font-display)] text-[15px] font-semibold"><span className="grid h-6 w-6 place-items-center rounded-md bg-[linear-gradient(135deg,#2f49ff,#7f8dff)] text-[10px] font-bold">IQ</span><span className="hidden sm:inline">Hexa<span className="text-lime">IQ</span></span></span>
@@ -426,13 +491,12 @@ function WorkspaceView() {
         </nav>
       )}
 
-      {(notice || conflict || needFullscreen || s.status !== "ACTIVE" || roundBusy || frozen) && (
+      {(notice || conflict || s.status !== "ACTIVE" || roundBusy || frozen) && (
         <div className="space-y-2 border-b border-slate-800 bg-slate-900 px-3 py-2">
           {roundBusy && <Alert tone="info" title="Starting the debug round"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Planting one defect in each passed solution: {roundBusy.done} of {roundBusy.total} ready. The clock is paused while this happens.</span></Alert>}
           {!roundBusy && s.status === "TRANSITIONING" && <Alert tone="ok" title="BUILD submitted — every official test passed"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Your BUILD code and marks are frozen. A small defect is being planted and checked for the DEBUG stage. The clock is paused while this happens.</span></Alert>}
           {frozen && s.status === "ACTIVE" && <Alert tone="ok" title="This problem's BUILD passed and is frozen">Every official test passed. {g.problems.some((p: any) => !p.build_passed && LIVE.includes(p.status)) ? "Move on to the next problem; when you are ready, start the debug round for all problems together." : "All problems have passed. Start the debug round when you are ready."}</Alert>}
           {s.status === "INTERRUPTED" && <Alert tone="warn" title="Session paused by the platform">{s.interruption_note}</Alert>}
-          {needFullscreen && active && <Alert tone="warn" title="Full-screen mode is required"><Button size="sm" className="mt-1" onClick={() => document.documentElement.requestFullscreen().catch(() => {})}>Return to full screen</Button></Alert>}
           {conflict && (
             <Alert tone="warn" title="A newer version of your code exists on the server">
               <div className="mt-1 flex flex-wrap gap-2">
@@ -641,7 +705,8 @@ function WorkspaceView() {
               <div className={clsx("rounded-xl border bg-slate-950 transition-[border-color,box-shadow] focus-within:border-teal-400 focus-within:shadow-[0_0_0_3px_rgba(68,88,247,0.25)]", generating ? "border-lime/40" : "border-slate-700")}>
                 <textarea id="prompt" rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!active || !build} maxLength={8000}
                   onPaste={blocked("paste_blocked")} onDrop={blocked("drop_blocked")} onDragOver={(e) => e.preventDefault()}
-                  onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts && !frozen) send(); }}
+                  onCompositionEnd={(e) => keys.current.onComposition(e)}
+                  onKeyDown={(e) => { keys.current.onKeyDown(e); if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts && !frozen) send(); }}
                   placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : frozen ? "This problem's BUILD is submitted." : "Describe the complete requirement: inputs, output and every rule…"}
                   className="block w-full select-text resize-none rounded-t-xl bg-transparent p-3 text-[13px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed" />
                 <div className="flex items-center gap-2 border-t border-slate-800 px-2.5 py-2">
