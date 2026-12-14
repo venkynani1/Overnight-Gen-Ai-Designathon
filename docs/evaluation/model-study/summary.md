@@ -23,6 +23,37 @@ Each try was one prompt containing the full problem statement, with the target l
 - Commit 46208cb raises the limit to 4,000 tokens. A cut-off reply no longer counts against the candidate's prompt allowance.
 - The 30 cut-off combinations should be rerun after that commit is deployed.
 
+### Rerun after the fix (live, 4,000-token limit)
+
+The 30 cut-off combinations were run again with the same prompts (about ₹67 estimated):
+
+| Language | Passed | Still cut off | Wrong code |
+|---|---|---|---|
+| C17 | 14/18 | 1 | 3 |
+| C# (.NET 8) | 9/9 | 0 | 0 |
+| Java 21 | 2/2 | 0 | 0 |
+| C++17 | 1/1 | 0 | 0 |
+
+The 3 wrong C answers are genuine model mistakes:
+- twice the same logic error, accepting an order that should be refused (4/7 tests)
+- once a missing `#include <math.h>`, so the code didn't compile
+
+**With the fix in place:** 144/148 passed first time (97%).
+
+| Language | Passed |
+|---|---|
+| Python | 22/22 |
+| JavaScript | 21/21 |
+| Java | 21/21 |
+| C++ | 20/20 |
+| C# | 22/22 |
+| Go | 21/21 |
+| C | 17/21 (81%) |
+
+C is the weak spot: JSON handling in plain C is long and error-prone.
+
+Total study spend is about ₹254 estimated, of the ₹500 approved.
+
 **What this does and does not show:** given a complete, precise spec, the model writes correct code for problems of this size. It says nothing about harder problems. It also doesn't measure candidates' own, vaguer prompts; that is what the evaluator is for.
 
 ## Prompt-quality evaluator
