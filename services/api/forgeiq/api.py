@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
@@ -849,10 +850,12 @@ async def stream_events(sid: str, request: Request, ctx: Ctx = Depends(current),
         nonlocal last
         hub = event_hub.hub()
         token, wake = hub.subscribe(sid)
+        cap = get_settings().stream_max_s
+        ends = time.monotonic() + cap if cap else float("inf")
         try:
             yield "retry: 2000\n\n"
             fetch = True
-            while not await request.is_disconnected():
+            while not await request.is_disconnected() and time.monotonic() < ends:
                 if fetch:
                     wake.clear()
                     evs = await run_in_threadpool(_events_after, sid, last, 200, redact)

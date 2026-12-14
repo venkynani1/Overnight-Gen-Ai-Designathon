@@ -33,6 +33,8 @@ class Student(HttpUser):
     wait_time = between(1, 3)
 
     def on_start(self):
+        if os.environ.get("LT_CA_BUNDLE"):   # behind a TLS-inspecting proxy: trust its CA (locust ignores REQUESTS_CA_BUNDLE)
+            self.client.verify = os.environ["LT_CA_BUNDLE"]
         self.i = next(_next)
         for attempt in range(6):          # a student who sees "too many requests" waits and tries again
             with self.client.post("/api/auth/join", json={"token": TOKENS[self.i]}, name="join", catch_response=True) as r:

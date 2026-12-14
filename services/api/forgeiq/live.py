@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from . import auth
+from .config import get_settings
 from . import integrity_guard as guard
 from . import models as m
 from .auth import Ctx, role
@@ -96,7 +98,9 @@ async def live_stream(aid: str, request: Request, ctx: Ctx = Depends(role("ADMIN
         since = utcnow() - timedelta(seconds=REFRESH_S)
         yield "retry: 3000\n\n"
         first = True
-        while not await request.is_disconnected():
+        cap = get_settings().stream_max_s
+        ends = time.monotonic() + cap if cap else float("inf")
+        while not await request.is_disconnected() and time.monotonic() < ends:
             started = utcnow()
             tiles, highs = await run_in_threadpool(_read, since)
             since = started - timedelta(seconds=1)   # small overlap; duplicates are removed by the dedup below
