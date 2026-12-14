@@ -23,7 +23,9 @@ def engine():
             # Transaction-mode pooler: no client-side pool, no server-side prepared statements.
             _engine = create_engine(get_settings().database_url, poolclass=NullPool, connect_args={"prepare_threshold": None})
         else:
-            _engine = create_engine(get_settings().database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+            st = get_settings()
+            _engine = create_engine(st.database_url, pool_pre_ping=True, pool_size=st.db_pool_size,
+                                    max_overflow=st.db_max_overflow, pool_timeout=st.db_pool_timeout_s)
         _Session = sessionmaker(_engine, expire_on_commit=False)
     return _engine
 

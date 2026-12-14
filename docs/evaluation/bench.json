@@ -1,0 +1,16 @@
+{
+ "load_ms": 891,
+ "face_ms_p50": 41,
+ "face_ms_p95": 45,
+ "obj_ms_p50": 97,
+ "obj_ms_p95": 110,
+ "tick_ms_p50": 140,
+ "tick_ms_p95": 154,
+ "frames": 55,
+ "face_found": 60,
+ "pose_found": 60,
+ "date": "14 Dec 2026",
+ "chrome": "153",
+ "duty_pct": 12,
+ "long_tasks": "each check is one long task (> 50 ms)"
+}

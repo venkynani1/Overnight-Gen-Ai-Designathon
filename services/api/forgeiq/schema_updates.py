@@ -89,4 +89,12 @@ STATEMENTS = [
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ",
     # Monitoring heartbeat (server-side check that the page's monitoring is still running)
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_heartbeat_at TIMESTAMPTZ",
+    # Proctoring stills in object storage: the row keeps metadata and the object key only
+    "ALTER TABLE proctor_snapshots ALTER COLUMN image DROP NOT NULL",
+    "ALTER TABLE proctor_snapshots ADD COLUMN IF NOT EXISTS object_key VARCHAR(200)",
+    "ALTER TABLE proctor_snapshots ADD COLUMN IF NOT EXISTS size_bytes INTEGER",
+    "ALTER TABLE proctor_snapshots ADD COLUMN IF NOT EXISTS sha256 VARCHAR(64)",
+    # Report queries: integrity counts per session and type, snapshots per session in time order
+    "CREATE INDEX IF NOT EXISTS ix_integrity_events_session_type ON integrity_events (session_id, type, created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_proctor_snapshots_session_created ON proctor_snapshots (session_id, created_at)",
 ]

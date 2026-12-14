@@ -1,0 +1,32 @@
+<!doctype html><html><body><video id="v" muted playsinline autoplay width="640" height="480"></video>
+<script type="module">
+import { FilesetResolver, FaceLandmarker, ObjectDetector } from "./vision_bundle.mjs";
+window.result = null;
+const longTasks = []; new PerformanceObserver((l) => l.getEntries().forEach((e) => longTasks.push(e.duration))).observe({ type: "longtask", buffered: true });
+const t0 = performance.now();
+const files = await FilesetResolver.forVisionTasks("/vision");
+const face = await FaceLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: "/vision/face_landmarker.task", delegate: "CPU" }, runningMode: "VIDEO", numFaces: 4,
+  outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true, minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5 });
+const objects = await ObjectDetector.createFromOptions(files, { baseOptions: { modelAssetPath: "/vision/efficientdet_lite0.tflite", delegate: "CPU" }, runningMode: "VIDEO",
+  scoreThreshold: 0.35, maxResults: 5, categoryAllowlist: ["cell phone", "laptop", "book"] });
+const loadMs = performance.now() - t0;
+const v = document.getElementById("v");
+v.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+await new Promise((r) => (v.readyState >= 2 ? r() : (v.onloadeddata = r)));
+const c = document.createElement("canvas"); c.width = 64; c.height = 48; const ctx = c.getContext("2d", { willReadFrequently: true });
+const F = [], O = [], T = []; let faces = 0, pose = 0;
+longTasks.length = 0;
+for (let i = 0; i < 60; i++) {
+  await new Promise((r) => setTimeout(r, 120));
+  const ts = performance.now();
+  const a = performance.now(); const fr = face.detectForVideo(v, ts); const b = performance.now();
+  const od = objects.detectForVideo(v, ts + 0.1); const d = performance.now();
+  ctx.drawImage(v, 0, 0, 64, 48); ctx.getImageData(0, 0, 64, 48); const e = performance.now();
+  if (i >= 5) { F.push(b - a); O.push(d - b); T.push(e - a); }
+  if (fr.faceLandmarks.length) faces++; if (fr.facialTransformationMatrixes?.length) pose++;
+}
+const q = (xs, p) => { const s = [...xs].sort((x, y) => x - y); return Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))]); };
+window.result = { load_ms: Math.round(loadMs), face_ms_p50: q(F, 0.5), face_ms_p95: q(F, 0.95), obj_ms_p50: q(O, 0.5), obj_ms_p95: q(O, 0.95),
+  tick_ms_p50: q(T, 0.5), tick_ms_p95: q(T, 0.95), frames: T.length, face_found: faces, pose_found: pose, long_tasks: longTasks.length,
+  ua: navigator.userAgent, cores: navigator.hardwareConcurrency };
+</script></body></html>

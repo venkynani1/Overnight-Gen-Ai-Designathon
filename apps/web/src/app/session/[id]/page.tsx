@@ -1,5 +1,6 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import clsx from "clsx";
 import { AlertTriangle, Bot, Check, ChevronDown, ChevronRight, CloudOff, FileCode2, FileJson, FileText, Folder, Lightbulb, ListChecks, Loader2, Lock, Moon, PanelLeft, Play, Send, ShieldCheck, Sun, Terminal, Wifi, WifiOff, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -126,9 +127,17 @@ function WorkspaceView() {
       router.replace(`/session/${s.group ? s.group.problems[0].id : id}/result`); return;
     }
     if (!loadedRef.current || forceLoad.current || (!dirtyRef.current && s.code_revision > revRef.current)) {
-      if (!loadedRef.current) seq.current = s.last_event_seq;
+      const first = !loadedRef.current;
+      if (first) seq.current = s.last_event_seq;
       loadedRef.current = true; forceLoad.current = false;
       codeRef.current = s.code ?? ""; setCode(s.code ?? ""); revRef.current = s.code_revision; dirtyRef.current = false; setSaveState("saved");
+      // Edits that never reached the server (network drop, browser crash, laptop restart) are journalled in this
+      // browser against the revision they were based on; restore them only if the server has not moved on since.
+      const j = first ? loadDraft<{ base: number; content: string }>(`code:${id}`) : null;
+      if (j && j.base === s.code_revision && j.content !== (s.code ?? "") && s.stage === "DEBUG") {
+        codeRef.current = j.content; setCode(j.content); dirtyRef.current = true; setSaveState("dirty");
+        setNotice({ tone: "info", text: "Restored edits from this browser that had not been saved yet. They are being saved now." });
+      } else if (j) clearDraft(`code:${id}`);
     }
     if (!s.active_request_id) setStream(null);
   }, [s, id, router]);
@@ -163,7 +172,7 @@ function WorkspaceView() {
     try {
       const r = await api(`/sessions/${id}/code`, { method: "PUT", body: { content: sent, expected_revision: revRef.current } });
       revRef.current = r.revision;
-      if (codeRef.current === sent) { dirtyRef.current = false; setSaveState("saved"); } else setSaveState("dirty");
+      if (codeRef.current === sent) { dirtyRef.current = false; setSaveState("saved"); clearDraft(`code:${id}`); } else setSaveState("dirty");
       return true;
     } catch (e) {
       const x = e as ApiError;
@@ -175,7 +184,7 @@ function WorkspaceView() {
   }, [id, qc]);
   const stageRef = useRef("BUILD"); stageRef.current = s?.stage ?? "BUILD";
   // The editor also reports programmatic updates (an applied suggestion); only a real manual DEBUG edit is a change to save.
-  const onEdit = (v: string) => { if (v === codeRef.current || stageRef.current !== "DEBUG") return; codeRef.current = v; setCode(v); dirtyRef.current = true; setSaveState((p) => (p === "conflict" ? p : "dirty")); };
+  const onEdit = (v: string) => { if (v === codeRef.current || stageRef.current !== "DEBUG") return; codeRef.current = v; setCode(v); dirtyRef.current = true; saveDraft(`code:${id}`, { base: revRef.current, content: v }); setSaveState((p) => (p === "conflict" ? p : "dirty")); };
   useEffect(() => { if (!dirtyRef.current || !active || saveState === "conflict") return; const t = setTimeout(save, 1200); return () => clearTimeout(t); }, [code, active, save, saveState]);
   useEffect(() => { if (saveState !== "offline") return; const t = setInterval(save, 5000); return () => clearInterval(t); }, [saveState, save]);
   const adopt = (content: string, revision: number) => { codeRef.current = content; setCode(content); revRef.current = revision; dirtyRef.current = false; setSaveState("saved"); setConflict(null); };

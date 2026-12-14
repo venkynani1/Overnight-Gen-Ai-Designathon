@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -27,8 +28,21 @@ from .tasks import enqueue
 from .runner import shared_validate as _shared_validate
 from . import tasks as _tasks
 from . import integrity_guard as guard
+from . import event_hub
 
-app = FastAPI(title="ForgeIQ API", version="1.0.0",
+@asynccontextmanager
+async def _lifespan(_app):
+    from .config import serverless
+    if not serverless():
+        # A request can hold its own session and open one more (events, inline jobs). Capping worker threads at half
+        # the pool means every thread can always get both, so a full pool queues requests instead of deadlocking.
+        from anyio import to_thread
+        st = get_settings()
+        to_thread.current_default_thread_limiter().total_tokens = max(4, (st.db_pool_size + st.db_max_overflow) // 2)
+    yield
+
+
+app = FastAPI(title="ForgeIQ API", version="1.0.0", lifespan=_lifespan,
               description="AI-assisted coding challenge assessment platform. See docs/API.md.")
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in get_settings().allowed_origins.split(",") if o.strip()],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -196,7 +210,7 @@ def login(body: LoginIn, request: Request, response: Response, db=Depends(get_db
 @app.post("/api/auth/join")
 def join(body: JoinIn, request: Request, response: Response, db=Depends(get_db)):
     """Single-use, expiring join token bound to exactly one candidate session."""
-    auth.rate_limit(db, f"join:{auth.client_ip(request)}", 300, 60)   # many candidates share one office IP; tokens are 256-bit
+    auth.rate_limit(db, f"join:{auth.client_ip(request)}", 1200, 60)   # a whole campus can sit behind one NAT IP; tokens are 256-bit
     jt = db.execute(select(m.JoinToken).where(m.JoinToken.token_hash == auth.hash_token(body.token.strip())).with_for_update()).scalar_one_or_none()
     if jt is None or jt.used_at is not None or jt.expires_at < utcnow():
         raise DomainError(401, "bad_join_token", "This join link is invalid, expired or has already been used. Ask your administrator for a new one.")
@@ -744,7 +758,7 @@ def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=D
 
 class IntegrityIn(BaseModel):
     type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked"
-                            "|phone_detected|multiple_faces|face_missing|looking_away|voice_detected|device_detected)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
+                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -753,7 +767,7 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     """Review signals only (never automatic penalties). Paste CONTENT is never accepted, only its size."""
     authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"integrity:{sid}", 120, 60)
-    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id", "label", "screens", "keys")
+    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id", "label", "screens", "keys", "yaw", "pitch", "direction")
             and isinstance(v, (int, float, str)) and len(str(v)) < 40}
     integrity(db, sid, body.type, meta)
     from .extras import enforce_proctoring
@@ -807,26 +821,39 @@ def poll_events(sid: str, after: int = 0, ctx: Ctx = Depends(current), db=Depend
 async def stream_events(sid: str, request: Request, ctx: Ctx = Depends(current), db=Depends(get_db)):
     """Server-sent events with persisted IDs. Reconnecting with Last-Event-ID replays only THIS session's
     events and never triggers another model request."""
-    sess = authorize_session(db, ctx, sid)
-    redact = guard.debug_locked(ctx, sess)
+    def _authorise() -> bool:   # blocking database work stays off the event loop
+        try:
+            return guard.debug_locked(ctx, authorize_session(db, ctx, sid))
+        finally:
+            db.close()   # never hold a pooled connection for the life of a stream
+
+    redact = await run_in_threadpool(_authorise)
     last = int(request.headers.get("last-event-id") or request.query_params.get("after") or 0)
 
     async def gen():
         nonlocal last
-        idle = 0
-        yield "retry: 2000\n\n"
-        while not await request.is_disconnected():
-            evs = await run_in_threadpool(_events_after, sid, last, 200, redact)
-            for e in evs:
-                last = e["seq"]
-                yield f"id: {e['seq']}\nevent: {e['type']}\ndata: {json.dumps(e)}\n\n"
-            if evs:
-                idle = 0
-            else:
-                idle += 1
-                if idle % 30 == 0:
+        hub = event_hub.hub()
+        token, wake = hub.subscribe(sid)
+        try:
+            yield "retry: 2000\n\n"
+            fetch = True
+            while not await request.is_disconnected():
+                if fetch:
+                    wake.clear()
+                    evs = await run_in_threadpool(_events_after, sid, last, 200, redact)
+                    for e in evs:
+                        last = e["seq"]
+                        yield f"id: {e['seq']}\nevent: {e['type']}\ndata: {json.dumps(e)}\n\n"
+                    if len(evs) == 200:
+                        continue
+                try:
+                    await asyncio.wait_for(wake.wait(), timeout=12)
+                    fetch = True
+                except asyncio.TimeoutError:
                     yield ": keep-alive\n\n"
-            await asyncio.sleep(0.4)
+                    fetch = False
+        finally:
+            hub.unsubscribe(sid, token)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

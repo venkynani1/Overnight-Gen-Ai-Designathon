@@ -9,6 +9,21 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://forgeiq:forgeiq_dev@127.0.0.1:5433/forgeiq"
+    # Per-process pool on a long-running server. Keep workers x (db_pool_size + db_max_overflow) below Postgres
+    # max_connections; when the pool is full a request waits up to db_pool_timeout_s instead of failing.
+    db_pool_size: int = 8
+    db_max_overflow: int = 8
+    db_pool_timeout_s: int = 30
+    # Proctoring stills: "" keeps them in the database (legacy), "s3" uses any S3-compatible private bucket
+    # (Cloudflare R2, Backblaze B2, MinIO, Supabase Storage), "local" a directory (development only).
+    object_store: str = ""
+    s3_endpoint: str = ""        # e.g. https://<account>.r2.cloudflarestorage.com
+    s3_bucket: str = ""
+    s3_region: str = "auto"
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    local_store_dir: str = "/tmp/forgeiq-objects"
+    signed_url_ttl_s: int = 300  # reviewers' image links expire after five minutes
     redis_url: str = "redis://127.0.0.1:6380/0"
     app_secret: str = ""
     key_encryption_secret: str = ""   # seals companies' own AI keys (option 1); falls back to app_secret

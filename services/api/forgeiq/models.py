@@ -588,7 +588,10 @@ class ProctorSnapshot(Base):
     session_id: Mapped[str] = fk("sessions.id", index=True)
     kind: Mapped[str] = mapped_column(String(16))            # periodic | event
     event_type: Mapped[str | None] = mapped_column(String(40))
-    image: Mapped[str] = mapped_column(Text)                   # data:image/jpeg;base64,...
+    image: Mapped[str | None] = mapped_column(Text, nullable=True)   # legacy: data:image/jpeg;base64,... (no object store)
+    object_key: Mapped[str | None] = mapped_column(String(200), nullable=True)   # private bucket key
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)        # tamper evidence for the stored bytes
     meta: Mapped[dict] = mapped_column(J, default=dict)
     created_at: Mapped[datetime] = ts(default=now)
 

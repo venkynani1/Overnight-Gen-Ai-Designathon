@@ -2,6 +2,7 @@
 /* In-browser proctoring vision. Models are served from this site (/vision) so an exam never depends on a third-party CDN.
    Nothing here uploads video: callers decide when a single still frame is sent as evidence. */
 import type { FaceLandmarker as FL, ObjectDetector as OD } from "@mediapipe/tasks-vision";
+import { poseFromMatrix, type Pose } from "./headpose";
 
 let loading: Promise<{ face: FL; objects: OD }> | null = null;
 
@@ -12,7 +13,7 @@ export function loadVision() {
       const files = await FilesetResolver.forVisionTasks("/vision");
       const face = await FaceLandmarker.createFromOptions(files, {
         baseOptions: { modelAssetPath: "/vision/face_landmarker.task", delegate: "CPU" }, runningMode: "VIDEO", numFaces: 4,
-        outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5,
+        outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true, minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5,
       });
       const objects = await ObjectDetector.createFromOptions(files, {
         baseOptions: { modelAssetPath: "/vision/efficientdet_lite0.tflite", delegate: "CPU" }, runningMode: "VIDEO",
@@ -31,6 +32,7 @@ export type Frame = {
   eyesOpen: boolean | null;
   yaw: number | null;      // -1..1, 0 = facing the camera
   roll: number | null;     // degrees
+  pose: Pose | null;       // 3D yaw / pitch / roll in degrees from the facial transformation matrix
   lowerFaceVisible: boolean | null;
   brightness: number;      // 0..255 average of the frame
   faceBrightness: number | null;
@@ -61,7 +63,7 @@ export async function analyse(video: HTMLVideoElement, ts = performance.now()): 
   const fr = face.detectForVideo(video, ts);
   const obj = objects.detectForVideo(video, ts + 0.1);
   const lms = fr.faceLandmarks || [];
-  let box: Frame["box"] = null, yaw: number | null = null, roll: number | null = null, eyesOpen: boolean | null = null, lower: boolean | null = null;
+  let box: Frame["box"] = null, yaw: number | null = null, roll: number | null = null, eyesOpen: boolean | null = null, lower: boolean | null = null, pose: Pose | null = null;
   if (lms.length) {
     // the largest face is the candidate
     const boxes = lms.map((pts) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; });
@@ -72,6 +74,8 @@ export async function analyse(video: HTMLVideoElement, ts = performance.now()): 
     const mid = (L.x + R.x) / 2, span = Math.max(1e-3, Math.abs(R.x - L.x));
     yaw = Math.max(-1, Math.min(1, ((N.x - mid) / span) * 2));
     roll = (Math.atan2(R.y - L.y, R.x - L.x) * 180) / Math.PI;
+    const mx = fr.facialTransformationMatrixes?.[i]?.data;
+    pose = mx ? poseFromMatrix(mx) : null;
     const bs = fr.faceBlendshapes?.[i]?.categories || [];
     const g = (n: string) => bs.find((c) => c.categoryName === n)?.score ?? 0;
     eyesOpen = bs.length ? Math.max(g("eyeBlinkLeft"), g("eyeBlinkRight")) < 0.55 : null;
@@ -82,7 +86,7 @@ export async function analyse(video: HTMLVideoElement, ts = performance.now()): 
   const dets = obj.detections || [];
   const phone = Math.max(0, ...dets.filter((d) => d.categories[0]?.categoryName === "cell phone").map((d) => d.categories[0].score));
   const other = dets.find((d) => d.categories[0]?.categoryName !== "cell phone" && d.categories[0].score > 0.5)?.categories[0].categoryName || null;
-  return { faces: lms.length, box, eyesOpen, yaw, roll, lowerFaceVisible: lower, brightness, faceBrightness, phone, otherDevice: other };
+  return { faces: lms.length, box, eyesOpen, yaw, roll, pose, lowerFaceVisible: lower, brightness, faceBrightness, phone, otherDevice: other };
 }
 
 export type Check = { id: string; label: string; ok: boolean; hint: string };

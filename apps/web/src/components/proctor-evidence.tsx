@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, when } from "@/lib/api";
 import { Alert, Badge, Dialog, Spinner } from "./ui";
 
-const LABEL: Record<string, string> = { phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_away: "Looking away",
+const LABEL: Record<string, string> = { phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
   voice_detected: "Sustained talking", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   large_paste: "Large paste", device_detected: "Other device", second_screen: "Second display", multiple_tabs: "Second tab",
   virtual_camera: "Virtual camera", devtools_suspected: "Developer tools", monitoring_silent: "Monitoring went silent",

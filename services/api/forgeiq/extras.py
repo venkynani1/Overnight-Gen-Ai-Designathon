@@ -1,11 +1,15 @@
 """Assessment lifecycle, candidate invitations, email templates, proctoring enforcement and dashboard statistics."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import base64
+import binascii
+import hashlib
+
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from . import auth, mailer, service
+from . import auth, mailer, objectstore, service
 from . import models as m
 from .auth import Ctx, role
 from .config import get_settings
@@ -19,7 +23,7 @@ VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", 
                    "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam",
                    "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
-REVIEW_ONLY_TYPES = {"looking_away", "voice_detected", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
+REVIEW_ONLY_TYPES = {"looking_away", "looking_down", "voice_detected", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
                      "monitoring_silent", "fullscreen_return"}
 
 
@@ -353,7 +357,7 @@ MAX_SNAPSHOTS_PER_SESSION = 400
 
 class SnapshotIn(BaseModel):
     kind: str = Field(pattern="^(periodic|event)$")
-    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|voice_detected|device_detected|camera_off)$")
+    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|camera_off)$")
     image: str = Field(min_length=100, max_length=MAX_SNAPSHOT_CHARS)
     meta: dict = Field(default_factory=dict)
 
@@ -373,9 +377,29 @@ def proctor_snapshot(sid: str, body: SnapshotIn, ctx: Ctx = Depends(role("CANDID
     n = db.execute(select(func.count()).select_from(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == sid)).scalar()
     if n >= MAX_SNAPSHOTS_PER_SESSION:
         return {"ok": False, "stored": False, "reason": "snapshot limit reached"}
-    meta = {k: v for k, v in body.meta.items() if k in ("faces", "phone", "yaw", "brightness", "seconds", "device", "level")
+    meta = {k: v for k, v in body.meta.items() if k in ("faces", "phone", "yaw", "pitch", "direction", "brightness", "seconds", "device", "level")
             and isinstance(v, (int, float, str)) and len(str(v)) < 40}
-    snap = m.ProctorSnapshot(session_id=sid, kind=body.kind, event_type=body.event_type, image=body.image, meta=meta)
+    snap = m.ProctorSnapshot(session_id=sid, kind=body.kind, event_type=body.event_type, meta=meta)
+    st = objectstore.store()
+    if st is None:
+        snap.image = body.image
+    else:
+        try:
+            data = base64.b64decode(body.image.split(",", 1)[1], validate=True)
+        except (ValueError, binascii.Error):
+            raise DomainError(422, "bad_image", "The frame could not be read.")
+        if not data.startswith(b"\xff\xd8"):
+            raise DomainError(422, "bad_image", "Only JPEG frames are accepted.")
+        db.add(snap)
+        db.flush()   # assigns the id used in the key
+        a = db.get(m.Assessment, sess.assessment_id)
+        snap.object_key = f"proctor/{a.org_id}/{sess.assessment_id}/{sid}/{snap.id}.jpg"
+        snap.size_bytes, snap.sha256 = len(data), hashlib.sha256(data).hexdigest()
+        try:
+            st.put(snap.object_key, data, "image/jpeg")
+        except objectstore.StoreError:
+            db.rollback()
+            raise DomainError(503, "store_unavailable", "The photo could not be stored. It will be retried.")
     db.add(snap)
     db.commit()
     return {"ok": True, "stored": True, "id": snap.id}
@@ -395,4 +419,25 @@ def proctor_evidence(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), d
             "severity": guard.summarise([e.type for e in events]),
             "events": [{"type": e.type, "meta": e.meta, "at": e.created_at.isoformat(),
                         "severity": None if e.type in guard.NOT_SIGNALS else guard.severity_of(e.type)} for e in events],
-            "snapshots": [{"id": s.id, "kind": s.kind, "event_type": s.event_type, "image": s.image, "meta": s.meta, "at": s.created_at.isoformat()} for s in snaps]}
+            "snapshots": [{"id": s.id, "kind": s.kind, "event_type": s.event_type, "image": _still_src(s), "meta": s.meta,
+                           "at": s.created_at.isoformat()} for s in snaps]}
+
+
+def _still_src(s: m.ProctorSnapshot) -> str | None:
+    """A legacy inline image, or a short-lived signed link to the private object (never a public URL)."""
+    if s.object_key:
+        st = objectstore.store()
+        return st.url(s.object_key, get_settings().signed_url_ttl_s) if st else None
+    return s.image
+
+
+@router.get("/api/evidence/{key:path}")
+def evidence_object(key: str, exp: int, sig: str):
+    """Serves an object from the development 'local' store when the signed link is valid and unexpired."""
+    st = objectstore.store()
+    if not isinstance(st, objectstore.LocalStore):
+        raise DomainError(404, "not_found", "Not found.")
+    data = st.read_signed(key, exp, sig)
+    if data is None:
+        raise DomainError(403, "link_expired", "This image link has expired. Reopen the review page.")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})

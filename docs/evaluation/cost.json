@@ -1,0 +1,56 @@
+{
+ "per_student": {
+  "A_vercel_default": {
+   "ai": 1.475,
+   "exec": 3.527,
+   "functions": 0.084,
+   "stills": 0.031,
+   "db": 0.039,
+   "total": 5.16
+  },
+  "A_vercel_1vcpu": {
+   "ai": 1.475,
+   "exec": 1.849,
+   "functions": 0.084,
+   "stills": 0.031,
+   "db": 0.039,
+   "total": 3.48
+  },
+  "B_hetzner_judge0_event": {
+   "ai": 1.475,
+   "exec+app+db": 0.636,
+   "stills": 0.031,
+   "total": 2.14
+  },
+  "C_e2b": {
+   "ai": 1.475,
+   "exec": 0.879,
+   "functions": 0.084,
+   "stills": 0.031,
+   "db": 0.039,
+   "total": 2.51
+  }
+ },
+ "per_assessment_inr": {
+  "A_vercel_default": 3094,
+  "A_vercel_1vcpu": 2087,
+  "B_hetzner_judge0_event": 1285,
+  "C_e2b": 1505
+ },
+ "ai_per_student_avg": 1.48,
+ "ai_per_student_cap40": 2.75,
+ "per_execution_inr": {
+  "vercel_2vcpu_4gb": 0.1411,
+  "vercel_1vcpu_2gb": 0.0739,
+  "e2b_2vcpu_10s": 0.0352
+ },
+ "executions_per_assessment": 15000,
+ "peak_exec_per_s": 12.5,
+ "peak_concurrent_execs_10s": 125,
+ "peak_vcpu_needed": 38,
+ "stills_mb_per_assessment": 457,
+ "upload_kbps_per_student": 1.73,
+ "hetzner_event_usd": 4.02,
+ "hetzner_monthly_always_on_usd": 985.0,
+ "e2b_fixed_monthly_usd": 650
+}

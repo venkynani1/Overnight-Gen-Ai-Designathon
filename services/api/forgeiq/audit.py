@@ -7,6 +7,8 @@ import csv
 import io
 from types import SimpleNamespace
 
+import anyio
+from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy import or_, select
@@ -97,12 +99,35 @@ async def middleware(request: Request, call_next):
     route = request.scope.get("route")
     if not tok or route is None:
         return response
+    # Only staff actions are audited. Candidates (every exam request) are skipped without touching the database:
+    # this runs before the request's own session is closed, so waiting here for a thread or a connection would hold
+    # that session's connection and, under load, starve the pool.
+    if getattr(request.state, "role", None) not in STAFF:
+        return response
+    await anyio.to_thread.run_sync(_record_staff_action, request, response, tok, route, limiter=_audit_limiter())
+    return response
+
+
+_limiter = RunVar("audit_limiter")
+
+
+def _audit_limiter():
+    """One small limiter per event loop, separate from the request threads, so audit can never block them."""
+    try:
+        return _limiter.get()
+    except LookupError:
+        lim = anyio.CapacityLimiter(4)
+        _limiter.set(lim)
+        return lim
+
+
+def _record_staff_action(request: Request, response, tok: str, route) -> None:
     try:
         with session_scope() as db:
             a = db.execute(select(m.AuthSession).where(m.AuthSession.token_hash == hash_token(tok))).scalar_one_or_none()
             u = db.get(m.User, a.user_id) if a else None
             if u is None or u.role not in STAFF:
-                return response
+                return
             key = f"{request.method} {route.path}"
             label = LABELS.get(key, key)
             if response.status_code >= 400:
@@ -110,7 +135,6 @@ async def middleware(request: Request, call_next):
             record(db, u, label, request, dict(request.path_params), response.status_code)
     except Exception:   # the audit trail must never break the request it describes
         pass
-    return response
 
 
 def _rows(db, ctx: Ctx, action: str | None, actor: str | None, limit: int, q_: str | None = None):

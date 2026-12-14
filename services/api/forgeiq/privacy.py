@@ -71,6 +71,7 @@ def purge(db) -> dict:
         if s.identity_photo:
             s.identity_photo = None
             photos += 1
+        _delete_objects(db, [s.id])
         stills += db.execute(delete(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == s.id)).rowcount or 0
     signins = db.execute(delete(m.AuthSession).where(m.AuthSession.expires_at < now - timedelta(days=1))).rowcount or 0
     db.commit()
@@ -172,12 +173,26 @@ def delete_tree(db, root: str, root_ids: set[str]) -> dict[str, set]:
     return ids
 
 
+def _delete_objects(db, session_ids: list[str]) -> int:
+    """Removes stored still images from the object store. A failure stops the deletion so no row loses its key
+    while the object still exists."""
+    from . import objectstore
+    keys = db.execute(select(m.ProctorSnapshot.object_key).where(m.ProctorSnapshot.session_id.in_(session_ids),
+                                                                m.ProctorSnapshot.object_key.is_not(None))).scalars().all()
+    st = objectstore.store() if keys else None
+    for k in keys:
+        if st is not None:
+            st.delete(k)
+    return len(keys)
+
+
 def erase_candidate(db, org_id: str, email: str) -> dict:
     """Delete every record this company holds about one candidate: attempts, prompts, code, runs, scores, events,
     stills, invitations and links. The person's sign-in account is removed too unless another company also invited them."""
     u, ss = _candidate_sessions(db, org_id, email)
     if not ss:
         return {"attempts_deleted": 0, "account_deleted": False}
+    _delete_objects(db, [s.id for s in ss])   # the bucket copies first, then the rows that point at them
     ids = delete_tree(db, "sessions", {s.id for s in ss})
     others = db.execute(select(m.Session.id).where(m.Session.candidate_id == u.id)).first()
     account = False

@@ -96,7 +96,12 @@ def current(request: Request, db=Depends(get_db)) -> Ctx:
         supplied = request.headers.get("x-csrf-token", "")
         if not hmac.compare_digest(supplied.encode(), a.csrf_token.encode()):
             raise DomainError(403, "csrf", "Security token missing or invalid. Reload the page and try again.")
-    return Ctx(db.get(m.User, a.user_id), a)
+    user = db.get(m.User, a.user_id)
+    request.state.role = user.role if user else None   # lets the audit middleware skip candidates without a query
+    # End the read-only transaction now so the pooled connection goes back to the pool while this request waits for
+    # a worker thread. Loaded objects stay usable (expire_on_commit=False); the handler opens a new transaction.
+    db.commit()
+    return Ctx(user, a)
 
 
 def role(*roles: str):
@@ -107,6 +112,7 @@ def role(*roles: str):
             org = db.get(m.Organization, ctx.user.org_id)
             if org is not None and org.status == "SUSPENDED":
                 raise DomainError(403, "company_suspended", "Your company's HexaIQ account is suspended. Contact HexaIQ to restore access.")
+            db.commit()
         return ctx
     return dep
 
