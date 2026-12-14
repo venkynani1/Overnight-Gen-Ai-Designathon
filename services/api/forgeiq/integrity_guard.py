@@ -17,7 +17,8 @@ from __future__ import annotations
 import difflib
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import event as sa_event
+from sqlalchemy import select, update
 
 from . import models as m
 from .events import integrity
@@ -29,7 +30,8 @@ SEVERITY = {
     "virtual_camera": "high", "multiple_tabs": "high", "camera_off": "high",
     "tab_hidden": "medium", "fullscreen_exit": "medium", "face_missing": "medium", "large_paste": "medium",
     "large_edit": "medium", "prompt_not_typed": "medium", "devtools_suspected": "medium", "mic_off": "medium",
-    "snapshot_restore": "medium",
+    "snapshot_restore": "medium", "identity_unverified": "medium", "liveness_failed": "medium",
+    "identity_mismatch": "high",
 }
 SEVERITY_WEIGHT = {"high": 10, "medium": 3, "low": 1}
 # Lifecycle records kept in the same table; they are not monitoring signals.
@@ -47,6 +49,45 @@ PROMPT_TYPED_SHARE = 0.5     # keys typed must be at least half of the character
 
 def severity_of(type_: str) -> str:
     return SEVERITY.get(type_, "low")
+
+
+def risk(high: int, medium: int, low: int) -> dict:
+    raw = SEVERITY_WEIGHT["high"] * high + SEVERITY_WEIGHT["medium"] * medium + SEVERITY_WEIGHT["low"] * low
+    level = "high" if high >= 2 or raw >= 30 else "medium" if high or raw >= 10 else "low"
+    return {"high": high, "medium": medium, "low": low, "risk_score": min(100, raw), "risk_level": level}
+
+
+def session_risk(s: m.Session) -> dict:
+    return risk(s.integrity_high or 0, s.integrity_medium or 0, s.integrity_low or 0)
+
+
+@sa_event.listens_for(m.IntegrityEvent, "after_insert")
+def _count_signal(mapper, connection, target):
+    """Keeps the per-attempt counters in step with the log, inside the same transaction as the insert."""
+    if target.type in NOT_SIGNALS:
+        return
+    col = {"high": m.Session.integrity_high, "medium": m.Session.integrity_medium, "low": m.Session.integrity_low}[severity_of(target.type)]
+    connection.execute(update(m.Session).where(m.Session.id == target.session_id)
+                       .values({col.key: col + 1, "last_signal_type": target.type, "last_signal_at": target.created_at or utcnow()}))
+
+
+def backfill_sql() -> list[str]:
+    """Idempotent recount from the log, run by the schema step (for attempts recorded before the counters existed)."""
+    q = lambda xs: ",".join("'" + x + "'" for x in sorted(xs))
+    hi = [k for k, v in SEVERITY.items() if v == "high"]
+    me = [k for k, v in SEVERITY.items() if v == "medium"]
+    return [
+        f"""UPDATE sessions s SET integrity_high = c.h, integrity_medium = c.m, integrity_low = c.l, last_signal_at = c.at
+            FROM (SELECT session_id, SUM(CASE WHEN type IN ({q(hi)}) THEN 1 ELSE 0 END) AS h,
+                         SUM(CASE WHEN type IN ({q(me)}) THEN 1 ELSE 0 END) AS m,
+                         SUM(CASE WHEN type NOT IN ({q(hi + me)}) THEN 1 ELSE 0 END) AS l, MAX(created_at) AS at
+                  FROM integrity_events WHERE type NOT IN ({q(NOT_SIGNALS)}) GROUP BY session_id) c
+            WHERE s.id = c.session_id AND (s.integrity_high, s.integrity_medium, s.integrity_low) IS DISTINCT FROM (c.h, c.m, c.l)""",
+        f"""UPDATE sessions s SET last_signal_type = c.type
+            FROM (SELECT DISTINCT ON (session_id) session_id, type FROM integrity_events WHERE type NOT IN ({q(NOT_SIGNALS)})
+                  ORDER BY session_id, created_at DESC) c
+            WHERE s.id = c.session_id AND s.last_signal_type IS DISTINCT FROM c.type""",
+    ]
 
 
 def summarise(types: list[str]) -> dict:
@@ -100,6 +141,10 @@ def record_heartbeat(db, sess: m.Session, state: dict) -> list[str]:
     if state.get("devtools") is True and not _recent(db, sess, "devtools_suspected", 300):
         integrity(db, sess.id, "devtools_suspected", {"source": "heartbeat"})
         out.append("devtools_suspected")
+    from .identity import due
+    if due(sess) and not _recent(db, sess, "identity_unverified", 900):   # the page stopped re-checking the face
+        integrity(db, sess.id, "identity_unverified", {"reason": "no face re-check for over 15 minutes"})
+        out.append("identity_unverified")
     return out
 
 

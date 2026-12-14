@@ -21,6 +21,7 @@ export default function Preflight() {
   const [lang, setLang] = useState("");
   const [media, setMedia] = useState<"idle" | "ok" | "denied">("idle");
   const [photo, setPhoto] = useState(""); const [fullName, setFullName] = useState("");
+  const [face, setFace] = useState<{ embedding: number[] | null; liveness: { required: string[]; passed: string[] } | null }>({ embedding: null, liveness: null });
   const [setupDone, setSetupDone] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null); const streamRef = useRef<MediaStream | null>(null);
   useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
@@ -56,7 +57,7 @@ export default function Preflight() {
     setBusy(true); setErr(null);
     try {
       if (s.proctoring?.enabled && s.proctoring.fullscreen) await enterFullscreen();   // the workspace prompts again if refused
-      const r = await api(`/sessions/${id}/start`, { body: { consent, language: lang || s.languages[0], identity_name: fullName || null, identity_photo: photo || null } }); qc.setQueryData(["session", id], r); router.replace(`/session/${id}`); }
+      const r = await api(`/sessions/${id}/start`, { body: { consent, language: lang || s.languages[0], identity_name: fullName || null, identity_photo: photo || null, identity_embedding: face.embedding, liveness: face.liveness } }); qc.setQueryData(["session", id], r); router.replace(`/session/${id}`); }
     catch (e) { setErr((e as ApiError).message); setBusy(false); }
   };
   const g = s.group;
@@ -147,7 +148,7 @@ export default function Preflight() {
             {s.proctoring.webcam && <li>Your camera must stay on. A still photo is taken about once a minute and whenever a possible issue is detected: no face, another person, a mobile phone, or looking away for a long time. Turning the camera off is counted.</li>}
             {s.proctoring.webcam && <li>Phone use, another person in view and leaving the camera count as warnings. Looking away is noted for the evaluator only.</li>}
             {s.proctoring.microphone && <li>Your microphone must stay on. It is checked for sustained talking, which is noted for the evaluator; no audio is recorded or uploaded.</li>}
-            {s.proctoring.identity && <li>A selfie and your typed full name are stored for the evaluator to confirm your identity (kept {s.policy.retention_days} days).</li>}
+            {s.proctoring.identity && <li>A selfie and your typed full name are stored for the evaluator to confirm your identity, and an encrypted face descriptor (128 numbers, not a photo) is used to check every 10 minutes that the same person is working. Both are deleted after {s.policy.retention_days} days.</li>}
             <li>There is no screen recording. Face and phone detection run on your own device; only the still photos and the signals are sent. These are review evidence and do not change your score.</li>
           </ul>
           <label className="mt-3 flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1" checked={consent} onChange={(e) => { setConsent(e.target.checked); if (!e.target.checked) { streamRef.current?.getTracks().forEach((t) => t.stop()); setMedia("idle"); setPhoto(""); } }} />I consent to this monitoring for the duration of the assessment.</label>
@@ -158,8 +159,8 @@ export default function Preflight() {
               {media === "ok" && streamRef.current && (
                 <>
                   {p.identity && <input className={inputCls + " max-w-sm"} placeholder="Your full name" aria-label="Your full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />}
-                  <ProctorSetup stream={streamRef.current} needCamera={!!(p.webcam || p.identity)} needMic={!!p.microphone}
-                    onDone={(r) => { setPhoto(r.selfie); setSetupDone(true); }} />
+                  <ProctorSetup stream={streamRef.current} needCamera={!!(p.webcam || p.identity)} needMic={!!p.microphone} identity={!!p.identity}
+                    onDone={(r) => { setPhoto(r.selfie); setFace({ embedding: r.embedding, liveness: r.liveness }); setSetupDone(true); }} />
                 </>
               )}
             </div>
@@ -176,7 +177,12 @@ export default function Preflight() {
       {secureDisplay && display === "extended" && <Alert tone="error" className="mt-4" title="Disconnect the second display">More than one display is connected. Unplug the extra monitor or projector (mirroring counts as one display), then wait a moment; this message clears by itself.</Alert>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
       <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them. <span className="font-normal text-slate-400">How your prompts, code{s.proctoring?.enabled ? ", camera stills" : ""} and results are used is explained in the <a className="underline underline-offset-2" href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></span></label>
-      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={(secureDisplay && display !== "ok") || !agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={secureDisplay && display !== "ok" ? "Use Chrome or Edge with a single display" : !agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
+      {p?.enabled && p.seb && !p.in_seb && (
+        <Alert tone="warn" className="mt-4" title="Open this assessment in Safe Exam Browser">
+          This assessment runs only in Safe Exam Browser, which locks your computer to the assessment. Install it from safeexambrowser.org (Windows or macOS), then open the configuration file below. It starts at the HexaIQ sign-in page: sign in with the same invitation link.
+          <div className="mt-2"><a className="font-medium text-teal-200 underline" href={`/api/sessions/${id}/seb-config`}>Download the Safe Exam Browser file</a></div>
+        </Alert>)}
+      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={(p?.enabled && p.seb && !p.in_seb) || (secureDisplay && display !== "ok") || !agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2))} reason={p?.enabled && p.seb && !p.in_seb ? "Open this assessment in Safe Exam Browser" : secureDisplay && display !== "ok" ? "Use Chrome or Edge with a single display" : !agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` for all ${nProblems} problems` : ""}.</span></div>
     </motion.main>
     </div>
   );

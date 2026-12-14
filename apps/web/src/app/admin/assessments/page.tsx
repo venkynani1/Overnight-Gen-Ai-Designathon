@@ -10,7 +10,7 @@ import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner } from "@/components/ui";
 
 const PROMPT_PRESETS = [40, 45, 50];
-const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, max_warnings: 3, policy: "flag" };
+const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, seb: false, max_warnings: 3, policy: "flag" };
 const W0 = { PROMPT_QUALITY: 40, PROMPT_IMPROVEMENT: 10, TEST_CASES: 30, DEBUG_TEST_CASES: 20 };
 const PARTS: [keyof typeof W0, string, string][] = [["PROMPT_QUALITY", "Prompt quality", "How clearly the task, rules and edge cases reach the AI (four equal dimensions)"],
   ["PROMPT_IMPROVEMENT", "Prompt improvement", "Using test failures to ask better (3 · 3 · 2 · 2 split)"], ["TEST_CASES", "Build tests", "Share of official BUILD tests passed, public and hidden"],
@@ -248,7 +248,8 @@ export default function Assessments() {
                 <Toggle disabled={!f.proctor.enabled} label="Require full screen" checked={f.proctor.fullscreen} onChange={(v) => set({ proctor: { ...f.proctor, fullscreen: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Camera on (not recorded)" checked={f.proctor.webcam} onChange={(v) => set({ proctor: { ...f.proctor, webcam: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Microphone on (not recorded)" checked={f.proctor.microphone} onChange={(v) => set({ proctor: { ...f.proctor, microphone: v } })} />
-                <Toggle disabled={!f.proctor.enabled} label="Identity photo at start" checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v } })} />
+                <Toggle disabled={!f.proctor.enabled} label="Identity photo and face matching" checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v } })} />
+                <Toggle disabled={!f.proctor.enabled} label="Require Safe Exam Browser (locked-down kiosk)" checked={!!f.proctor.seb} onChange={(v) => set({ proctor: { ...f.proctor, seb: v } })} />
                 <div className="flex items-center gap-2 text-sm"><span>Warnings allowed</span><input aria-label="Warnings allowed" className={inputCls + " w-16"} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} />
                   <select aria-label="What happens after the last warning" className={inputCls + " w-auto"} disabled={!f.proctor.enabled} value={f.proctor.policy} onChange={(e) => set({ proctor: { ...f.proctor, policy: e.target.value } })}><option value="flag">then flag</option><option value="auto_submit">then submit</option></select></div>
               </div>

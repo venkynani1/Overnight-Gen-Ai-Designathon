@@ -43,6 +43,8 @@ class ProctorPatch(BaseModel):
     webcam: bool = False
     microphone: bool = False
     identity: bool = False
+    seb: bool = False
+    seb_keys: list[str] = Field(default_factory=list, max_length=5)
     max_warnings: int = Field(default=3, ge=1, le=50)
     policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
 
@@ -566,7 +568,9 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
     S = "(SELECT id FROM sessions WHERE assessment_id = ANY(:a))"
     for sql in [f"DELETE FROM test_results WHERE run_id IN (SELECT id FROM execution_runs WHERE session_id IN {S})",
                 f"DELETE FROM score_criteria WHERE scorecard_id IN (SELECT id FROM scorecards WHERE session_id IN {S})",
-                f"DELETE FROM review_actions WHERE session_id IN {S}"] + [
+                f"DELETE FROM review_actions WHERE session_id IN {S}",
+                f"DELETE FROM signal_labels WHERE session_id IN {S}", f"DELETE FROM blind_grades WHERE session_id IN {S}",
+                f"DELETE FROM integrity_reviews WHERE session_id IN {S}"] + [
                 f"DELETE FROM {t} WHERE session_id IN {S}" for t in ("scorecards", "token_ledger", "model_requests", "execution_runs", "mutation_events",
                                                                        "integrity_events", "session_events", "prompt_messages", "code_snapshots",
                                                                        "context_snapshots", "join_tokens", "invitations", "proctor_snapshots", "share_links")] + [

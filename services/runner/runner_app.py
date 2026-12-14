@@ -259,10 +259,46 @@ def runtimes(_: None = Depends(require_auth)) -> list[dict]:
     v = subprocess.run([PYTHON_BIN, "-c", "import platform;print(platform.python_version())"],
                        capture_output=True, text=True).stdout.strip()
     out = [{"id": "python3", "name": f"Python {v}", "version": v}]
+    import compiled
+    out += [{"id": k, "name": k, "version": ""} for k, ok in compiled.available().items() if ok]
     if NODE_BIN:
         nv = subprocess.run([NODE_BIN, "--version"], capture_output=True, text=True).stdout.strip().lstrip("v")
         out.append({"id": "node", "name": f"Node.js {nv}", "version": nv})
     return out
+
+
+class BatchRequest(BaseModel):
+    language: str
+    files: dict[str, str]
+    stdins: list[str] = Field(max_length=200)
+    limits: Limits | None = None
+
+
+_uids = list(range(20001, 20001 + MAX_CONCURRENCY))   # one unprivileged uid per slot, so process limits are per job
+_uid_lock = threading.Lock()
+
+
+@app.post("/v1/batch")
+def batch(req: BatchRequest, _: None = Depends(require_auth)) -> dict:
+    """Compiled languages: compile once, run every test input. See compiled.py."""
+    import compiled
+    if req.language not in compiled.COMPILED or not compiled.available().get(req.language):
+        raise HTTPException(422, f"Language {req.language!r} is not installed on this runner.")
+    if sum(len(v) for v in req.files.values()) > MAX_LIMITS["source_kb"] * 1024 * 2:
+        raise HTTPException(413, "Source too large.")
+    if not health_report()["ready"]:
+        raise HTTPException(503, "Sandbox self-check failed; refusing to execute untrusted code.")
+    if not _sem.acquire(timeout=20):
+        raise HTTPException(429, "Runner busy.")
+    with _uid_lock:
+        uid = _uids.pop()
+    try:
+        return {"results": compiled.run_batch(req.language, req.files, req.stdins, _effective_limits(req.limits),
+                                              JOBS_DIR, HIDE_DIRS, uid)}
+    finally:
+        with _uid_lock:
+            _uids.append(uid)
+        _sem.release()
 
 
 @app.post("/v1/execute")

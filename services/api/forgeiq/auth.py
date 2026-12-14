@@ -123,6 +123,8 @@ def authorize_session(db, ctx: Ctx, session_id: str, staff_ok: bool = True) -> m
     if sess is not None:
         if ctx.user.role == "CANDIDATE":
             if sess.candidate_id == ctx.user.id:
+                from .seb import enforce
+                enforce(db, sess)   # Safe Exam Browser assessments: only requests from the configured SEB
                 return sess
         elif staff_ok and db.get(m.Assessment, sess.assessment_id).org_id == ctx.user.org_id:
             return sess

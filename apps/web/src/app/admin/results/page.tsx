@@ -51,6 +51,7 @@ function Detail({ aid }: { aid: string }) {
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" onClick={() => download(`/assessments/${aid}/score-sheet.xlsx`, `hexaiq-scores-${slug}.xlsx`, setErr)}><Download className="h-4 w-4" aria-hidden />Download score sheet (.xlsx)</Button>
           <Button onClick={() => download(`/assessments/${aid}/export.xlsx`, `hexaiq-full-report-${slug}.xlsx`, setErr)}><FileSpreadsheet className="h-4 w-4" aria-hidden />Full report</Button>
+          {d.proctoring?.seb && <Button onClick={() => download(`/assessments/${aid}/seb-config`, `hexaiq-${slug}.seb`, setErr)}>Safe Exam Browser file</Button>}
         </div>
       </div>
       {err && <Alert tone="error" className="mb-3">{err}</Alert>}

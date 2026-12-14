@@ -11,7 +11,7 @@ import zlib
 from celery import Celery
 from sqlalchemy import delete, select
 
-from . import ledger, mutation
+from . import ledger, mutation, slots
 from . import models as m
 from .config import get_settings
 from .db import session_scope
@@ -131,8 +131,11 @@ def execute_run(run_id: str):
         db.expunge_all()
     advance = None
     try:
-        results = run_suite(code, tests, lang)
+        with slots.slot("sandbox", wait_s=240):   # at most MAX_CONCURRENT_SANDBOXES microVMs; later runs wait their turn
+            results = run_suite(code, tests, lang)
         infra = None
+    except slots.Busy:
+        results, infra = None, "Every code runner was busy for four minutes. Run again; this is not counted against you."
     except RunnerUnavailable as e:
         results, infra = None, str(e)
     with session_scope() as db:
@@ -188,8 +191,14 @@ def generate(request_id: str):
                 emit(db, session_id, "ai.delta", {"request_id": request_id, "text": buf})
             buf, last_flush = "", time.monotonic()
 
+    ai_slot = slots.slot("ai", wait_s=90)
     try:
-        for ev in provider.stream_completion(outbound["system"], outbound["messages"], max_out, meta):
+        ai_slot.__enter__()   # at most MAX_CONCURRENT_AI live generations; later prompts wait their turn
+    except slots.Busy:
+        ai_slot = None
+        error, pre_provider = "The assistant is very busy right now. Nothing was charged; send your prompt again in a minute.", True
+    try:
+        for ev in ([] if ai_slot is None else provider.stream_completion(outbound["system"], outbound["messages"], max_out, meta)):
             reached = True
             if ev["type"] == "delta":
                 parts.append(ev["text"])
@@ -213,6 +222,9 @@ def generate(request_id: str):
     except Exception as e:  # ambiguous: the provider may have consumed tokens
         log.exception("generation %s failed", request_id)
         error = f"{type(e).__name__}: {str(e)[:300]}"
+    finally:
+        if ai_slot is not None:
+            ai_slot.__exit__(None, None, None)
     with session_scope() as db:
         req = db.execute(select(m.ModelRequest).where(m.ModelRequest.id == request_id).with_for_update()).scalar_one()
         sess = db.execute(select(m.Session).where(m.Session.id == req.session_id).with_for_update()).scalar_one()

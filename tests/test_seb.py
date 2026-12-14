@@ -1,0 +1,65 @@
+"""Safe Exam Browser: config file, Config Key verification on every candidate request, keys never sent to the browser."""
+import hashlib
+import plistlib
+
+from conftest import Api
+from forgeiq import seb
+from forgeiq.config import get_settings
+
+PROCTOR = {"enabled": True, "tab_switch": True, "fullscreen": False, "paste": True, "webcam": False, "microphone": False,
+           "identity": False, "seb": True, "seb_keys": ["ABCDEF0123"], "max_warnings": 50, "policy": "flag"}
+
+
+class SebApi(Api):
+    """A client that signs every request the way Safe Exam Browser does."""
+    def __init__(self, key):
+        super().__init__()
+        self.key = key
+
+    def _hdr(self, path):
+        url = get_settings().public_url.rstrip("/") + path
+        return {"X-SafeExamBrowser-ConfigKeyHash": hashlib.sha256((url + self.key).encode()).hexdigest()}
+
+    def get(self, path, **kw):
+        return self.c.get(path, headers=self._hdr(path), **kw)
+
+    def post(self, path, body=None, **kw):
+        return self.c.post(path, json=body or {}, headers={**self._hdr(path), "x-csrf-token": self.csrf}, **kw)
+
+
+def test_config_key_is_stable_and_order_independent():
+    a = {"b": 1, "A": {"z": True, "Y": [1, {"q": "x"}]}, "originatorVersion": "x"}
+    b = {"A": {"Y": [1, {"q": "x"}], "z": True}, "b": 1, "originatorVersion": "other"}
+    assert seb.config_key(a) == seb.config_key(b) and len(seb.config_key(a)) == 64
+
+
+def test_seb_assessment_rejects_ordinary_browsers(admin):
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
+    r = admin.post("/api/assessments", {"title": "SEB test", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
+                                        "warn_thresholds": [0.7, 0.9], "candidate_emails": ["seb-1@test.invalid"], "proctoring": PROCTOR})
+    assert r.status_code == 200, r.text
+    aid, tok = r.json()["id"], r.json()["sessions"][0]["join_token"]
+    f = admin.c.get(f"/api/assessments/{aid}/seb-config")
+    assert f.status_code == 200 and f.headers["content-type"].startswith("application/seb")
+    conf = plistlib.loads(f.content)
+    assert conf["startURL"].endswith("/login") and conf["URLFilterEnable"] is True and conf["allowScreenSharing"] is False
+    key = f.headers["x-seb-config-key"]
+    assert key == seb.config_key(conf)
+
+    plain = Api()
+    sid = plain.join(tok)
+    page = plain.get(f"/api/sessions/{sid}")
+    assert page.status_code == 200 and page.json()["proctoring"]["seb"] is True and page.json()["proctoring"]["in_seb"] is False
+    assert "seb_keys" not in page.text and "ABCDEF0123" not in page.text
+    r = plain.post(f"/api/sessions/{sid}/start", {"consent": True})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "seb_required"
+    assert plain.c.get(f"/api/sessions/{sid}/seb-config").status_code == 200   # the candidate can download the file
+
+    inside = SebApi(key)
+    inside.c.cookies, inside.csrf = plain.c.cookies, plain.csrf
+    assert inside.get(f"/api/sessions/{sid}").json()["proctoring"]["in_seb"] is True
+    assert inside.post(f"/api/sessions/{sid}/start", {"consent": True}).status_code == 200
+    pasted = SebApi("abcdef0123")   # a key pasted by the admin from SEB's Config Tool is accepted too
+    pasted.c.cookies, pasted.csrf = plain.c.cookies, plain.csrf
+    assert pasted.get(f"/api/sessions/{sid}/messages").status_code == 200
+    assert plain.get(f"/api/sessions/{sid}/messages").status_code == 403

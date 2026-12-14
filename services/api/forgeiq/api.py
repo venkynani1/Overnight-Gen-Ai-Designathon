@@ -28,6 +28,7 @@ from .tasks import enqueue
 from .runner import shared_validate as _shared_validate
 from . import tasks as _tasks
 from . import integrity_guard as guard
+from . import identity
 from . import event_hub
 
 @asynccontextmanager
@@ -289,6 +290,16 @@ def _cv(db, sess) -> m.ChallengeVersion:
     return db.get(m.ChallengeVersion, sess.challenge_version_id)
 
 
+def _proctoring_view(db, sess: m.Session, asm: m.Assessment) -> dict:
+    from . import seb
+    p = {k: v for k, v in (sess.proctoring or {}).items() if k != "seb_keys"}   # never send Config Keys to the browser
+    p["violations"] = __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)
+    if p.get("seb"):
+        req = seb.current_request.get()
+        p["in_seb"] = bool(req is not None and seb.request_ok(req, seb.keys_for(asm)))
+    return p
+
+
 def session_state(db, sess: m.Session, staff: bool = False) -> dict:
     cv = _cv(db, sess)
     asm = db.get(m.Assessment, sess.assessment_id)
@@ -328,7 +339,7 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "token_intel": service.token_intel(db, sess) if sess.status != "READY" else None,
         "rules": {"build": "Read-only editor. Describe the full requirement in each prompt; the generated code goes straight into the editor. Run tests, then submit BUILD.",
                   "debug": "The assistant is off. Edit the code yourself, run tests as often as you need, then finish."},
-        "proctoring": {**(sess.proctoring or {}), "violations": __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)} if (sess.proctoring or {}).get("enabled") else {"enabled": False},
+        "proctoring": _proctoring_view(db, sess, asm) if (sess.proctoring or {}).get("enabled") else {"enabled": False},
         "deadline_to_start": asm.deadline_at.isoformat() if asm.deadline_at else None,
         "group": group_view(db, sess), "attempt": sess.attempt,
         "prompt_alert_every": 5,
@@ -423,6 +434,8 @@ class StartIn(BaseModel):
     language: str | None = Field(default=None, max_length=20)
     identity_name: str | None = Field(default=None, max_length=200)
     identity_photo: str | None = Field(default=None, max_length=400_000)
+    identity_embedding: list[float] | None = Field(default=None, max_length=128)
+    liveness: dict | None = None
 
 
 @app.post("/api/sessions/{sid}/start")
@@ -448,7 +461,8 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
             photo = (body.identity_photo if body else None) or ""
             if not (body and body.consent) or not photo.startswith("data:image/jpeg;base64,") or len((body.identity_name or "").strip()) < 2:
                 raise DomainError(422, "identity_required", "This assessment requires identity confirmation: your full name and a photo taken with your camera, with your consent.")
-            sess.identity_name, sess.identity_photo = body.identity_name.strip(), photo
+            sess.identity_name, sess.identity_photo = body.identity_name.strip(), identity.store_photo(db, sess, photo)
+            identity.enrol(db, sess, body.identity_embedding, body.liveness)
         if (sess.proctoring or {}).get("enabled"):
             if not (body and body.consent):
                 raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
@@ -460,6 +474,7 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
         for x in service.group_sessions(db, sess):   # one sitting: every problem starts now, on the same timer
             if x.id != sess.id and x.status == "READY":
                 x.language, x.consent_at, x.identity_name, x.identity_photo = sess.language, sess.consent_at, sess.identity_name, sess.identity_photo
+                identity.copy_to(sess, x)
                 service.start_session(db, x, _cv(db, x), rv.get("runtime_label"))
                 x.started_at, x.deadline_at = sess.started_at, sess.deadline_at
     db.commit()
@@ -1180,6 +1195,8 @@ class ProctoringIn(BaseModel):
     webcam: bool = False       # camera must stay on; no video is recorded or uploaded
     microphone: bool = False   # microphone must stay on; no audio is recorded or uploaded
     identity: bool = False     # one photo + typed name captured at start, with consent, for the evaluator
+    seb: bool = False          # require Safe Exam Browser (kiosk mode); candidate requests are verified by Config Key
+    seb_keys: list[str] = Field(default_factory=list, max_length=5)   # extra Config Keys for SEB files an admin edited
     max_warnings: int = Field(default=3, ge=1, le=50)
     policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
 
@@ -1350,14 +1367,11 @@ def assessment_detail(aid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), 
     cv = db.get(m.ChallengeVersion, a.challenge_version_id)
     ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id).order_by(m.Session.created_at)).scalars().all()
     rows = sorted((_session_row(db, s) for s in ss), key=lambda r: r["candidate"])
-    # integrity summary per attempt: one grouped query over the indexed session_id, not one query per student
-    by_sid: dict = {}
-    for sid_, typ, n in db.execute(select(m.IntegrityEvent.session_id, m.IntegrityEvent.type, func.count())
-                                   .where(m.IntegrityEvent.session_id.in_([s.id for s in ss] or [""]))
-                                   .group_by(m.IntegrityEvent.session_id, m.IntegrityEvent.type)).all():
-        by_sid.setdefault(sid_, []).extend([typ] * n)
+    # integrity summary per attempt from the pre-aggregated counters on the session row (no scan of the event log)
+    by_id = {s.id: s for s in ss}
     for r in rows:
-        r["integrity"] = guard.summarise(by_sid.get(r["session_id"], []))
+        s_ = by_id[r["session_id"]]
+        r["integrity"] = {**guard.session_risk(s_), "review": s_.integrity_review}
     pricing = ledger.pricing_for(db, a.provider, a.model_id)
     return {"id": a.id, "title": a.title, "challenge": cv.challenge.title, "challenge_version": cv.version, "mode": a.mode,
             "is_synthetic": a.is_synthetic, "provider": a.provider, "model": a.model_id, "token_budget": a.token_budget,
@@ -1402,13 +1416,16 @@ def status(probe: bool = False, ctx: Ctx = Depends(role("ADMIN")), db=Depends(ge
         redis.Redis.from_url(s.redis_url, socket_timeout=2).ping()
         out["redis"] = {"ready": True}
     except LookupError:
-        out["redis"] = {"ready": True, "reason": "Not used in this deployment: jobs run inline in the API (no separate worker)."}
+        out["redis"] = {"ready": True, "reason": "No Celery worker here: jobs run inline in the API. Admission control uses "
+                        + ("Upstash Redis." if s.upstash_redis_rest_url else "Postgres slots (set the Upstash variables to use Redis).")}
     except Exception as e:
         out["redis"] = {"ready": False, "reason": f"{type(e).__name__}"}
     from .providers import provider_state
     out["ai"] = provider_state(probe=probe)
     out["runner"] = get_runner().validate()
     out["runner"]["configured_kind"] = s.runner_kind
+    from . import slots
+    out["capacity"] = slots.usage()
     return out
 
 
@@ -1515,7 +1532,7 @@ def review_session(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), db=
         "session": {**_session_row(db, sess), "title": db.get(m.Assessment, sess.assessment_id).title, "challenge": cv.challenge.title,
                     "challenge_version": cv.version, "provider": sess.provider, "model": sess.model_id,
                     "runtime": sess.runtime_snapshot, "reflection": sess.reflection, "language": sess.language,
-                    "identity": {"name": sess.identity_name, "photo": sess.identity_photo} if sess.identity_photo else None, "interruption_note": sess.interruption_note,
+                    "identity": {"name": sess.identity_name, "photo": identity.photo_src(sess.identity_photo)} if sess.identity_photo else None, "interruption_note": sess.interruption_note,
                     "build_frozen_snapshot_id": sess.build_frozen_snapshot_id, "final_snapshot_id": sess.final_snapshot_id,
                     "deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None,
                     "submitted_at": sess.submitted_at.isoformat() if sess.submitted_at else None},
@@ -1619,6 +1636,15 @@ from .integrations import router as _integrations_router  # noqa: E402
 app.include_router(_integrations_router)
 from .insights import router as _insights_router  # noqa: E402
 app.include_router(_insights_router)
+from .seb import middleware as _seb_mw, router as _seb_router  # noqa: E402
+app.include_router(_seb_router)
+app.middleware("http")(_seb_mw)
+from .study import router as _study_router  # noqa: E402
+app.include_router(_study_router)
+from .identity import router as _identity_router  # noqa: E402
+app.include_router(_identity_router)
+from .live import router as _live_router  # noqa: E402
+app.include_router(_live_router)
 from .audit import middleware as _audit_mw, router as _audit_router  # noqa: E402
 app.include_router(_audit_router)
 app.middleware("http")(_audit_mw)

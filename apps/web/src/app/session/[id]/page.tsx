@@ -303,17 +303,18 @@ function WorkspaceView() {
   const camRef = useRef<HTMLVideoElement>(null);
   const [monitorStatus, setMonitorStatus] = useState("Starting camera…");
   useEffect(() => {
-    if (!active || !proctor?.enabled || !(proctor.webcam || proctor.microphone)) return;
+    const cam = !!(proctor?.webcam || proctor?.identity);   // identity re-checks need the camera even without webcam monitoring
+    if (!active || !proctor?.enabled || !(cam || proctor.microphone)) return;
     let stream: MediaStream | null = null; let stopped = false;
-    navigator.mediaDevices.getUserMedia({ video: !!proctor.webcam, audio: !!proctor.microphone }).then((st) => {
+    navigator.mediaDevices.getUserMedia({ video: cam, audio: !!proctor.microphone }).then((st) => {
       if (stopped) { st.getTracks().forEach((t) => t.stop()); return; }
       stream = st;
-      if (camRef.current && proctor.webcam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
-      if (proctor.webcam) { camLive.current = true; const vc = virtualCamera(st); if (vc) report("virtual_camera", { label: vc }); }
+      if (camRef.current && cam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
+      if (cam) { camLive.current = true; const vc = virtualCamera(st); if (vc) report("virtual_camera", { label: vc }); }
       st.getTracks().forEach((t) => { t.onended = () => { if (t.kind === "video") camLive.current = false; if (!stopped) report(t.kind === "video" ? "camera_off" : "mic_off"); }; });
-      if (camRef.current) stopMonitor = startMonitor({ sid: id, video: camRef.current, stream: st, camera: !!proctor.webcam, mic: !!proctor.microphone,
+      if (camRef.current) stopMonitor = startMonitor({ sid: id, video: camRef.current, stream: st, camera: cam, identity: !!proctor.identity, mic: !!proctor.microphone,
         report: (type, meta) => report(type, meta), onStatus: setMonitorStatus });
-    }).catch(() => { if (proctor.webcam) report("camera_off"); if (proctor.microphone) report("mic_off"); });
+    }).catch(() => { if (proctor.webcam || proctor.identity) report("camera_off"); if (proctor.microphone) report("mic_off"); });
     let stopMonitor: (() => void) | null = null;
     return () => { stopped = true; stopMonitor?.(); stream?.getTracks().forEach((t) => t.stop()); };
   }, [active, proctor?.enabled, proctor?.webcam, proctor?.microphone, report]);
@@ -661,7 +662,7 @@ function WorkspaceView() {
         {/* ---------- right: assistant ---------- */}
         {!focus && (
           <aside className={clsx("min-w-0 shrink-0 flex-col bg-slate-900 lg:flex", pane === "ai" ? "flex w-full" : "hidden")} aria-label="Assistant">
-            {proctor?.enabled && proctor.webcam && <div className="flex items-center gap-2.5 border-b border-slate-800 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded-md bg-black object-cover ring-1 ring-slate-700" aria-label="Your camera preview" />
+            {proctor?.enabled && (proctor.webcam || proctor.identity) && <div className="flex items-center gap-2.5 border-b border-slate-800 px-3 py-2 text-[11px] text-slate-400"><video ref={camRef} muted playsInline className="h-12 w-16 rounded-md bg-black object-cover ring-1 ring-slate-700" aria-label="Your camera preview" />
               <span><span className="inline-flex items-center gap-1 font-medium text-slate-200"><span className="h-2 w-2 rounded-full bg-danger" style={{ animation: "signal 1.6s infinite" }} aria-hidden />Proctored</span><br /><span aria-live="polite">{monitorStatus}</span></span></div>}
             <div className="border-b border-slate-800 p-3.5 text-xs">
               <div className="flex items-center gap-2">

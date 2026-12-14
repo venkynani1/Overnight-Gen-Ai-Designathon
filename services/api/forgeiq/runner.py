@@ -2,6 +2,7 @@
 isolated execution service. There is deliberately no local-execution fallback."""
 from __future__ import annotations
 
+import logging
 import base64
 import json
 import re
@@ -144,6 +145,8 @@ for _k, _v in COMPILED.items():
     LANGUAGES[_k] = {"runtime": _k, "wrapper": None, "file": "src/" + _v["file"].split("/")[-1], "label": {
         "java": "Java 21", "cpp": "C++17 (g++)", "c": "C17 (gcc)", "csharp": "C# (.NET 8)", "go": "Go"}[_k]}
 
+log = logging.getLogger("forgeiq.runner")
+
 
 class RunnerUnavailable(Exception):
     """Infrastructure failure. Never converted into a failed test."""
@@ -203,6 +206,35 @@ class ForgeRunner:
         if d["status"] == "INFRA_ERROR":
             raise RunnerUnavailable(d.get("stderr", "sandbox setup failed")[:300])
         return ExecResult(d["status"], d["stdout"], d["stderr"], d["time_ms"])
+
+
+    def run_many(self, source: str, stdins: list[str], runtime: str = "python3") -> list[ExecResult]:
+        """Python/Node: one call per input. Compiled languages: one /v1/batch call (compile once, run every input)."""
+        if runtime not in COMPILED:
+            return [self.execute(source, x, runtime) for x in stdins]
+        try:
+            r = httpx.post(f"{self.url}/v1/batch", headers=self._h(), timeout=90 + 40 * len(stdins),
+                           json={"language": runtime, "files": compiled_files(source, runtime), "stdins": stdins, "limits": LIMITS})
+        except httpx.HTTPError as e:
+            raise RunnerUnavailable(f"{type(e).__name__}: {e}") from e
+        if r.status_code == 429:
+            raise RunnerBusy("runner at capacity")
+        if r.status_code != 200:
+            raise RunnerUnavailable(f"runner HTTP {r.status_code}: {r.text[:200]}")
+        out = [ExecResult(d["status"], d["stdout"], d["stderr"], d["time_ms"]) for d in r.json()["results"]]
+        bad = [x for x in out if x.status == "INFRA_ERROR"]
+        if bad:
+            raise RunnerUnavailable(bad[0].stderr[:300])
+        return out
+
+
+def compiled_files(source: str, language: str) -> dict[str, str]:
+    """The files a compiled-language program is written as (Go keeps the platform's entry point in its own file)."""
+    spec = COMPILED[language]
+    if language == "go":
+        mm = re.search(r"//__FQMARK__(\S+)", source)
+        return {spec["file"]: source.split("\n//__FQMARK__")[0] + "\n", "wrapper.go": GO_WRAPPER.replace("__MARK__", mm.group(1) if mm else "")}
+    return {spec["file"]: source}
 
 
 class Judge0Runner:
@@ -278,25 +310,34 @@ class VercelSandboxRunner:
     name = "vercel-sandbox"
     _cache: dict = {"at": 0.0, "report": None}
 
+    egress_applied: bool | None = None   # whether the last sandbox got the deny-all network policy
+
     def _box(self, toolchain: bool = False):
         from datetime import timedelta
 
         from vercel.sandbox import sync as sandbox
+        from vercel.sandbox._internal.models import NetworkPolicy, SandboxResources
+        st = get_settings()
+        kw = {"persistent": False, "execution_time_limit": timedelta(minutes=5),
+              "resources": SandboxResources(vcpus=st.sandbox_vcpus_compiled if toolchain else st.sandbox_vcpus)}
         if toolchain:
-            snap = get_settings().toolchain_snapshot_id
-            if not snap:
+            if not st.toolchain_snapshot_id:
                 raise RunnerUnavailable("The runner image for compiled languages is not configured (TOOLCHAIN_SNAPSHOT_ID).")
-            return sandbox.create_sandbox(persistent=False, execution_time_limit=timedelta(minutes=5),
-                                          source=sandbox.SnapshotSource(snapshot_id=snap), region=get_settings().toolchain_region or None)
-        return sandbox.create_sandbox(persistent=False, execution_time_limit=timedelta(minutes=5))
+            kw.update(source=sandbox.SnapshotSource(snapshot_id=st.toolchain_snapshot_id), region=st.toolchain_region or None)
+        if st.sandbox_egress == "deny-all":
+            try:
+                box = sandbox.create_sandbox(network_policy=NetworkPolicy(mode="deny-all", allow={}), **kw)
+                VercelSandboxRunner.egress_applied = True
+                return box
+            except Exception as e:   # the in-VM empty network namespace still blocks programs; record and continue
+                log.warning("sandbox deny-all network policy refused (%s); using the namespace block only", str(e)[:200])
+        VercelSandboxRunner.egress_applied = False
+        return sandbox.create_sandbox(**kw)
 
     def _run_compiled(self, source: str, stdins: list[str], language: str) -> list[ExecResult]:
         spec = COMPILED[language]
         cap = LIMITS["output_kb"] * 1024
-        files = {spec["file"]: source}
-        if language == "go":
-            mm = re.search(r"//__FQMARK__(\S+)", source)
-            files = {spec["file"]: source.split("\n//__FQMARK__")[0] + "\n", "wrapper.go": GO_WRAPPER.replace("__MARK__", mm.group(1) if mm else "")}
+        files = compiled_files(source, language)
         jail = "unshare --net -- setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs"
         out: list[ExecResult] = []
         with self._box(toolchain=True) as box:
@@ -311,9 +352,14 @@ class VercelSandboxRunner:
                 err = ((comp.stderr or b"") + (comp.stdout or b"")).decode("utf-8", "replace")
                 err = err.replace("/tmp/fq/", "")[:cap] or "Compilation failed."
                 return [ExecResult("RUNTIME_ERROR", "", "Compilation failed:\n" + err, int((time.monotonic() - t0) * 1000)) for _ in stdins]
+            # After compiling, the program cannot change its own source or binaries: everything under /tmp/fq becomes
+            # read-only for uid 65534 except a scratch directory (used as TMPDIR, which .NET needs).
+            box.run_command("bash", ["-c", "chown -R root:root /tmp/fq && chmod -R a-w,a+rX /tmp/fq && mkdir -m 1777 /tmp/fq/scratch"],
+                            sudo=True, check=True, capture_output=True)
             heavy = language in ("java", "csharp", "go")
             # .NET maps executable memory through temporary files; give it room (and turn off W^X double mapping).
-            extra = "export DOTNET_EnableWriteXorExecute=0 DOTNET_TieredPGO=0 DOTNET_gcServer=0 TMPDIR=/tmp/fq;" if language == "csharp" else ""
+            extra = ("export DOTNET_EnableWriteXorExecute=0 DOTNET_TieredPGO=0 DOTNET_gcServer=0 TMPDIR=/tmp/fq/scratch "
+                     "DOTNET_CLI_HOME=/tmp/fq/scratch;" if language == "csharp" else "export TMPDIR=/tmp/fq/scratch;")
             cmd = (f"{COMPILED_ENV} {extra} ulimit -t {LIMITS['cpu_s'] * (4 if heavy else 1)}; ulimit -u {512 if heavy else 96}; "
                    f"ulimit -f {262144 if language == 'csharp' else 512}; ulimit -c 0; "
                    f"exec {jail} timeout -s KILL {LIMITS['wall_s'] * (3 if heavy else 1)} {spec['run']}")
@@ -394,16 +440,18 @@ class VercelSandboxRunner:
             return c["report"]
         probe = ("import os, socket, sys, platform\n"
                  "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=1); net = 'OPEN'\nexcept OSError:\n    net = 'BLOCKED'\n"
+                 "try:\n    open(__file__, 'a').write('#'); ro = 'WRITABLE'\nexcept OSError:\n    ro = 'READONLY'\n"
                  "mode = sys.stdin.read().strip()\n"
                  "if mode == 'loop':\n    while True: pass\n"
-                 "print(os.getuid(), net, platform.python_version())\n")
+                 "print(os.getuid(), net, platform.python_version(), ro)\n")
         try:
             info, loop = self.run_many(probe, ["info", "loop"])
-            uid, net, ver = (info.stdout.split() + ["?", "?", "?"])[:3]
+            uid, net, ver, ro = (info.stdout.split() + ["?", "?", "?", "?"])[:4]
             checks = {"executes": info.status == "OK", "non_root": uid == "65534", "no_network": net == "BLOCKED",
-                      "time_limit": loop.status == "TIMEOUT", "fresh_microvm_per_run": True}
+                      "time_limit": loop.status == "TIMEOUT", "source_read_only": ro == "READONLY", "fresh_microvm_per_run": True}
             rep = {"ready": all(checks.values()), "kind": self.name, "checks": checks, "runtime_label": f"Python {ver}",
-                   "isolation": "vercel-sandbox microVM + netns + uid 65534 + rlimits",
+                   "isolation": "vercel-sandbox microVM" + (" (egress deny-all)" if VercelSandboxRunner.egress_applied else "") + " + netns + uid 65534 + rlimits + read-only source",
+                   "vcpus": get_settings().sandbox_vcpus,
                    "detail": {} if all(checks.values()) else {"info": info.stdout[:200] + info.stderr[:200], "loop": loop.status}}
         except RunnerUnavailable as e:
             rep = {"ready": False, "kind": self.name, "reason": str(e)}

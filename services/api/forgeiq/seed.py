@@ -329,6 +329,8 @@ def clean_platform(db) -> list[str]:
            if u.email not in keep and u.role != "SUPER_ADMIN" and u.id not in with_sessions]
     for u in old:
         db.execute(text("DELETE FROM auth_sessions WHERE user_id = :u"), {"u": u.id})
+        for t in ("signal_labels", "blind_grades", "integrity_reviews"):   # an old reviewer's study labels go with them
+            db.execute(text(f"DELETE FROM {t} WHERE user_id = :u"), {"u": u.id})
         db.execute(text("UPDATE assessments SET created_by = NULL WHERE created_by = :u"), {"u": u.id})
         db.delete(u)
     db.flush()

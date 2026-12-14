@@ -97,4 +97,37 @@ STATEMENTS = [
     # Report queries: integrity counts per session and type, snapshots per session in time order
     "CREATE INDEX IF NOT EXISTS ix_integrity_events_session_type ON integrity_events (session_id, type, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_proctor_snapshots_session_created ON proctor_snapshots (session_id, created_at)",
+    # Pre-aggregated integrity counters per attempt and the staff review state (live proctoring wall)
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS integrity_high INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS integrity_medium INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS integrity_low INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_signal_type VARCHAR(40)",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_signal_at TIMESTAMPTZ",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS integrity_review VARCHAR(12)",
+    "CREATE INDEX IF NOT EXISTS ix_sessions_assessment_signal ON sessions (assessment_id, last_signal_at)",
+    # Face matching: sealed enrolment descriptor, liveness result, time of the last re-verification
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS identity_embedding TEXT",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS identity_liveness JSONB",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_identity_check_at TIMESTAMPTZ",
+    # Admission control for sandbox runs and AI generations when Redis is not configured
+    "CREATE TABLE IF NOT EXISTS work_slots (holder VARCHAR(40) PRIMARY KEY, kind VARCHAR(12) NOT NULL, expires_at TIMESTAMPTZ NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ix_work_slots_kind ON work_slots (kind, expires_at)",
 ]
+
+
+def _late() -> list[str]:
+    from .integrity_guard import backfill_sql   # imported lazily: the guard imports the models
+    return backfill_sql()
+
+
+class _Statements(list):
+    """STATEMENTS plus the counter backfill, which is generated from the severity map."""
+    def __iter__(self):
+        yield from list.__iter__(self)
+        yield from _late()
+
+    def __len__(self):
+        return list.__len__(self) + len(_late())
+
+
+STATEMENTS = _Statements(STATEMENTS)

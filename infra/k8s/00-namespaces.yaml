@@ -1,0 +1,15 @@
+# HexaIQ on Kubernetes (Hexaware internal production). Apply in order: kubectl apply -f infra/k8s/
+# Two namespaces: the application, and the code runner (untrusted code) kept apart from every application secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hexaiq
+  labels: { app.kubernetes.io/part-of: hexaiq }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hexaiq-runner
+  labels:
+    app.kubernetes.io/part-of: hexaiq
+    pod-security.kubernetes.io/enforce: privileged   # runner pods need SYS_ADMIN for namespaces; gVisor contains them

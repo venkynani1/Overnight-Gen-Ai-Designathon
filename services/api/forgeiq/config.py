@@ -24,6 +24,16 @@ class Settings(BaseSettings):
     s3_secret_key: str = ""
     local_store_dir: str = "/tmp/forgeiq-objects"
     signed_url_ttl_s: int = 300  # reviewers' image links expire after five minutes
+    # Face matching (128-D descriptors, Euclidean distance). Measured on our crops: same person 0.12-0.26, others 0.61-0.75;
+    # a mismatch is review evidence only, so the threshold favours few false alarms.
+    face_match_threshold: float = 0.5
+    # Admission control (slots.py): concurrent sandbox runs and AI generations across the platform. Further jobs wait
+    # their turn. Upstash Redis is used when the Marketplace integration has set its REST variables.
+    max_concurrent_sandboxes: int = 300
+    max_concurrent_ai: int = 150
+    upstash_redis_rest_url: str = ""
+    upstash_redis_rest_token: str = ""
+    face_recheck_s: int = 600     # re-verify every 10 minutes (and when a face comes back into view)
     redis_url: str = "redis://127.0.0.1:6380/0"
     app_secret: str = ""
     key_encryption_secret: str = ""   # seals companies' own AI keys (option 1); falls back to app_secret
@@ -44,6 +54,9 @@ class Settings(BaseSettings):
     ai_stream_usage: bool = True              # ask for usage in the final stream chunk (OpenAI convention; unverified here)
     enable_javascript: bool = True
     toolchain_region: str = "iad1"         # region where the toolchain snapshot is stored
+    sandbox_vcpus: int = 1                 # Python / JavaScript runs: 1 vCPU (2 GB) is enough and halves memory billing
+    sandbox_vcpus_compiled: int = 2        # compiled languages: compilers benefit from a second core
+    sandbox_egress: str = "deny-all"       # microVM-level network policy; "" leaves the Vercel default
     toolchain_snapshot_id: str = ""        # Vercel Sandbox snapshot with gcc, g++, javac, .NET 8, Go and their JSON libraries            # JavaScript uses the deterministic JS comparison mutation (no substitute exercise)
     anthropic_api_key: str = ""
     anthropic_model: str = ""

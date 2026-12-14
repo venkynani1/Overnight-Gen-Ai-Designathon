@@ -69,8 +69,14 @@ def purge(db) -> dict:
         if ended > now - timedelta(days=days or 90):
             continue
         if s.identity_photo:
+            if s.identity_photo.startswith("obj:"):
+                from . import objectstore
+                st = objectstore.store()
+                if st is not None:
+                    st.delete(s.identity_photo[4:])
             s.identity_photo = None
             photos += 1
+        s.identity_embedding = None   # the face descriptor goes with the photo
         _delete_objects(db, [s.id])
         stills += db.execute(delete(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == s.id)).rowcount or 0
     signins = db.execute(delete(m.AuthSession).where(m.AuthSession.expires_at < now - timedelta(days=1))).rowcount or 0
@@ -177,8 +183,10 @@ def _delete_objects(db, session_ids: list[str]) -> int:
     """Removes stored still images from the object store. A failure stops the deletion so no row loses its key
     while the object still exists."""
     from . import objectstore
-    keys = db.execute(select(m.ProctorSnapshot.object_key).where(m.ProctorSnapshot.session_id.in_(session_ids),
-                                                                m.ProctorSnapshot.object_key.is_not(None))).scalars().all()
+    keys = list(db.execute(select(m.ProctorSnapshot.object_key).where(m.ProctorSnapshot.session_id.in_(session_ids),
+                                                                     m.ProctorSnapshot.object_key.is_not(None))).scalars().all())
+    keys += [p[4:] for p in db.execute(select(m.Session.identity_photo).where(m.Session.id.in_(session_ids),
+                                                                              m.Session.identity_photo.like("obj:%"))).scalars().all()]
     st = objectstore.store() if keys else None
     for k in keys:
         if st is not None:

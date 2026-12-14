@@ -297,8 +297,18 @@ class Session(Base):
     token_target: Mapped[int | None] = mapped_column(Integer)   # ADVISORY only: never blocks, never scores
     language: Mapped[str] = mapped_column(String(20), default="python", server_default="python")
     identity_name: Mapped[str | None] = mapped_column(String(200))
-    identity_photo: Mapped[str | None] = mapped_column(Text)  # small JPEG data URL captured with consent; staff-only
+    identity_photo: Mapped[str | None] = mapped_column(Text)  # small JPEG data URL captured with consent, or "obj:<key>" in the store; staff-only
+    identity_embedding: Mapped[str | None] = mapped_column(Text)   # 128-D face descriptor, AES-256-GCM sealed; never returned by any API
+    identity_liveness: Mapped[dict | None] = mapped_column(J)      # which liveness challenges were passed at enrolment
+    last_identity_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))   # last monitoring report from the page
+    # Pre-aggregated integrity counters, updated in the same transaction as each signal (reports never scan the log)
+    integrity_high: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    integrity_medium: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    integrity_low: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_signal_type: Mapped[str | None] = mapped_column(String(40))
+    last_signal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    integrity_review: Mapped[str | None] = mapped_column(String(12))   # reviewed / dismissed / escalated (latest staff action)
     created_at: Mapped[datetime] = ts(default=now)
 
 
@@ -579,6 +589,49 @@ class IntegrityEvent(Base):
     type: Mapped[str] = mapped_column(String(40))
     meta: Mapped[dict] = mapped_column(J, default=dict)
     created_at: Mapped[datetime] = ts(default=now)
+
+
+class IntegrityReview(Base):
+    """A staff decision on an attempt's integrity signals, kept as history (the latest is mirrored on the session)."""
+    __tablename__ = "integrity_reviews"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    user_id: Mapped[str] = fk("users.id")
+    action: Mapped[str] = mapped_column(String(12))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class SignalLabel(Base):
+    """A reviewer's verdict on one detected signal: was it right? Feeds the detection-accuracy report."""
+    __tablename__ = "signal_labels"
+    __table_args__ = (UniqueConstraint("event_id", "user_id"),)
+    id: Mapped[str] = pk()
+    event_id: Mapped[str] = fk("integrity_events.id", index=True)
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    user_id: Mapped[str] = fk("users.id")
+    verdict: Mapped[str] = mapped_column(String(12))   # correct | false_alarm
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class BlindGrade(Base):
+    """A human score for an attempt's prompts, given without seeing the AI's score (scoring-agreement study)."""
+    __tablename__ = "blind_grades"
+    __table_args__ = (UniqueConstraint("session_id", "user_id"),)
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    user_id: Mapped[str] = fk("users.id")
+    scores: Mapped[dict] = mapped_column(J, default=dict)   # {dimension: points}
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class WorkSlot(Base):
+    """One running sandbox run or AI generation (admission control in slots.py, when Redis is not configured)."""
+    __tablename__ = "work_slots"
+    __table_args__ = (Index("ix_work_slots_kind", "kind", "expires_at"),)
+    holder: Mapped[str] = mapped_column(String(40), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    expires_at: Mapped[datetime] = ts()
 
 
 class ProctorSnapshot(Base):

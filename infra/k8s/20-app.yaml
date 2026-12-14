@@ -1,0 +1,142 @@
+# Application: schema job, API, Celery worker, web. Images are built from infra/Dockerfile.{api,web} and pushed to
+# Hexaware's registry; replace REGISTRY and TAG (one tag per release, never "latest").
+apiVersion: batch/v1
+kind: Job
+metadata: { name: hexaiq-migrate-TAG, namespace: hexaiq }
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: REGISTRY/hexaiq-api:TAG
+          command: ["python", "-m", "forgeiq.migrate"]
+          envFrom: [{ configMapRef: { name: hexaiq-config } }, { secretRef: { name: hexaiq-secrets } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, namespace: hexaiq, labels: { app: api } }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: api } }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: api } } }
+      containers:
+        - name: api
+          image: REGISTRY/hexaiq-api:TAG
+          # 4 workers per pod; pool per worker sized so pods x 4 x (pool + overflow) stays under Postgres max_connections
+          command: ["uvicorn", "forgeiq.api:app", "--host", "0.0.0.0", "--port", "8100", "--workers", "4", "--proxy-headers"]
+          ports: [{ containerPort: 8100 }]
+          envFrom: [{ configMapRef: { name: hexaiq-config } }, { secretRef: { name: hexaiq-secrets } }]
+          resources: { requests: { cpu: "1", memory: 1Gi }, limits: { cpu: "2", memory: 2Gi } }
+          readinessProbe: { httpGet: { path: /api/health, port: 8100 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /api/health, port: 8100 }, periodSeconds: 15, failureThreshold: 4 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 512Mi } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api, namespace: hexaiq }
+spec: { selector: { app: api }, ports: [{ port: 8100, targetPort: 8100 }] }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: api, namespace: hexaiq }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api }
+  minReplicas: 3
+  maxReplicas: 12
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } } }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: api, namespace: hexaiq }
+spec: { minAvailable: 2, selector: { matchLabels: { app: api } } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: worker, namespace: hexaiq, labels: { app: worker } }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: worker } }
+  template:
+    metadata: { labels: { app: worker } }
+    spec:
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 330      # lets a running code check or AI answer finish
+      containers:
+        - name: worker
+          image: REGISTRY/hexaiq-api:TAG
+          command: ["sh", "/app/services/worker/run.sh"]
+          env: [{ name: WORKER_CONCURRENCY, value: "16" }]
+          envFrom: [{ configMapRef: { name: hexaiq-config } }, { secretRef: { name: hexaiq-secrets } }]
+          resources: { requests: { cpu: 500m, memory: 1Gi }, limits: { cpu: "2", memory: 2Gi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 512Mi } }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: worker, namespace: hexaiq }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: worker }
+  minReplicas: 3
+  maxReplicas: 10
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web, namespace: hexaiq, labels: { app: web } }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: web
+          image: REGISTRY/hexaiq-web:TAG     # built with --build-arg API_INTERNAL_URL=http://api.hexaiq.svc.cluster.local:8100
+          ports: [{ containerPort: 3000 }]
+          env: [{ name: API_INTERNAL_URL, value: "http://api.hexaiq.svc.cluster.local:8100" }]
+          resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
+          readinessProbe: { httpGet: { path: /, port: 3000 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web, namespace: hexaiq }
+spec: { selector: { app: web }, ports: [{ port: 3000, targetPort: 3000 }] }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: web, namespace: hexaiq }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: web }
+  minReplicas: 2
+  maxReplicas: 8
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } } }]
+---
+# One public entry: the web app. It proxies /api/* to the API service, so the API is not exposed directly.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hexaiq
+  namespace: hexaiq
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"     # live updates (server-sent events) stay open
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [hexaiq.hexaware.internal], secretName: hexaiq-tls }]
+  rules:
+    - host: hexaiq.hexaware.internal
+      http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 3000 } } } }] }

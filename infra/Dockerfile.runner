@@ -1,9 +1,17 @@
-# Isolated runner. Deploy on a host SEPARATE from the application; give it no application secrets.
-FROM python:3.13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends util-linux && rm -rf /var/lib/apt/lists/*
+# Isolated runner: Python, Node, Java 21, C17, C++17, C# (.NET 8) and Go. Deploy SEPARATE from the application
+# (own namespace or node pool) and give it no application secrets. In Kubernetes run it under gVisor
+# (runtimeClassName: gvisor, see infra/k8s/runner.yaml) so each pod is a user-space kernel sandbox.
+FROM python:3.13-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends util-linux curl ca-certificates bash libicu72 \
+      && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y --no-install-recommends nodejs \
+      && rm -rf /var/lib/apt/lists/*
+COPY scripts/build_toolchain.sh /tmp/build_toolchain.sh
+RUN bash /tmp/build_toolchain.sh && rm -rf /tmp/build_toolchain.sh /var/lib/apt/lists/*
 WORKDIR /runner
 COPY services/runner/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY services/runner/runner_app.py .
+COPY services/runner/runner_app.py services/runner/compiled.py ./
+ENV RUNNER_TOOLCHAIN_PATH=/opt/dotnet:/opt/jdk/bin:/opt/go/bin:/usr/local/bin:/usr/bin:/bin \
+    RUNNER_JOBS_DIR=/var/lib/forgeiq-runner/jobs RUNNER_NODE=/usr/bin/node
 EXPOSE 8101
-CMD ["uvicorn", "runner_app:app", "--host", "0.0.0.0", "--port", "8101"]
+CMD ["uvicorn", "runner_app:app", "--host", "0.0.0.0", "--port", "8101", "--workers", "1"]

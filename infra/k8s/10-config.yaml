@@ -1,0 +1,26 @@
+# Non-secret settings. Secrets go in the hexaiq-secrets Secret (see secrets.example.yaml); never commit real values.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: hexaiq-config, namespace: hexaiq }
+data:
+  PUBLIC_URL: "https://hexaiq.hexaware.internal"        # the address candidates open; also the Safe Exam Browser start page
+  ALLOWED_ORIGINS: "https://hexaiq.hexaware.internal"
+  RUNNER_KIND: "forge"
+  RUNNER_URL: "http://runner.hexaiq-runner.svc.cluster.local:8101"
+  TASKS_EAGER: "false"                                    # jobs go to the Celery workers through Redis
+  OBJECT_STORE: "s3"                                       # S3-compatible: AWS S3 (ap-south-1), Azure via MinIO gateway, or Cloudflare R2
+  S3_REGION: "ap-south-1"
+  S3_BUCKET: "hexaiq-evidence"
+  SIGNED_URL_TTL_S: "300"
+  DB_POOL_SIZE: "10"
+  DB_MAX_OVERFLOW: "10"
+  MAX_CONCURRENT_SANDBOXES: "48"                           # runner replicas x RUNNER_MAX_CONCURRENCY
+  MAX_CONCURRENT_AI: "150"
+  AI_MODE: "live"
+  DEMO_MODE: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: runner-config, namespace: hexaiq-runner }
+data:
+  RUNNER_MAX_CONCURRENCY: "4"

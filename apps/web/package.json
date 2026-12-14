@@ -17,6 +17,7 @@
     "@mediapipe/tasks-vision": "^1.2.3",
     "@monaco-editor/react": "^4.7.0",
     "@tanstack/react-query": "^5.108.4",
+    "@vladmandic/face-api": "^1.7.15",
     "clsx": "^2.1.1",
     "diff": "^8.0.2",
     "lucide-react": "^0.555.0",

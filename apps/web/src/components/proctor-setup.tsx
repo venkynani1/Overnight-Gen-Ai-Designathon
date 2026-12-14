@@ -2,6 +2,7 @@
 import { CheckCircle2, Circle, Mic, Volume2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { analyse, type Check, type Frame, loadVision, micLevel, selfieChecks, snapshot } from "@/lib/vision";
+import { createFaceId, type Liveness } from "@/lib/faceid";
 import { Button, Dialog } from "./ui";
 
 const GUIDE: [string, string, string][] = [
@@ -15,14 +16,15 @@ const GUIDE: [string, string, string][] = [
   ["Look straight at the camera", "Face the camera directly and keep your head level.", "Head turned · Head tilted"],
 ];
 
-export type SetupResult = { selfie: string; checks: "automatic" | "manual"; audio: boolean };
+export type SetupResult = { selfie: string; checks: "automatic" | "manual"; audio: boolean; embedding: number[] | null; liveness: Liveness | null };
 
 /** Camera selfie with live guideline checks, then a microphone and speaker check. Calls onDone when both pass. */
-export function ProctorSetup({ stream, needCamera, needMic, onDone }: { stream: MediaStream; needCamera: boolean; needMic: boolean; onDone: (r: SetupResult) => void }) {
+export function ProctorSetup({ stream, needCamera, needMic, identity = false, onDone }: { stream: MediaStream; needCamera: boolean; needMic: boolean; identity?: boolean; onDone: (r: SetupResult) => void }) {
   const [step, setStep] = useState<"selfie" | "audio" | "done">(needCamera ? "selfie" : needMic ? "audio" : "done");
   const [selfie, setSelfie] = useState("");
   const [mode, setMode] = useState<"automatic" | "manual">("automatic");
-  useEffect(() => { if (step === "done") onDone({ selfie, checks: mode, audio: needMic }); }, [step]); // eslint-disable-line
+  const [face, setFace] = useState<{ embedding: number[] | null; liveness: Liveness | null }>({ embedding: null, liveness: null });
+  useEffect(() => { if (step === "done") onDone({ selfie, checks: mode, audio: needMic, ...face }); }, [step]); // eslint-disable-line
   return (
     <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-4 text-slate-200">
       <ol className="mb-4 flex items-center gap-2 text-xs font-medium text-slate-500" aria-label="Setup steps">
@@ -30,14 +32,18 @@ export function ProctorSetup({ stream, needCamera, needMic, onDone }: { stream: 
         {needCamera && needMic && <li aria-hidden className="h-px w-8 bg-slate-700" />}
         {needMic && <li className={step === "audio" ? "text-slate-50" : step === "done" ? "text-teal-300" : ""}>{needCamera ? "2" : "1"} · Audio check (mic &amp; speaker)</li>}
       </ol>
-      {step === "selfie" && <Selfie stream={stream} onDone={(img, m) => { setSelfie(img); setMode(m); setStep(needMic ? "audio" : "done"); }} />}
+      {step === "selfie" && <Selfie stream={stream} identity={identity} onDone={(img, m, f) => { setSelfie(img); setMode(m); setFace(f); setStep(needMic ? "audio" : "done"); }} />}
       {step === "audio" && <Audio stream={stream} onDone={() => setStep("done")} />}
       {step === "done" && <div className="flex items-center gap-3 text-sm text-teal-200"><CheckCircle2 className="h-5 w-5" aria-hidden />Setup complete.{selfie && <img src={selfie} alt="Your selfie" className="h-12 rounded" />}</div>}
     </div>
   );
 }
 
-function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string, mode: "automatic" | "manual") => void }) {
+const CHALLENGE: Record<string, string> = { eyes: "Close your eyes for a second, then open them", turn: "Turn your head to one side, then look back at the camera" };
+
+function Selfie({ stream, identity, onDone }: { stream: MediaStream; identity: boolean; onDone: (img: string, mode: "automatic" | "manual", face: { embedding: number[] | null; liveness: Liveness | null }) => void }) {
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
@@ -55,10 +61,28 @@ function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string,
     loadVision().then(() => { if (!done) { done = true; setState("ready"); } }).catch(() => { if (!done) { done = true; setState("failed"); } });
     return () => { done = true; clearTimeout(t1); clearTimeout(t2); };
   }, []);
-  const capture = useCallback((m: "automatic" | "manual") => { if (video.current) onDone(snapshot(video.current, 480, 0.75), m); }, [onDone]);
+  // Identity assessments: after the guideline checks, two liveness challenges in random order, then the selfie and a
+  // face descriptor for the re-checks during the attempt. A failed challenge does not block the candidate; the server
+  // records it for the evaluator.
+  const capture = useCallback(async (m: "automatic" | "manual", f?: Frame | null, liveness?: Liveness | null) => {
+    if (!video.current) return;
+    const img = snapshot(video.current, 480, 0.75);
+    let embedding: number[] | null = null;
+    if (identity && f) {
+      setEnrolling(true);
+      try { embedding = await createFaceId().describe(video.current, f); } catch { embedding = null; }
+      setEnrolling(false);
+    }
+    onDone(img, m, { embedding, liveness: identity ? liveness || { required: ["eyes", "turn"], passed: [] } : null });
+  }, [onDone, identity]);
   useEffect(() => {
     if (state !== "ready") return;
     let stop = false, okSince = 0;
+    const order = Math.random() < 0.5 ? ["eyes", "turn"] : ["eyes", "turn"].reverse();
+    const live = { required: [...order], passed: [] as string[] };
+    let phase: "checks" | "challenge" | "final" = "checks", idx = 0, since = 0, saw = false, base: number | null = null;
+    const yawOf = (f: Frame) => (f.pose ? f.pose.yaw : f.yaw !== null ? f.yaw * 45 : null);
+    const next = () => { idx++; saw = false; base = null; since = Date.now(); if (idx >= order.length) { phase = "final"; setChallenge(null); okSince = 0; } else setChallenge(order[idx]); };
     const tick = async () => {
       if (stop || !video.current) return;
       try {
@@ -66,9 +90,28 @@ function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string,
         if (f) {
           const c = selfieChecks(f, prev.current); prev.current = f; setChecks(c);
           const all = c.every((x) => x.ok);
-          okSince = all ? okSince || Date.now() : 0;
-          setHeld(okSince ? Date.now() - okSince : 0);
-          if (okSince && Date.now() - okSince > 1500) { stop = true; capture("automatic"); return; }
+          if (phase === "challenge") {
+            const ch = order[idx];
+            if (ch === "eyes") {
+              if (f.faces === 1 && f.eyesOpen === false) saw = true;
+              else if (saw && f.eyesOpen === true) { live.passed.push("eyes"); next(); }
+            } else {
+              const y = yawOf(f);
+              if (y !== null && f.faces === 1) {
+                base = base ?? y;
+                if (Math.abs(y - base) > 18) saw = true;
+                else if (saw && Math.abs(y - base) < 8) { live.passed.push("turn"); next(); }
+              }
+            }
+            if (phase === "challenge" && Date.now() - since > 15000) next();   // give up on this one; the evaluator sees it
+          } else {
+            okSince = all ? okSince || Date.now() : 0;
+            setHeld(okSince ? Date.now() - okSince : 0);
+            if (okSince && Date.now() - okSince > 1500) {
+              if (identity && phase === "checks") { phase = "challenge"; idx = -1; next(); setHeld(0); }
+              else { stop = true; capture("automatic", f, live); return; }
+            }
+          }
         }
       } catch { /* a bad frame: try the next one */ }
       setTimeout(tick, 250);
@@ -86,7 +129,9 @@ function Selfie({ stream, onDone }: { stream: MediaStream; onDone: (img: string,
           <rect width="400" height="300" fill="rgba(10,26,102,0.45)" mask="url(#oval)" />
           <ellipse cx="200" cy="150" rx="78" ry="104" fill="none" strokeWidth="4" stroke={checks && passed === checks.length ? "#d7f12c" : "white"} strokeDasharray={checks && passed === checks.length ? "0" : "8 6"} />
         </svg>
-        {held > 0 && <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-lime px-3 py-1 text-xs font-semibold text-slate-50">Hold still… {Math.max(0, Math.ceil((1500 - held) / 500))}</div>}
+        {held > 0 && <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-lime px-3 py-1 text-xs font-semibold text-slate-950">Hold still… {Math.max(0, Math.ceil((1500 - held) / 500))}</div>}
+        {challenge && <div role="status" aria-live="assertive" className="absolute inset-x-3 top-3 rounded-lg bg-slate-950/85 px-3 py-2 text-center text-sm font-semibold text-lime">{CHALLENGE[challenge]}</div>}
+        {enrolling && <div role="status" className="absolute inset-x-3 top-3 rounded-lg bg-slate-950/85 px-3 py-2 text-center text-sm text-slate-100">Saving your face check… this can take a few seconds</div>}
       </div>
       <div className="text-sm">
         <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold text-slate-50">Selfie check</h3><button type="button" className="text-xs font-medium text-teal-300 underline" onClick={() => setGuide(true)}>Selfie guidelines</button></div>

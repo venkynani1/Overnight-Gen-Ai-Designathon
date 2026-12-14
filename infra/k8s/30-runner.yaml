@@ -1,0 +1,78 @@
+# Code runner for untrusted candidate code. Isolation is layered:
+#   1. gVisor (runtimeClassName: gvisor): every pod runs on a user-space kernel, so a kernel exploit from candidate code
+#      reaches gVisor, not the node. Install gVisor on a dedicated node pool (GKE Sandbox, or runsc on AKS/EKS nodes).
+#   2. Dedicated tainted nodes: nothing else is scheduled beside the runner.
+#   3. Inside the pod, each job gets fresh namespaces, no network, an unprivileged per-slot uid, read-only source after
+#      compiling, and CPU/process/file/time limits (services/runner/compiled.py and runner_app.py; tested).
+#   4. NetworkPolicy: only the API and workers may call the runner; the runner may call nothing.
+# The runner pod needs SYS_ADMIN to create those namespaces. Under gVisor that capability is inside the sandbox.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: { name: gvisor }
+handler: runsc
+scheduling:
+  nodeSelector: { hexaiq.io/pool: runner }
+  tolerations: [{ key: hexaiq.io/runner, operator: Exists, effect: NoSchedule }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: runner, namespace: hexaiq-runner, labels: { app: runner } }
+spec:
+  replicas: 12                       # 12 pods x 4 concurrent jobs = 48 simultaneous code checks (MAX_CONCURRENT_SANDBOXES)
+  selector: { matchLabels: { app: runner } }
+  template:
+    metadata: { labels: { app: runner } }
+    spec:
+      runtimeClassName: gvisor
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: runner
+          image: REGISTRY/hexaiq-runner:TAG
+          ports: [{ containerPort: 8101 }]
+          envFrom: [{ configMapRef: { name: runner-config } }, { secretRef: { name: runner-secrets } }]
+          resources: { requests: { cpu: "2", memory: 4Gi }, limits: { cpu: "4", memory: 6Gi } }
+          securityContext: { capabilities: { drop: [ALL], add: [SYS_ADMIN, SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE, KILL] } }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "python -c \"import urllib.request,os;r=urllib.request.Request('http://127.0.0.1:8101/v1/health',headers={'Authorization':'Bearer '+os.environ['RUNNER_AUTH_TOKEN']});import json;assert json.load(urllib.request.urlopen(r,timeout=50))['ready']\""] }
+            periodSeconds: 60
+            timeoutSeconds: 55
+          volumeMounts: [{ name: jobs, mountPath: /var/lib/forgeiq-runner }]
+      volumes: [{ name: jobs, emptyDir: { sizeLimit: 4Gi } }]   # not overlayfs, so per-job overlays work
+---
+apiVersion: v1
+kind: Service
+metadata: { name: runner, namespace: hexaiq-runner }
+spec: { selector: { app: runner }, ports: [{ port: 8101, targetPort: 8101 }] }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: runner, namespace: hexaiq-runner }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: runner }
+  minReplicas: 12
+  maxReplicas: 40
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 55 } } }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: runner-isolation, namespace: hexaiq-runner }
+spec:
+  podSelector: { matchLabels: { app: runner } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hexaiq } }
+          podSelector: { matchExpressions: [{ key: app, operator: In, values: [api, worker] }] }
+      ports: [{ port: 8101 }]
+  egress: []                         # no outbound traffic at all, not even DNS
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: app-ingress, namespace: hexaiq }
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [api, worker] }] }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: web } } }]
+      ports: [{ port: 8100 }]

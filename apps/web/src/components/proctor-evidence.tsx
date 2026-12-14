@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, when } from "@/lib/api";
 import { Alert, Badge, Dialog, Spinner } from "./ui";
 
-const LABEL: Record<string, string> = { phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
+const LABEL: Record<string, string> = { identity_mismatch: "Face did not match", identity_unverified: "Face not re-checked", liveness_failed: "Liveness check incomplete", phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
   voice_detected: "Sustained talking", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   large_paste: "Large paste", device_detected: "Other device", second_screen: "Second display", multiple_tabs: "Second tab",
   virtual_camera: "Virtual camera", devtools_suspected: "Developer tools", monitoring_silent: "Monitoring went silent",
@@ -25,7 +25,8 @@ export function ProctorEvidence({ sid }: { sid: string }) {
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap gap-4">
-        {d.identity.photo && <figure><img src={d.identity.photo} alt="Identity selfie" className="h-32 rounded-lg border" /><figcaption className="mt-1 text-xs text-slate-400">Identity selfie · {d.identity.name || "no name typed"}</figcaption></figure>}
+        {d.identity.photo && <figure><img src={d.identity.photo} alt="Identity selfie" className="h-32 rounded-lg border" /><figcaption className="mt-1 text-xs text-slate-400">Identity selfie · {d.identity.name || "no name typed"}
+          {d.proctoring?.identity && <span className="block">{d.identity.face_enrolled ? `Face matching on · liveness ${(d.identity.liveness?.passed || []).length}/${(d.identity.liveness?.required || []).length} · last check ${d.identity.last_check ? new Date(d.identity.last_check).toLocaleTimeString() : "—"}` : "Face matching not available for this attempt"}</span>}</figcaption></figure>}
         <div>
           {d.severity && <div className="mb-3 flex flex-wrap items-center gap-2"><span className="font-semibold">Risk: {d.severity.risk_level}</span>
             <Badge tone="red">High × {d.severity.high}</Badge><Badge tone="amber">Medium × {d.severity.medium}</Badge><Badge tone="slate">Low × {d.severity.low}</Badge>
