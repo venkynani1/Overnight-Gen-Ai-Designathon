@@ -3,6 +3,8 @@ Only existing HexaIQ staff accounts can sign in this way: the verified email fro
 evaluator account (accounts are never created by SSO). Candidates keep using their invitation links."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import secrets
 from urllib.parse import urlencode
 
@@ -18,6 +20,11 @@ from .db import get_db
 
 router = APIRouter()
 STATE_COOKIE = "fq_sso_state"
+PKCE_COOKIE = "fq_sso_pkce"
+
+
+def _challenge(verifier: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
 
 def providers() -> dict:
@@ -50,17 +57,20 @@ def start(p: str):
     prov = providers().get(p)
     if prov is None:
         return RedirectResponse("/login?sso_error=not_configured", status_code=302)
-    state = secrets.token_urlsafe(24)
+    state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)   # PKCE (S256): a stolen code is useless without the verifier
     url = prov["authorize"] + "?" + urlencode({"client_id": prov["client_id"], "response_type": "code", "scope": "openid email profile",
-                                              "redirect_uri": _redirect_uri(p), "state": state, "prompt": "select_account"})
+                                              "redirect_uri": _redirect_uri(p), "state": state, "prompt": "select_account",
+                                              "code_challenge": _challenge(verifier), "code_challenge_method": "S256"})
     r = RedirectResponse(url, status_code=302)
     r.set_cookie(STATE_COOKIE, state, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=600, path="/api/auth/sso")
+    r.set_cookie(PKCE_COOKIE, verifier, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=600, path="/api/auth/sso")
     return r
 
 
 def _fail(reason: str) -> RedirectResponse:
     r = RedirectResponse(f"/login?sso_error={reason}", status_code=302)
     r.delete_cookie(STATE_COOKIE, path="/api/auth/sso")
+    r.delete_cookie(PKCE_COOKIE, path="/api/auth/sso")
     return r
 
 
@@ -74,7 +84,8 @@ def callback(p: str, request: Request, code: str = "", state: str = "", db=Depen
         return _fail("state")
     try:
         tok = httpx.post(prov["token"], timeout=10, data={"grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(p),
-                                                          "client_id": prov["client_id"], "client_secret": prov["secret"]})
+                                                          "client_id": prov["client_id"], "client_secret": prov["secret"],
+                                                          "code_verifier": request.cookies.get(PKCE_COOKIE, "")})
         access = tok.json().get("access_token") if tok.status_code == 200 else None
         if not access:
             return _fail("token")
@@ -99,4 +110,5 @@ def callback(p: str, request: Request, code: str = "", state: str = "", db=Depen
     r = RedirectResponse(home, status_code=302)
     auth.set_cookie(r, tok_)
     r.delete_cookie(STATE_COOKIE, path="/api/auth/sso")
+    r.delete_cookie(PKCE_COOKIE, path="/api/auth/sso")
     return r

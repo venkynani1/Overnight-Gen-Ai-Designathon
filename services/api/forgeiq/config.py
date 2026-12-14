@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     # Live-update streams end cleanly before the hosting limit (Vercel: 300 s); browsers reconnect and resume
     # from the last event id, so nothing is lost. 0 = no limit (long-running servers).
     stream_max_s: int = 270
+    aadhaar_qr_cert_pem: str = ""         # UIDAI's public certificate (PEM) for verifying Aadhaar Secure QR signatures
+    cron_secret: str = ""                  # bearer token for scheduled jobs (/api/cron/*); Vercel Cron sends it automatically
     max_concurrent_sandboxes: int = 300
     max_concurrent_ai: int = 150
     upstash_redis_rest_url: str = ""

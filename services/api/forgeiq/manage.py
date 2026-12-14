@@ -43,6 +43,7 @@ class ProctorPatch(BaseModel):
     webcam: bool = False
     microphone: bool = False
     identity: bool = False
+    id_check: bool = False      # government ID shown to the camera at entry (needs identity)
     seb: bool = False
     seb_keys: list[str] = Field(default_factory=list, max_length=5)
     max_warnings: int = Field(default=3, ge=1, le=50)

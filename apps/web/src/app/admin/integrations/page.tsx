@@ -18,6 +18,7 @@ export default function Integrations() {
     try { await api("/admin/integrations/webhook", { method: "PUT", body: { ...f, rotate_secret: rotate } }); await q.refetch(); toast(rotate ? "New signing secret created." : "Webhook saved."); }
     catch (e) { setErr((e as ApiError).message); } finally { setBusy(null); }
   };
+  const resend = async (id: string) => { setBusy(id); setErr(null); try { const r = await api(`/admin/integrations/webhook/deliveries/${id}/resend`, { body: {} }); await q.refetch(); r.ok ? toast("Delivered.") : setErr(r.error); } catch (e) { setErr((e as ApiError).message); } finally { setBusy(null); } };
   const test = async () => { setBusy("test"); setErr(null); try { const r = await api("/admin/integrations/webhook/test", { body: {} }); await q.refetch(); r.ok ? toast("Test event delivered.") : setErr(r.error); } catch (e) { setErr((e as ApiError).message); } finally { setBusy(null); } };
   return (
     <Shell roles={["ADMIN"]} title="Integrations">
@@ -52,7 +53,10 @@ export default function Integrations() {
               {q.data.deliveries.length === 0 ? <p className="mt-2 text-sm text-slate-400">Nothing sent yet.</p> : (
                 <ul className="mt-2 divide-y divide-slate-800 text-sm">{q.data.deliveries.map((d: any) => (
                   <li key={d.id} className="flex items-center justify-between gap-2 py-2"><span><span className="font-mono text-xs">{d.event}</span><span className="block text-xs text-slate-400">{when(d.at)}{d.error ? ` · ${d.error}` : ""}</span></span>
-                    <Badge tone={d.ok ? "teal" : "red"}>{d.ok ? `delivered ${d.status_code}` : "failed"}</Badge></li>))}</ul>)}
+                    <span className="flex shrink-0 items-center gap-2">
+                      {!d.ok && d.event !== "test" ? <Button variant="ghost" disabled={busy === d.id} onClick={() => resend(d.id)}>{busy === d.id ? "Resending…" : "Resend"}</Button> : null}
+                      <Badge tone={d.ok ? "teal" : d.next_attempt_at ? "amber" : "red"}>{d.ok ? `delivered ${d.status_code}` : d.next_attempt_at ? `retrying (try ${d.attempts})` : "failed"}</Badge>
+                    </span></li>))}</ul>)}
             </Card>
             <Card className="p-5 text-sm text-slate-300">
               <h2 className="font-semibold text-slate-50">Other ways to connect</h2>

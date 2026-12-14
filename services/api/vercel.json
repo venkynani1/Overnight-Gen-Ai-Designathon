@@ -1,1 +1,1 @@
-{ "regions": ["sin1"] }
+{ "regions": ["sin1"], "crons": [{ "path": "/api/cron/webhooks", "schedule": "17 3 * * *" }] }

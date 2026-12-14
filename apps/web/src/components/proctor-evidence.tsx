@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, when } from "@/lib/api";
 import { Alert, Badge, Dialog, Spinner } from "./ui";
 
-const LABEL: Record<string, string> = { identity_mismatch: "Face did not match", identity_unverified: "Face not re-checked", liveness_failed: "Liveness check incomplete", phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
+const LABEL: Record<string, string> = { id_qr_invalid: "Aadhaar QR signature invalid", id_qr_mismatch: "Aadhaar QR differs from card", id_name_mismatch: "Name on ID differs", id_face_mismatch: "ID photo differs from selfie", id_check_missing: "ID check missing", identity_mismatch: "Face did not match", identity_unverified: "Face not re-checked", liveness_failed: "Liveness check incomplete", phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
   voice_detected: "Sustained talking", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   large_paste: "Large paste", device_detected: "Other device", second_screen: "Second display", multiple_tabs: "Second tab",
   virtual_camera: "Virtual camera", devtools_suspected: "Developer tools", monitoring_silent: "Monitoring went silent",
@@ -27,6 +27,7 @@ export function ProctorEvidence({ sid }: { sid: string }) {
       <div className="flex flex-wrap gap-4">
         {d.identity.photo && <figure><img src={d.identity.photo} alt="Identity selfie" className="h-32 rounded-lg border" /><figcaption className="mt-1 text-xs text-slate-400">Identity selfie · {d.identity.name || "no name typed"}
           {d.proctoring?.identity && <span className="block">{d.identity.face_enrolled ? `Face matching on · liveness ${(d.identity.liveness?.passed || []).length}/${(d.identity.liveness?.required || []).length} · last check ${d.identity.last_check ? new Date(d.identity.last_check).toLocaleTimeString() : "—"}` : "Face matching not available for this attempt"}</span>}</figcaption></figure>}
+        {d.id_check && <IdEvidence c={d.id_check} />}
         <div>
           {d.severity && <div className="mb-3 flex flex-wrap items-center gap-2"><span className="font-semibold">Risk: {d.severity.risk_level}</span>
             <Badge tone="red">High × {d.severity.high}</Badge><Badge tone="amber">Medium × {d.severity.medium}</Badge><Badge tone="slate">Low × {d.severity.low}</Badge>
@@ -57,5 +58,26 @@ export function ProctorEvidence({ sid }: { sid: string }) {
         {open && <img src={open.image} alt="" className="w-full rounded" />}
       </Dialog>
     </div>
+  );
+}
+
+
+function IdEvidence({ c }: { c: any }) {
+  const tone = (r: string) => (r === "match" || r === "valid" ? "teal" : r === "not_checked" || r === "review" ? "slate" : "red");
+  const qr = c.qr;
+  return (
+    <figure className="max-w-xs">
+      {c.image ? <img src={c.image} alt={`${c.id_label} with numbers hidden`} className="h-32 rounded-lg border" /> : <div className="flex h-32 w-48 items-center justify-center rounded-lg border text-xs text-slate-500">ID photo deleted</div>}
+      <figcaption className="mt-1 space-y-1 text-xs text-slate-400">
+        <span className="block">{c.id_label}{c.number_last4 ? ` ending ${c.number_last4}` : ""} · name on card “{c.name_on_id || "not read"}”</span>
+        <span className="flex flex-wrap gap-1">
+          <Badge tone={tone(c.name_result)}>Name {c.name_result} ({Math.round((c.name_score || 0) * 100)}%)</Badge>
+          <Badge tone={tone(c.face_result)}>{c.face_result === "not_checked" ? "Card photo not compared" : `Card photo ${c.face_result} (${c.face_distance})`}</Badge>
+          {qr && <Badge tone={qr.read ? tone(qr.signature) : "slate"}>{!qr.read ? "QR not read" : qr.signature === "valid" ? "UIDAI QR signature valid" : qr.signature === "INVALID" ? "QR signature INVALID" : "QR read, signature not checked"}</Badge>}
+          {qr?.read && !qr.last4_matches && <Badge tone="red">QR last 4 digits differ</Badge>}
+        </span>
+        {qr?.note && <span className="block">{qr.note}</span>}
+      </figcaption>
+    </figure>
   );
 }

@@ -171,7 +171,8 @@ def test_sso_signs_in_existing_staff_only(admin, monkeypatch):
 
         def json(self):
             return self._d
-    monkeypatch.setattr(sso.httpx, "post", lambda *a, **k: Resp({"access_token": "at"}))
+    sent = []
+    monkeypatch.setattr(sso.httpx, "post", lambda *a, **k: (sent.append(k.get("data") or {}), Resp({"access_token": "at"}))[1])
     monkeypatch.setattr(sso.httpx, "get", lambda *a, **k: Resp({"email": email["v"], "email_verified": True}))
     c = Api()
     r = c.c.get("/api/auth/sso/google/start", follow_redirects=False)
@@ -183,6 +184,10 @@ def test_sso_signs_in_existing_staff_only(admin, monkeypatch):
     state = r.headers["location"].split("state=")[1].split("&")[0]
     ok = c.c.get("/api/auth/sso/google/callback", params={"code": "x", "state": state}, follow_redirects=False)
     assert ok.status_code == 302 and ok.headers["location"] in ("/admin", "/super", "/admin/results")
+    from urllib.parse import parse_qs, urlparse
+    challenge = parse_qs(urlparse(r.headers["location"]).query)["code_challenge"][0]
+    assert parse_qs(urlparse(r.headers["location"]).query)["code_challenge_method"] == ["S256"]
+    assert sso._challenge(sent[-1]["code_verifier"]) == challenge          # PKCE: the exchange proves it started the sign-in
     assert c.get("/api/auth/me").status_code == 200
     email["v"] = "nobody-here@example.com"
     c2 = Api()
@@ -224,3 +229,48 @@ def test_contact_form_feeds_the_enquiry_pipeline_and_a_won_sale_becomes_a_compan
     reqs = admin.get("/api/support/my-requests").json()
     assert reqs and reqs[0]["kind_label"] == "Customer support" and reqs[0]["status"] == "NEW"
     assert admin.get("/api/super/leads").status_code == 403
+
+
+def test_failed_webhook_is_retried_with_the_same_id_then_resent(admin, monkeypatch):
+    from datetime import timedelta
+
+    from forgeiq import integrations
+    from forgeiq import models as m
+    from forgeiq.db import session_scope
+    got, answer = [], [500]
+
+    class R:
+        @property
+        def status_code(self):
+            return answer[0]
+
+    def fake_post(url, content, headers):
+        got.append((json.loads(content), headers))
+        raw.append(content)
+        return R()
+    raw = []
+    monkeypatch.setattr(integrations, "_http_post", fake_post)
+    h = admin.put("/api/admin/integrations/webhook", {"url": "http://localhost:9/hook", "enabled": True}).json()
+    from sqlalchemy import select
+    with session_scope() as db:
+        oid = db.execute(select(m.User.org_id).where(m.User.email == "admin@forgeiq.demo")).scalar_one()
+        integrations.fire(db, oid, "candidate.decision", {"session_id": "x", "decision": "HIRED"})
+    first, hd = got[-1]
+    assert hd["x-hexaiq-delivery"] == first["id"] and hd["x-hexaiq-attempt"] == "1"
+    with session_scope() as db:
+        d = db.get(m.WebhookDelivery, first["id"])
+        assert not d.ok and d.next_attempt_at is not None and "Retry 1 of 5" in d.error
+        d.next_attempt_at = d.next_attempt_at - timedelta(minutes=2)   # its retry time has come
+        db.commit()
+        answer[0] = 200
+        assert integrations.retry_due(db) == 1
+    again, hd2 = got[-1]
+    assert again == first and hd2["x-hexaiq-attempt"] == "2"          # same id, same signed body: receivers can drop repeats
+    assert hd2["x-hexaiq-signature"] == "sha256=" + hmac.new(h["secret"].encode(), raw[-1], hashlib.sha256).hexdigest()
+    rows = admin.get("/api/admin/integrations/webhook").json()["deliveries"]
+    mine = next(x for x in rows if x["id"] == first["id"])
+    assert mine["ok"] and mine["attempts"] == 2 and mine["next_attempt_at"] is None
+    r = admin.post(f"/api/admin/integrations/webhook/deliveries/{first['id']}/resend", {})
+    assert r.status_code == 200 and r.json()["attempts"] == 3
+    assert admin.get("/api/cron/webhooks").status_code == 404           # the sweep needs the cron secret
+    admin.put("/api/admin/integrations/webhook", {"url": "", "enabled": False})

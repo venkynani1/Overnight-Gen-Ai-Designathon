@@ -301,6 +301,8 @@ class Session(Base):
     identity_embedding: Mapped[str | None] = mapped_column(Text)   # 128-D face descriptor, AES-256-GCM sealed; never returned by any API
     identity_liveness: Mapped[dict | None] = mapped_column(J)      # which liveness challenges were passed at enrolment
     last_identity_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    id_check: Mapped[dict | None] = mapped_column(J)          # government ID check result (idcheck.py); never the full ID number
+    id_image: Mapped[str | None] = mapped_column(Text)         # masked ID photo: "obj:<key>" or an inline data URL
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))   # last monitoring report from the page
     # Pre-aggregated integrity counters, updated in the same transaction as each signal (reports never scan the log)
     integrity_high: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
@@ -741,6 +743,9 @@ class WebhookDelivery(Base):
     error: Mapped[str | None] = mapped_column(Text)
     payload: Mapped[dict] = mapped_column(J, default=dict)
     created_at: Mapped[datetime] = ts(default=now)
+    attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    next_attempt_at: Mapped[datetime | None] = ts()       # set while a failed delivery is waiting for its next retry
+    last_attempt_at: Mapped[datetime | None] = ts()
 
 
 class ShareLink(Base):

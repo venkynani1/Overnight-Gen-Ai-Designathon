@@ -109,6 +109,14 @@ STATEMENTS = [
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS identity_embedding TEXT",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS identity_liveness JSONB",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_identity_check_at TIMESTAMPTZ",
+    # Government ID check at entry
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS id_check JSONB",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS id_image TEXT",
+    # Webhook retries
+    "ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ",
+    "ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ",
+    "CREATE INDEX IF NOT EXISTS ix_webhook_deliveries_retry ON webhook_deliveries (next_attempt_at) WHERE next_attempt_at IS NOT NULL",
     # Admission control for sandbox runs and AI generations when Redis is not configured
     "CREATE TABLE IF NOT EXISTS work_slots (holder VARCHAR(40) PRIMARY KEY, kind VARCHAR(12) NOT NULL, expires_at TIMESTAMPTZ NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ix_work_slots_kind ON work_slots (kind, expires_at)",

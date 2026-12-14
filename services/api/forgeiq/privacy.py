@@ -78,6 +78,9 @@ def purge(db) -> dict:
             photos += 1
         s.identity_embedding = None   # the face descriptor goes with the photo
         _delete_objects(db, [s.id])
+        if s.id_image or s.id_check:   # the masked ID photo and the ID check details go too
+            s.id_image, s.id_check = None, None
+            photos += 1
         stills += db.execute(delete(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == s.id)).rowcount or 0
     signins = db.execute(delete(m.AuthSession).where(m.AuthSession.expires_at < now - timedelta(days=1))).rowcount or 0
     db.commit()
@@ -187,6 +190,8 @@ def _delete_objects(db, session_ids: list[str]) -> int:
                                                                      m.ProctorSnapshot.object_key.is_not(None))).scalars().all())
     keys += [p[4:] for p in db.execute(select(m.Session.identity_photo).where(m.Session.id.in_(session_ids),
                                                                               m.Session.identity_photo.like("obj:%"))).scalars().all()]
+    keys += [p[4:] for p in db.execute(select(m.Session.id_image).where(m.Session.id.in_(session_ids),
+                                                                        m.Session.id_image.like("obj:%"))).scalars().all()]
     st = objectstore.store() if keys else None
     for k in keys:
         if st is not None:

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { analyse, type Check, type Frame, loadVision, micLevel, selfieChecks, snapshot } from "@/lib/vision";
 import { createFaceId, type Liveness } from "@/lib/faceid";
 import { Button, Dialog } from "./ui";
+import { IdCheck, type IdCheckResult } from "./id-check";
 
 const GUIDE: [string, string, string][] = [
   ["Fill the oval with your face", "Move closer or back until your forehead is near the top of the oval and your chin near the bottom.", "Too far away · Too close"],
@@ -16,23 +17,27 @@ const GUIDE: [string, string, string][] = [
   ["Look straight at the camera", "Face the camera directly and keep your head level.", "Head turned · Head tilted"],
 ];
 
-export type SetupResult = { selfie: string; checks: "automatic" | "manual"; audio: boolean; embedding: number[] | null; liveness: Liveness | null };
+export type SetupResult = { selfie: string; checks: "automatic" | "manual"; audio: boolean; embedding: number[] | null; liveness: Liveness | null; idCheck: IdCheckResult | null };
 
 /** Camera selfie with live guideline checks, then a microphone and speaker check. Calls onDone when both pass. */
-export function ProctorSetup({ stream, needCamera, needMic, identity = false, onDone }: { stream: MediaStream; needCamera: boolean; needMic: boolean; identity?: boolean; onDone: (r: SetupResult) => void }) {
-  const [step, setStep] = useState<"selfie" | "audio" | "done">(needCamera ? "selfie" : needMic ? "audio" : "done");
+export function ProctorSetup({ stream, needCamera, needMic, identity = false, idCheck = false, names = [], onDone }: { stream: MediaStream; needCamera: boolean; needMic: boolean; identity?: boolean; idCheck?: boolean; names?: string[]; onDone: (r: SetupResult) => void }) {
+  const [step, setStep] = useState<"selfie" | "id" | "audio" | "done">(needCamera ? "selfie" : needMic ? "audio" : "done");
+  const [idResult, setIdResult] = useState<IdCheckResult | null>(null);
   const [selfie, setSelfie] = useState("");
   const [mode, setMode] = useState<"automatic" | "manual">("automatic");
   const [face, setFace] = useState<{ embedding: number[] | null; liveness: Liveness | null }>({ embedding: null, liveness: null });
-  useEffect(() => { if (step === "done") onDone({ selfie, checks: mode, audio: needMic, ...face }); }, [step]); // eslint-disable-line
+  useEffect(() => { if (step === "done") onDone({ selfie, checks: mode, audio: needMic, ...face, idCheck: idResult }); }, [step]); // eslint-disable-line
+  const afterId = needMic ? "audio" : "done";
   return (
     <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-4 text-slate-200">
       <ol className="mb-4 flex items-center gap-2 text-xs font-medium text-slate-500" aria-label="Setup steps">
         {needCamera && <li className={step === "selfie" ? "text-slate-50" : "text-teal-300"}>1 · Selfie check</li>}
+        {needCamera && idCheck && <><li aria-hidden className="h-px w-8 bg-slate-700" /><li className={step === "id" ? "text-slate-50" : step === "audio" || step === "done" ? "text-teal-300" : ""}>2 · ID check</li></>}
         {needCamera && needMic && <li aria-hidden className="h-px w-8 bg-slate-700" />}
-        {needMic && <li className={step === "audio" ? "text-slate-50" : step === "done" ? "text-teal-300" : ""}>{needCamera ? "2" : "1"} · Audio check (mic &amp; speaker)</li>}
+        {needMic && <li className={step === "audio" ? "text-slate-50" : step === "done" ? "text-teal-300" : ""}>{needCamera ? (idCheck ? "3" : "2") : "1"} · Audio check (mic &amp; speaker)</li>}
       </ol>
-      {step === "selfie" && <Selfie stream={stream} identity={identity} onDone={(img, m, f) => { setSelfie(img); setMode(m); setFace(f); setStep(needMic ? "audio" : "done"); }} />}
+      {step === "selfie" && <Selfie stream={stream} identity={identity} onDone={(img, m, f) => { setSelfie(img); setMode(m); setFace(f); setStep(idCheck ? "id" : needMic ? "audio" : "done"); }} />}
+      {step === "id" && <IdCheck stream={stream} names={names} onDone={(r) => { setIdResult(r); setStep(afterId); }} />}
       {step === "audio" && <Audio stream={stream} onDone={() => setStep("done")} />}
       {step === "done" && <div className="flex items-center gap-3 text-sm text-teal-200"><CheckCircle2 className="h-5 w-5" aria-hidden />Setup complete.{selfie && <img src={selfie} alt="Your selfie" className="h-12 rounded" />}</div>}
     </div>

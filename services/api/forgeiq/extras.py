@@ -23,7 +23,7 @@ VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", 
                    "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam",
                    "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
-REVIEW_ONLY_TYPES = {"identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
+REVIEW_ONLY_TYPES = {"id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
                      "monitoring_silent", "fullscreen_return"}
 
 
@@ -413,8 +413,8 @@ def proctor_evidence(sid: str, ctx: Ctx = Depends(role("ADMIN", "EVALUATOR")), d
     counts: dict = {}
     for e in events:
         counts[e.type] = counts.get(e.type, 0) + 1
-    from . import identity
-    return {"proctoring": sess.proctoring or {}, "identity": {"name": sess.identity_name, "photo": identity.photo_src(sess.identity_photo),
+    from . import idcheck, identity
+    return {"proctoring": sess.proctoring or {}, "id_check": idcheck.evidence(sess), "identity": {"name": sess.identity_name, "photo": identity.photo_src(sess.identity_photo),
                                                               "face_enrolled": bool(sess.identity_embedding), "liveness": sess.identity_liveness,
                                                               "last_check": sess.last_identity_check_at.isoformat() if sess.last_identity_check_at else None},
             "counts": counts, "counted_types": sorted(VIOLATION_TYPES), "review_only_types": sorted(REVIEW_ONLY_TYPES),

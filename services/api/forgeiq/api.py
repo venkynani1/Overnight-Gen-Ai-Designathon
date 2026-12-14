@@ -29,7 +29,7 @@ from .tasks import enqueue
 from .runner import shared_validate as _shared_validate
 from . import tasks as _tasks
 from . import integrity_guard as guard
-from . import identity
+from . import idcheck, identity
 from . import event_hub
 
 @asynccontextmanager
@@ -315,6 +315,7 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
                                                          m.ModelRequest.state.in_(["RESERVED", "STREAMING"]))).scalar_one_or_none()
     return {
         "id": sess.id, "title": asm.title, "stage": sess.stage, "status": sess.status, "mode": sess.mode,
+        "invited_name": (db.get(m.User, sess.candidate_id).display_name if sess.status == "READY" else None),   # for the ID check name match
         "provider": sess.provider, "model": sess.model_id, "runtime_label": (sess.runtime_snapshot or {}).get("runtime_label"),
         "server_time": utcnow().isoformat(), "started_at": sess.started_at.isoformat() if sess.started_at else None,
         "deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None, "time_limit_s": sess.time_limit_s,
@@ -437,6 +438,7 @@ class StartIn(BaseModel):
     identity_photo: str | None = Field(default=None, max_length=400_000)
     identity_embedding: list[float] | None = Field(default=None, max_length=128)
     liveness: dict | None = None
+    id_check: idcheck.IdCheckIn | None = None
 
 
 @app.post("/api/sessions/{sid}/start")
@@ -464,6 +466,12 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
                 raise DomainError(422, "identity_required", "This assessment requires identity confirmation: your full name and a photo taken with your camera, with your consent.")
             sess.identity_name, sess.identity_photo = body.identity_name.strip(), identity.store_photo(db, sess, photo)
             identity.enrol(db, sess, body.identity_embedding, body.liveness)
+        if (sess.proctoring or {}).get("enabled") and sess.proctoring.get("id_check"):
+            if not (body and body.consent):
+                raise DomainError(422, "consent_required", "This assessment checks a government ID. You must give consent before starting.")
+            if body.id_check is None:
+                raise DomainError(422, "id_check_required", "This assessment requires a government ID check. Show your ID to the camera first.")
+            idcheck.run(db, sess, body.id_check, body.identity_name or "", identity.valid(body.identity_embedding) if body.identity_embedding else None)
         if (sess.proctoring or {}).get("enabled"):
             if not (body and body.consent):
                 raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
@@ -476,6 +484,7 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
             if x.id != sess.id and x.status == "READY":
                 x.language, x.consent_at, x.identity_name, x.identity_photo = sess.language, sess.consent_at, sess.identity_name, sess.identity_photo
                 identity.copy_to(sess, x)
+                idcheck.copy_to(sess, x)
                 service.start_session(db, x, _cv(db, x), rv.get("runtime_label"))
                 x.started_at, x.deadline_at = sess.started_at, sess.deadline_at
     db.commit()
@@ -1198,6 +1207,7 @@ class ProctoringIn(BaseModel):
     webcam: bool = False       # camera must stay on; no video is recorded or uploaded
     microphone: bool = False   # microphone must stay on; no audio is recorded or uploaded
     identity: bool = False     # one photo + typed name captured at start, with consent, for the evaluator
+    id_check: bool = False     # government ID shown to the camera at entry, checked against the name and the selfie (needs identity)
     seb: bool = False          # require Safe Exam Browser (kiosk mode); candidate requests are verified by Config Key
     seb_keys: list[str] = Field(default_factory=list, max_length=5)   # extra Config Keys for SEB files an admin edited
     max_warnings: int = Field(default=3, ge=1, le=50)

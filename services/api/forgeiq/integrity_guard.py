@@ -32,6 +32,11 @@ SEVERITY = {
     "large_edit": "medium", "prompt_not_typed": "medium", "devtools_suspected": "medium", "mic_off": "medium",
     "snapshot_restore": "medium", "identity_unverified": "medium", "liveness_failed": "medium",
     "identity_mismatch": "high",
+    "id_qr_invalid": "high",
+    "id_name_mismatch": "medium",
+    "id_face_mismatch": "medium",
+    "id_qr_mismatch": "medium",
+    "id_check_missing": "medium",
 }
 SEVERITY_WEIGHT = {"high": 10, "medium": 3, "low": 1}
 # Lifecycle records kept in the same table; they are not monitoring signals.

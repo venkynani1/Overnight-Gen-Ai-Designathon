@@ -140,3 +140,21 @@ spec:
   rules:
     - host: hexaiq.hexaware.internal
       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 3000 } } } }] }
+---
+# Retries failed webhook deliveries every 5 minutes (Vercel uses a daily cron plus retries on activity).
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: webhook-retries, namespace: hexaiq }
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: sweep
+              image: curlimages/curl:8.11.1
+              env: [{ name: CRON_SECRET, valueFrom: { secretKeyRef: { name: hexaiq-secrets, key: CRON_SECRET } } }]
+              command: ["sh", "-c", "curl -fsS -H \"Authorization: Bearer $CRON_SECRET\" http://api.hexaiq.svc.cluster.local:8100/api/cron/webhooks"]
