@@ -22,6 +22,8 @@ _next = iter(range(len(TOKENS)))
 # A real 320x240 JPEG at quality 0.6 is 9-14 KB; this payload is the same size.
 # LT_RUN_EVERY=0 leaves code execution out, to measure the API tier alone (production runs code on separate microVMs)
 RUN_EVERY = int(os.environ.get("LT_RUN_EVERY", "180"))
+# LT_PROMPTS=0 sends no AI prompts: against a live deployment each prompt is a paid model request
+PROMPTS = os.environ.get("LT_PROMPTS", "1") != "0"
 STILL = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + os.urandom(11_000)).decode()   # JPEG magic + 11 KB
 PROMPT = ("Implement solve(payload) that reconciles payment events per merchant: sum captured amounts minus refunds, "
           "ignore events after the cutoff, return totals sorted by merchant id, and handle an empty list.")
@@ -83,7 +85,7 @@ class Student(HttpUser):
             self.due["focus"] = now + 120
             self.client.post(f"/api/sessions/{self.sid}/integrity", headers=self.h, name="integrity signal",
                              json={"type": random.choice(["focus_lost", "focus_gained"]), "meta": {}})
-        if now >= self.due["prompt"]:
+        if PROMPTS and now >= self.due["prompt"]:
             self.due["prompt"] = now + 240
             with self.client.post(f"/api/sessions/{self.sid}/ai/requests", headers=self.h, name="AI prompt (replay)",
                                   json={"text": PROMPT, "idempotency_key": uuid.uuid4().hex, "keys": len(PROMPT)}, catch_response=True) as r:

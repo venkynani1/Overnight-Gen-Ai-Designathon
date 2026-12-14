@@ -578,5 +578,8 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
                 "DELETE FROM assessments WHERE id = ANY(:a)"]:
         db.execute(text(sql), p)
     db.execute(text("DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE is_synthetic)"))
-    db.execute(text("DELETE FROM users WHERE is_synthetic AND id NOT IN (SELECT candidate_id FROM sessions)"))
+    # throwaway load-test candidates (tests/load/prepare.py uses the reserved .invalid domain) go with their attempts
+    gone = "(is_synthetic OR email LIKE '%@load.invalid') AND id NOT IN (SELECT candidate_id FROM sessions)"
+    db.execute(text(f"DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE {gone})"))
+    db.execute(text(f"DELETE FROM users WHERE {gone}"))
     return len(ids)
