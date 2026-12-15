@@ -21,10 +21,11 @@ router = APIRouter()
 from . import integrity_guard as guard  # noqa: E402
 VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", "large_paste": "paste", "camera_off": "webcam", "mic_off": "microphone",
                    "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam",
-                   "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam"}
+                   "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam",
+                   "screen_share_stopped": "screen_share"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
 REVIEW_ONLY_TYPES = {"id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "background_noise", "monitoring_degraded", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
-                     "monitoring_silent", "fullscreen_return"}
+                     "monitoring_silent", "fullscreen_return", "live_check_started", "live_check_note", "live_evidence", "stopped_by_proctor", "screen_share_started"}
 
 
 # ------------------------------------------------------------------ proctoring

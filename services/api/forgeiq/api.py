@@ -8,7 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -339,7 +339,8 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "quotas": {"public_runs": {"used": counts.get("PUBLIC", 0), "limit": s.public_run_quota},
                    "checks": {"used": counts.get("CHECK", 0), "limit": s.check_quota}},
         "active_request_id": active_req.id if active_req else None,
-        "interruption_note": sess.interruption_note if staff else ("The platform interrupted this session. Your time is not being penalised; an administrator will resume it." if sess.status == "INTERRUPTED" else None),
+        "interruption_note": sess.interruption_note if staff else ("The platform interrupted this session. Your time is not being penalised; an administrator will resume it." if sess.status == "INTERRUPTED"
+                                                                   else sess.interruption_note if (sess.interruption_note or "").startswith("Stopped by the proctor") else None),
         "last_event_seq": sess.event_seq,
         "language": sess.language, "languages": asm.languages or ["python"],
         "prompts": service.prompt_usage(db, sess),
@@ -812,12 +813,12 @@ def finish_assessment(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDA
 
 class IntegrityIn(BaseModel):
     type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked"
-                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|background_noise|monitoring_degraded)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
+                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|background_noise|monitoring_degraded|screen_share_stopped|screen_share_started)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
     meta: dict = Field(default_factory=dict)
 
 
 @app.post("/api/sessions/{sid}/integrity")
-def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+def integrity_event(sid: str, body: IntegrityIn, background: BackgroundTasks, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     """Review signals only (never automatic penalties). Paste CONTENT is never accepted, only its size."""
     authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"integrity:{sid}", 120, 60)
@@ -829,6 +830,9 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     db.commit()
     for x in out.pop("finalize", []) if out.get("action") == "submitted" else []:
         enqueue("finalize", x)
+    if guard.severity_of(body.type) == "high":
+        from .livecall import maybe_alert
+        maybe_alert(db, sid, background)
     return {"ok": True, **out}
 
 
@@ -842,7 +846,7 @@ class HeartbeatIn(BaseModel):
 
 
 @app.post("/api/sessions/{sid}/heartbeat")
-def heartbeat(sid: str, body: HeartbeatIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+def heartbeat(sid: str, body: HeartbeatIn, background: BackgroundTasks, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
     """The page's monitoring reports its state every 20 s. Silence while the candidate keeps working is flagged."""
     sess = authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"hb:{sid}", 12, 60)
@@ -850,6 +854,9 @@ def heartbeat(sid: str, body: HeartbeatIn, ctx: Ctx = Depends(role("CANDIDATE"))
         return {"ok": True}
     flagged = guard.record_heartbeat(db, sess, body.model_dump())
     db.commit()
+    if flagged and any(guard.severity_of(t) == "high" for t in (flagged if isinstance(flagged, list) else [])):
+        from .livecall import maybe_alert
+        maybe_alert(db, sid, background)
     return {"ok": True, "flagged": flagged, "every_s": guard.HEARTBEAT_S}
 
 
@@ -1251,6 +1258,7 @@ class ProctoringIn(BaseModel):
     identity: bool = False     # one photo + typed name captured at start, with consent, for the evaluator
     id_check: bool = False     # government ID shown to the camera at entry, checked against the name and the selfie (needs identity)
     seb: bool = False          # require Safe Exam Browser (kiosk mode); candidate requests are verified by Config Key
+    screen_share: bool = False # the whole screen must be shared at the start; the proctor sees it in live checks (needs webcam)
     seb_keys: list[str] = Field(default_factory=list, max_length=5)   # extra Config Keys for SEB files an admin edited
     max_warnings: int = Field(default=3, ge=1, le=50)
     policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
@@ -1679,6 +1687,8 @@ from .builder import router as _builder_router  # noqa: E402
 app.include_router(_builder_router)
 from .jd import router as _jd_router  # noqa: E402
 app.include_router(_jd_router)
+from .livecall import router as _live_call_router  # noqa: E402
+app.include_router(_live_call_router)
 from .privacy import router as _privacy_router  # noqa: E402
 app.include_router(_privacy_router)
 from .leads import router as _leads_router  # noqa: E402

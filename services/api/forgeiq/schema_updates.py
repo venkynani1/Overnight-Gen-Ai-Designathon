@@ -120,6 +120,17 @@ STATEMENTS = [
     # Admission control for sandbox runs and AI generations when Redis is not configured
     "CREATE TABLE IF NOT EXISTS work_slots (holder VARCHAR(40) PRIMARY KEY, kind VARCHAR(12) NOT NULL, expires_at TIMESTAMPTZ NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ix_work_slots_kind ON work_slots (kind, expires_at)",
+    """CREATE TABLE IF NOT EXISTS live_calls (id VARCHAR(32) PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES sessions(id),
+       admin_id VARCHAR(32) NOT NULL REFERENCES users(id), status VARCHAR(12) NOT NULL DEFAULT 'REQUESTED', signal_seq INTEGER NOT NULL DEFAULT 0,
+       note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ)""",
+    "CREATE INDEX IF NOT EXISTS ix_live_calls_session_id ON live_calls (session_id)",
+    """CREATE TABLE IF NOT EXISTS live_signals (id VARCHAR(32) PRIMARY KEY, call_id VARCHAR(32) NOT NULL REFERENCES live_calls(id) ON DELETE CASCADE,
+       seq INTEGER NOT NULL, sender VARCHAR(10) NOT NULL, kind VARCHAR(12) NOT NULL, payload JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS ix_live_signals_call_id ON live_signals (call_id, seq)",
+    """CREATE TABLE IF NOT EXISTS alerts (id VARCHAR(32) PRIMARY KEY, org_id VARCHAR(32) NOT NULL REFERENCES organizations(id),
+       user_id VARCHAR(32) NOT NULL REFERENCES users(id), session_id VARCHAR(32) REFERENCES sessions(id), assessment_id VARCHAR(32),
+       kind VARCHAR(24) NOT NULL, title VARCHAR(200) NOT NULL, body TEXT NOT NULL DEFAULT '', read_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS ix_alerts_user_id ON alerts (user_id, created_at)",
 ]
 
 

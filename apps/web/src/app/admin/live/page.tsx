@@ -3,11 +3,12 @@
    stream (falls back to polling). Only high-severity signals raise an alert, once per student and signal per 5 min. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, Circle, ExternalLink } from "lucide-react";
+import { AlertTriangle, Bell, Circle, ExternalLink, Video } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Shell } from "@/components/shell";
+import { ProctorLiveCall } from "@/components/live-call-proctor";
 import { Alert, Badge, Button, Card, Dialog, Spinner, Tabs, inputCls, toast } from "@/components/ui";
 
 type Tile = { session_id: string; candidate: string; status: string; stage: string; online: boolean; last_seen: string | null;
@@ -18,7 +19,8 @@ type Summary = { total: number; active: number; online: number; high: number; me
 const SIGNAL: Record<string, string> = { phone_detected: "Phone", multiple_faces: "Another person", second_screen: "Second display", monitoring_silent: "Monitoring silent",
   virtual_camera: "Virtual camera", multiple_tabs: "Second tab", camera_off: "Camera off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   face_missing: "No face", large_paste: "Large paste", large_edit: "Large edit", prompt_not_typed: "Prompt not typed", devtools_suspected: "Developer tools",
-  mic_off: "Microphone off", looking_away: "Looking away", looking_down: "Looking down", voice_detected: "Talking", background_noise: "Background noise", monitoring_degraded: "Checks not running", focus_lost: "Lost focus", identity_mismatch: "Face does not match" };
+  mic_off: "Microphone off", looking_away: "Looking away", looking_down: "Looking down", voice_detected: "Talking", background_noise: "Background noise", monitoring_degraded: "Checks not running", focus_lost: "Lost focus", identity_mismatch: "Face does not match",
+  screen_share_stopped: "Stopped screen sharing", stopped_by_proctor: "Stopped by proctor", live_evidence: "Live check evidence" };
 const RISK_TONE = { high: "red", medium: "amber", low: "slate" } as const;
 const ago = (iso: string | null) => { if (!iso) return "never"; const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
 
@@ -44,7 +46,10 @@ function useWall(aid: string) {
       setSummary(d.summary);
       if (d.alerts?.length) {
         setAlerts((a) => [...d.alerts, ...a].slice(0, 50));
-        d.alerts.forEach((al: any) => toast(`${SIGNAL[al.type] || al.type}: high-severity signal`, "warn", 6000));
+        d.alerts.forEach((al: any) => {
+          toast(`${SIGNAL[al.type] || al.type}: high-severity signal`, "warn", 6000);
+          try { if ("Notification" in window && Notification.permission === "granted") new Notification("HexaIQ: high-severity signal", { body: SIGNAL[al.type] || al.type, tag: `${al.session_id}:${al.type}` }); } catch { /* not supported */ }
+        });
       }
     });
     es.onerror = () => {
@@ -62,7 +67,7 @@ function useWall(aid: string) {
   return { list, summary, mode, alerts, patch: (sid: string, p: Partial<Tile>) => setTiles((m) => { const n = new Map(m); const t = n.get(sid); if (t) n.set(sid, { ...t, ...p }); return n; }) };
 }
 
-function ReviewDialog({ tile, onClose, onDone }: { tile: Tile | null; onClose: () => void; onDone: (review: string | null) => void }) {
+function ReviewDialog({ tile, live, onClose, onDone, onJoin }: { tile: Tile | null; live: boolean; onClose: () => void; onDone: (review: string | null) => void; onJoin: (t: Tile) => void }) {
   const [note, setNote] = useState(""); const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => setNote(""), [tile?.session_id]);
   if (!tile) return null;
@@ -76,6 +81,9 @@ function ReviewDialog({ tile, onClose, onDone }: { tile: Tile | null; onClose: (
       <div className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2"><Badge tone={RISK_TONE[tile.risk_level]}>{tile.risk_level} risk · {tile.risk_score}</Badge><Badge tone="red">{tile.high} high</Badge><Badge tone="amber">{tile.medium} medium</Badge><Badge tone="slate">{tile.low} low</Badge></div>
         <p className="text-slate-300">Last signal: {tile.last_signal ? `${SIGNAL[tile.last_signal] || tile.last_signal}, ${ago(tile.last_signal_at)}` : "none"}. Page last reported {ago(tile.last_seen)}.</p>
+        {live && tile.status === "ACTIVE" && <div className="rounded-lg border border-violet-400/30 bg-violet-500/10 p-3">
+          <p className="text-violet-100">Join a live check to see the candidate&apos;s camera and screen, talk to them, ask them to show the room, save stills and, with evidence, stop the attempt with a note.</p>
+          <Button variant="primary" className="mt-2" onClick={() => onJoin(tile)}><Video className="h-4 w-4" />Join live check</Button></div>}
         <Link href={`/review/session/${tile.session_id}`} target="_blank" className="inline-flex items-center gap-1 text-teal-200 underline">Open evidence (stills and timeline)<ExternalLink className="h-3.5 w-3.5" aria-hidden /></Link>
         <label className="block"><span className="mb-1 block text-slate-400">Note for the record (optional)</span>
           <textarea className={inputCls} rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you saw and why" /></label>
@@ -94,7 +102,15 @@ export default function LiveWall() {
   const as = useQuery({ queryKey: ["assessments"], queryFn: () => api<any[]>("/assessments") });
   const list = (as.data || []).filter((a) => !a.is_synthetic && !a.archived);
   const [aid, setAid] = useState("");
-  useEffect(() => { if (!aid && list.length) setAid((list.find((a) => a.proctoring?.enabled) || list[0]).id); }, [list.length]); // eslint-disable-line
+  useEffect(() => {
+    if (aid || !list.length) return;
+    const want = new URLSearchParams(window.location.search).get("assessment");   // from an alert email or the bell
+    setAid((list.find((a) => a.id === want) || list.find((a) => a.proctoring?.enabled) || list[0]).id);
+  }, [list.length]); // eslint-disable-line
+  const current = list.find((a) => a.id === aid);
+  const [calling, setCalling] = useState<Tile | null>(null);
+  const [notify, setNotify] = useState<string>("default");
+  useEffect(() => { try { setNotify("Notification" in window ? Notification.permission : "unsupported"); } catch { setNotify("unsupported"); } }, []);
   const wall = useWall(aid);
   const [filter, setFilter] = useState<"all" | "attention" | "offline">("attention");
   const [open, setOpen] = useState<Tile | null>(null);
@@ -110,6 +126,7 @@ export default function LiveWall() {
               <select className={inputCls} value={aid} onChange={(e) => setAid(e.target.value)}>{list.map((a) => <option key={a.id} value={a.id}>{a.title} · {a.sessions} candidate(s){a.proctoring?.enabled ? "" : " · not proctored"}</option>)}</select></label>
             <span className={clsx("inline-flex items-center gap-1.5 text-xs", wall.mode === "live" ? "text-lime" : "text-slate-400")} role="status">
               <Circle className={clsx("h-2.5 w-2.5", wall.mode === "live" ? "fill-current" : "")} aria-hidden />{wall.mode === "live" ? "Live" : wall.mode === "polling" ? "Updating every 5 s" : "Connecting…"}</span>
+            {notify === "default" && <button className="inline-flex items-center gap-1 text-xs text-teal-200 underline" onClick={async () => setNotify(await Notification.requestPermission())}><Bell className="h-3.5 w-3.5" aria-hidden />Turn on desktop alerts</button>}
           </div>
           {s && <div className="grid grid-cols-2 gap-3 md:grid-cols-5">{[["In this assessment", s.total], ["Working now", s.active], ["Page reporting", s.online], ["High risk", s.high], ["High, not reviewed", s.unreviewed_high]].map(([k, v]) => (
             <Card key={k as string} className="p-3"><div className="text-xs text-slate-400">{k}</div><div className={clsx("font-display text-2xl tabular-nums", k === "High, not reviewed" && Number(v) > 0 ? "text-red-300" : "text-slate-50")}>{v}</div></Card>))}</div>}
@@ -130,9 +147,11 @@ export default function LiveWall() {
                     {t.review && <Badge tone={t.review === "escalated" ? "red" : "slate"}>{t.review}</Badge>}</div>
                   <div className="mt-1.5 truncate text-xs text-slate-400">{t.last_signal ? <><AlertTriangle className="mr-1 inline h-3 w-3" aria-hidden />{SIGNAL[t.last_signal] || t.last_signal} · {ago(t.last_signal_at)}</> : t.status === "ACTIVE" ? "Working, no signals" : t.status.toLowerCase().replace("_", " ")}</div>
                 </button></li>))}</ul>)}
-          <p className="text-xs text-slate-500">Counts are high / medium / low signals. Signals are evidence for a person to review; nothing here changes a score.</p>
+          <p className="text-xs text-slate-500">Counts are high / medium / low signals. Signals are evidence for a person to review; nothing here changes a score. When an attempt turns high risk, the person who created the assessment also gets an alert (the bell at the top, and an email).</p>
         </div>)}
-      <ReviewDialog tile={open} onClose={() => setOpen(null)} onDone={(review) => { if (open) wall.patch(open.session_id, { review }); qc.invalidateQueries({ queryKey: ["assessment"] }); }} />
+      <ReviewDialog tile={open} live={!!(current?.proctoring?.enabled && current?.proctoring?.webcam)} onClose={() => setOpen(null)} onJoin={(t) => { setOpen(null); setCalling(t); }}
+        onDone={(review) => { if (open) wall.patch(open.session_id, { review }); qc.invalidateQueries({ queryKey: ["assessment"] }); }} />
+      {calling && <ProctorLiveCall sid={calling.session_id} candidate={calling.candidate} onClose={() => setCalling(null)} onStopped={() => wall.patch(calling.session_id, { status: "SUBMITTED" })} />}
     </Shell>
   );
 }

@@ -76,3 +76,14 @@ export function objectSummary(obj: ObjectDetectorResult | null) {
   const other = dets.find((d) => (name(d) === "laptop" || name(d) === "book") && score(d) > 0.5);
   return { phone, otherDevice: other ? name(other) || null : null, people };
 }
+
+
+/** MediaPipe's loader script ends with a UMD block that calls the page's AMD `define` when one exists. The code
+    editor (Monaco) installs one, which turns that call into an error. Hiding only the `amd` marker while the models
+    load makes the script use its plain global instead; Monaco's own modules never check the marker. */
+export async function withoutAmd<T>(fn: () => Promise<T>): Promise<T> {
+  const d = typeof window !== "undefined" ? (window as any).define : undefined;
+  const amd = d?.amd;
+  if (amd) d.amd = undefined;
+  try { return await fn(); } finally { if (amd) d.amd = amd; }
+}

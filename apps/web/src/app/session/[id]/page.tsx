@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
+import { CandidateLiveCall, ScreenShareGate, useScreenShare } from "@/components/live-call-candidate";
 import { devtoolsSuspected, enterFullscreen, keyCounter, lockEscape, screensExtended, virtualCamera, watchScreens, watchTabs } from "@/lib/guard";
 import { LANGS } from "@/lib/langs";
 import { PROCTOR_AUDIO } from "@/lib/vision";
@@ -18,7 +19,7 @@ import { Alert, Badge, Button, Dialog, Field, inputCls, Markdown, ModeBadge, Spi
 
 const EVENT_TYPES = ["code.saved", "ai.started", "ai.delta", "ai.completed", "ai.failed", "ai.rejected", "budget.updated", "budget.warning", "budget.exception",
   "run.queued", "run.completed", "build.passed", "stage.transitioning", "stage.changed", "deadline.expired", "session.submitted", "session.interrupted",
-  "session.resumed", "score.ready", "review.updated", "prompt.draft_saved", "session.started"];
+  "session.resumed", "score.ready", "review.updated", "prompt.draft_saved", "session.started", "live.requested", "attempt.stopped"];
 const OUTCOME_TONE: Record<string, string> = { PASS: "teal", FAIL: "red", RUNTIME_ERROR: "red", TIMEOUT: "amber", OUTPUT_LIMIT: "amber", INVALID_OUTPUT: "red" };
 const TREE: { folder?: string; files?: string[]; file?: string }[] = [{ folder: "src", files: ["src/solution.py"] }, { folder: "tests", files: ["tests/public_tests.json"] }, { file: "README.md" }, { file: "assessment.json" }];
 // Module-level component: stable identity, so the explorer never remounts while typing.
@@ -113,6 +114,8 @@ function WorkspaceView() {
   const keys = useRef(keyCounter());
   const lastSent = useRef("");
   const camLive = useRef<boolean | null>(null);
+  const [camStream, setCamStream] = useState<MediaStream | null>(null);   // shared with a proctor's live check
+  const [liveNudge, setLiveNudge] = useState(0);
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
   const chatEnd = useRef<HTMLDivElement>(null);
@@ -197,6 +200,8 @@ function WorkspaceView() {
     seq.current = e.seq;
     const inv = (...keys: string[]) => keys.forEach((k) => qc.invalidateQueries({ queryKey: [k, id] }));
     switch (e.type) {
+      case "live.requested": setLiveNudge((n) => n + 1); break;
+      case "attempt.stopped": inv("session"); break;
       case "ai.delta": setStream((p) => ({ id: e.payload.request_id, text: (p && p.id === e.payload.request_id ? p.text : "") + e.payload.text })); break;
       case "ai.completed": {
         setStream(null); forceLoad.current = true; inv("messages", "session", "snapshots");
@@ -312,6 +317,7 @@ function WorkspaceView() {
     navigator.mediaDevices.getUserMedia({ video: cam, audio: !!proctor.microphone ? PROCTOR_AUDIO : false }).then((st) => {
       if (stopped) { st.getTracks().forEach((t) => t.stop()); return; }
       stream = st;
+      setCamStream(st);
       if (camRef.current && cam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
       if (cam) { camLive.current = true; const vc = virtualCamera(st); if (vc) report("virtual_camera", { label: vc }); }
       st.getTracks().forEach((t) => { t.onended = () => { if (t.kind === "video") camLive.current = false; if (!stopped) report(t.kind === "video" ? "camera_off" : "mic_off"); }; });
@@ -319,8 +325,11 @@ function WorkspaceView() {
         report: (type, meta) => report(type, meta), onStatus: setMonitorStatus });
     }).catch(() => { if (proctor.webcam || proctor.identity) report("camera_off"); if (proctor.microphone) report("mic_off"); });
     let stopMonitor: (() => void) | null = null;
-    return () => { stopped = true; stopMonitor?.(); stream?.getTracks().forEach((t) => t.stop()); };
+    return () => { stopped = true; stopMonitor?.(); stream?.getTracks().forEach((t) => t.stop()); setCamStream(null); };
   }, [active, proctor?.enabled, proctor?.webcam, proctor?.microphone, report]);
+  const screenShare = useScreenShare(!!(proctor?.enabled && proctor?.screen_share), active, report);
+  const sharedOnce = useRef(false);
+  if (screenShare.stream) sharedOnce.current = true;
 
   // ---- AI request preview (free, deterministic)
   useEffect(() => {
@@ -804,6 +813,8 @@ function WorkspaceView() {
           </div>
         </motion.div>)}
       </AnimatePresence>
+      {screenShare.needed && <ScreenShareGate share={screenShare.share} error={screenShare.error} first={!sharedOnce.current} />}
+      <CandidateLiveCall sid={id} enabled={active && !!proctor?.enabled && !!proctor?.webcam} camera={camStream} screen={screenShare.stream} nudge={liveNudge} />
     </main>
   );
 }

@@ -4,7 +4,7 @@
    visible, as UIDAI requires for a stored copy), find the face on the card and decode the Aadhaar Secure QR if readable.
    Only the masked JPEG, the name line, the last 4 characters, the card-photo descriptor and the QR digits are sent. */
 import type { FaceLandmarker as FL } from "@mediapipe/tasks-vision";
-import { FACE_OPTIONS, type Box } from "./vision-core";
+import { FACE_OPTIONS, withoutAmd, type Box } from "./vision-core";
 
 export type IdType = "AADHAAR" | "PAN" | "PASSPORT" | "DL" | "VOTER";
 export const ID_TYPES: { id: IdType; label: string; hint: string }[] = [
@@ -76,8 +76,8 @@ let faceImg: Promise<FL> | null = null;
 async function cardFace(canvas: HTMLCanvasElement): Promise<Box | null> {
   faceImg = faceImg || (async () => {
     const { FilesetResolver, FaceLandmarker } = await import("@mediapipe/tasks-vision");
-    const files = await FilesetResolver.forVisionTasks("/vision");
-    return FaceLandmarker.createFromOptions(files, { ...FACE_OPTIONS, runningMode: "IMAGE", outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false, minFaceDetectionConfidence: 0.4 });
+    return withoutAmd(async () => FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks("/vision"),
+      { ...FACE_OPTIONS, runningMode: "IMAGE", outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false, minFaceDetectionConfidence: 0.4 }));
   })();
   const fl = await faceImg;
   const r = fl.detect(canvas);

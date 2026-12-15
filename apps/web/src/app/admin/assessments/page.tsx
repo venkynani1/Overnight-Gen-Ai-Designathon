@@ -10,7 +10,7 @@ import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner } from "@/components/ui";
 
 const PROMPT_PRESETS = [40, 45, 50];
-const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, seb: false, id_check: false, max_warnings: 3, policy: "flag" };
+const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, seb: false, id_check: false, screen_share: false, max_warnings: 3, policy: "flag" };
 const W0 = { PROMPT_QUALITY: 40, PROMPT_IMPROVEMENT: 10, TEST_CASES: 30, DEBUG_TEST_CASES: 20 };
 const PARTS: [keyof typeof W0, string, string][] = [["PROMPT_QUALITY", "Prompt quality", "How clearly the task, rules and edge cases reach the AI (four equal dimensions)"],
   ["PROMPT_IMPROVEMENT", "Prompt improvement", "Using test failures to ask better (3 · 3 · 2 · 2 split)"], ["TEST_CASES", "Build tests", "Share of official BUILD tests passed, public and hidden"],
@@ -248,6 +248,7 @@ export default function Assessments() {
                 <Toggle disabled={!f.proctor.enabled} label="Require full screen" checked={f.proctor.fullscreen} onChange={(v) => set({ proctor: { ...f.proctor, fullscreen: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Camera on (not recorded)" checked={f.proctor.webcam} onChange={(v) => set({ proctor: { ...f.proctor, webcam: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Microphone on (not recorded)" checked={f.proctor.microphone} onChange={(v) => set({ proctor: { ...f.proctor, microphone: v } })} />
+                <Toggle disabled={!f.proctor.enabled || !f.proctor.webcam} label="Share entire screen (for live checks)" checked={!!f.proctor.screen_share} onChange={(v) => set({ proctor: { ...f.proctor, screen_share: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Identity photo and face matching" checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v, id_check: v ? f.proctor.id_check : false } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Government ID check (Aadhaar, PAN, passport, licence or voter ID)" checked={!!f.proctor.id_check} onChange={(v) => set({ proctor: { ...f.proctor, id_check: v, identity: v ? true : f.proctor.identity, webcam: v ? true : f.proctor.webcam } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Require Safe Exam Browser (locked-down kiosk)" checked={!!f.proctor.seb} onChange={(v) => set({ proctor: { ...f.proctor, seb: v } })} />

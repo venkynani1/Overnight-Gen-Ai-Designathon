@@ -581,7 +581,9 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
                 f"DELETE FROM score_criteria WHERE scorecard_id IN (SELECT id FROM scorecards WHERE session_id IN {S})",
                 f"DELETE FROM review_actions WHERE session_id IN {S}",
                 f"DELETE FROM signal_labels WHERE session_id IN {S}", f"DELETE FROM blind_grades WHERE session_id IN {S}",
-                f"DELETE FROM integrity_reviews WHERE session_id IN {S}"] + [
+                f"DELETE FROM integrity_reviews WHERE session_id IN {S}",
+                f"DELETE FROM live_signals WHERE call_id IN (SELECT id FROM live_calls WHERE session_id IN {S})",
+                f"DELETE FROM live_calls WHERE session_id IN {S}", f"DELETE FROM alerts WHERE session_id IN {S}"] + [
                 f"DELETE FROM {t} WHERE session_id IN {S}" for t in ("scorecards", "token_ledger", "model_requests", "execution_runs", "mutation_events",
                                                                        "integrity_events", "session_events", "prompt_messages", "code_snapshots",
                                                                        "context_snapshots", "join_tokens", "invitations", "proctor_snapshots", "share_links")] + [

@@ -790,3 +790,43 @@ class Lead(Base):
     notes: Mapped[list] = mapped_column(J, default=list)
     created_at: Mapped[datetime] = ts(default=now)
     updated_at: Mapped[datetime] = ts(default=now)
+
+
+class LiveCall(Base):
+    """A live check: the proctor joins the candidate's camera, microphone and screen (peer-to-peer WebRTC)."""
+    __tablename__ = "live_calls"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    admin_id: Mapped[str] = fk("users.id")
+    status: Mapped[str] = mapped_column(String(12), default="REQUESTED")   # REQUESTED | ACTIVE | ENDED
+    signal_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = ts(default=now)
+    ended_at: Mapped[datetime | None] = ts(nullable=True)
+
+
+class LiveSignal(Base):
+    """Connection set-up messages (offer, answer, network candidates) and short proctor messages, in order."""
+    __tablename__ = "live_signals"
+    id: Mapped[str] = pk()
+    call_id: Mapped[str] = fk("live_calls.id", index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    sender: Mapped[str] = mapped_column(String(10))      # admin | candidate
+    kind: Mapped[str] = mapped_column(String(12))
+    payload: Mapped[dict] = mapped_column(J, default=dict)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class Alert(Base):
+    """An in-app notice for one staff member (for example: a candidate's risk turned high)."""
+    __tablename__ = "alerts"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id")
+    user_id: Mapped[str] = fk("users.id", index=True)
+    session_id: Mapped[str | None] = fk("sessions.id", nullable=True)
+    assessment_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    read_at: Mapped[datetime | None] = ts(nullable=True)
+    created_at: Mapped[datetime] = ts(default=now)

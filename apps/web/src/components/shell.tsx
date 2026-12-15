@@ -10,6 +10,7 @@ import { api, ApiError, loadMe } from "@/lib/api";
 import { clearAllDrafts } from "@/lib/draft";
 import { LegalLinks } from "@/components/legal/legal-page";
 import { Logo } from "./brand";
+import { AlertsBell } from "./alerts-bell";
 import { Badge, Spinner } from "./ui";
 
 export function useMe(roles?: string[]) {
@@ -129,7 +130,7 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
                 {u.role === "SUPER_ADMIN" && <div className="mb-1 hidden text-xs font-medium text-lime lg:block">Super admin</div>}
                 <h1 className="font-[family-name:var(--font-display)] text-[26px] font-semibold leading-tight tracking-[-0.02em] text-white sm:text-[30px]">{title}</h1>
               </div>
-              <div className="flex flex-wrap gap-2">{actions}</div>
+              <div className="flex flex-wrap items-center gap-2">{actions}{(u.role === "ADMIN" || u.role === "EVALUATOR") && <AlertsBell />}</div>
             </div>
             {children}
           </motion.div>

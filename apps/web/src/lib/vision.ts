@@ -2,7 +2,7 @@
 /* In-browser proctoring vision. Models are served from this site (/vision) so an exam never depends on a third-party CDN.
    Nothing here uploads video: callers decide when a single still frame is sent as evidence. */
 import type { FaceLandmarker as FL, ObjectDetector as OD } from "@mediapipe/tasks-vision";
-import { FACE_OPTIONS, OBJECT_OPTIONS, faceSummary, luminance, objectSummary, type Box, type Frame } from "./vision-core";
+import { FACE_OPTIONS, OBJECT_OPTIONS, faceSummary, luminance, objectSummary, withoutAmd, type Box, type Frame } from "./vision-core";
 
 let loading: Promise<{ face: FL; objects: OD }> | null = null;
 
@@ -12,10 +12,12 @@ export function loadVision() {
   if (!loading) {
     loading = (async () => {
       const { FilesetResolver, FaceLandmarker, ObjectDetector } = await import("@mediapipe/tasks-vision");
-      const files = await FilesetResolver.forVisionTasks("/vision");
-      const face = await FaceLandmarker.createFromOptions(files, FACE_OPTIONS);
-      const objects = await ObjectDetector.createFromOptions(files, OBJECT_OPTIONS);
-      return { face, objects };
+      return withoutAmd(async () => {
+        const files = await FilesetResolver.forVisionTasks("/vision");
+        const face = await FaceLandmarker.createFromOptions(files, FACE_OPTIONS);
+        const objects = await ObjectDetector.createFromOptions(files, OBJECT_OPTIONS);
+        return { face, objects };
+      });
     })();
     loading.catch(() => { loading = null; });
   }
