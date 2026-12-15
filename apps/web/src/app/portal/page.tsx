@@ -67,7 +67,7 @@ export default function Portal() {
           <div className="mt-4 overflow-x-auto rounded-lg border border-[#dde3ec] bg-white">
             <table className="w-full text-sm"><thead><tr className="border-b border-[#dde3ec] bg-[#f8fafc] text-left text-xs text-[#5b6577]">
               <th className="p-3">Received</th><th>What</th><th>Candidate</th><th>Assessment</th><th>Score</th><th>Status / decision</th><th>Signature</th><th className="p-3" /></tr></thead>
-              <tbody>{data.events.length === 0 ? <tr><td colSpan={8} className="p-6 text-center text-[#5b6577]">Nothing has arrived yet. In HexaIQ, press “Send test event” on the Integrations page, or wait for an attempt to be scored.</td></tr> :
+              <tbody>{data.events.length === 0 ? <tr><td colSpan={8} className="p-6 text-center text-[#5b6577]">Nothing has arrived yet. In HexaIQ, press “Send a test event” on the Integrations page, or wait for an attempt to be scored.</td></tr> :
                 data.events.map((e) => { const b = e.body?.data ?? e.body; return [
                   <tr key={e.id} className="border-b border-[#eef1f6] align-top">
                     <td className="p-3 text-xs text-[#5b6577]">{new Date(e.received_at).toLocaleString()}</td>

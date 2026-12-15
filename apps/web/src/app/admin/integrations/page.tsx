@@ -120,7 +120,7 @@ function DemoPortal({ onChange }: { onChange: () => void }) {
       {made && <div className="mt-3 rounded-lg border border-teal-500/40 bg-teal-500/10 p-3">
         <div className="font-medium text-slate-50">Portal sign-in (shown once)</div>
         <div className="mt-1 font-mono text-xs text-slate-200">Address: {made.url}<br />Username: {made.username}<br />Password: {made.password}</div>
-        <p className="mt-1.5 text-xs text-slate-400">Results are sent to {made.receives_at}. Press “Send test event” on the webhook card below to see one arrive.</p></div>}
+        <p className="mt-1.5 text-xs text-slate-400">Results are sent to {made.receives_at}. Press “Send a test event” on the webhook card below to see one arrive.</p></div>}
       {err && <Alert tone="error" className="mt-2">{err}</Alert>}
       <Button className="mt-3" busy={busy} onClick={create}>{p ? "Create a new portal (new sign-in, events cleared)" : "Create demo portal"}</Button>
     </Card>

@@ -365,8 +365,9 @@ function WorkspaceView() {
   };
   // Multi-problem: one problem at a time. Submitting (or finishing) this one opens the next on the same clock.
   const nextProblem = async (body: any) => {
-    const r = await api(`/sessions/${id}/submit`, { body });
     const idx = s?.group?.problem_index ?? 0, count = s?.group?.problem_count ?? 1;
+    setMoving({ done: idx + 1, next: idx + 1 < count ? idx + 2 : null, count });   // shown at once: scoring the problem takes a few seconds
+    const r = await api(`/sessions/${id}/submit`, { body });
     setMoving({ done: idx + 1, next: r.next ? idx + 2 : null, count });
     await new Promise((ok) => setTimeout(ok, 1400));   // a short, readable hand-over between problems
     router.replace(r.next ? `/session/${r.next}` : `/session/${s?.group?.problems[0].id || id}/result`);

@@ -148,6 +148,7 @@ def test_gmail_smtp_delivery_path(admin, monkeypatch):
         def __init__(self, host, port, timeout=None): calls["server"] = (host, port)
         def __enter__(self): return self
         def __exit__(self, *a): return False
+        def ehlo(self): calls["ehlo"] = calls.get("ehlo", 0) + 1
         def starttls(self): calls["tls"] = True
         def login(self, u, p): calls["login"] = (u, p)
         def send_message(self, msg):
@@ -163,6 +164,14 @@ def test_gmail_smtp_delivery_path(admin, monkeypatch):
 
     class BadLogin(FakeSMTP):
         def login(self, u, p): raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+    class Closed(FakeSMTP):   # Gmail blocking a cloud server: the connection is closed while sending
+        def send_message(self, msg): raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+    monkeypatch.setattr(smtplib, "SMTP", Closed)
+    r = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "smtp0@test.invalid", "name": "Smtp Zero"}], send_email=True)).json()
+    s0 = r["sessions"][0]
+    assert s0["email_status"] == "FAILED" and "during send" in s0["email_error"] and "office365" in s0["email_error"], s0
 
     monkeypatch.setattr(smtplib, "SMTP", BadLogin)
     r2 = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "smtp2@test.invalid"}], send_email=True)).json()

@@ -270,7 +270,12 @@ def test_first_pass_success_earns_improvement_through_the_unsent_build_note(admi
     assert cand.post(f"/api/sessions/{sid}/drafts", {"text": note}).status_code == 200
     assert run(cand, sid, "CHECK")["all_passed"]          # first attempt correct: no forced failure, no extra prompt
     st = cand.post(f"/api/sessions/{sid}/debug/start").json()
-    cand.put(f"/api/sessions/{sid}/code", {"content": st["code"].replace(">= cutoff", "> cutoff"), "expected_revision": st["code_revision"]})
+    from forgeiq import models as _m
+    from forgeiq.db import session_scope as _scope
+    with _scope() as db:   # the debug round plants several bugs: repair them all (back to the accepted code)
+        s_ = db.get(_m.Session, sid)
+        accepted = db.get(_m.CodeSnapshot, s_.build_frozen_snapshot_id).content
+    cand.put(f"/api/sessions/{sid}/code", {"content": accepted, "expected_revision": st["code_revision"]})
     cand.post(f"/api/sessions/{sid}/submit", {})
     ev = evaluator.get(f"/api/review/sessions/{sid}").json()
     assert ev["session"]["prompts"]["used"] == 1
