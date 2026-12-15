@@ -183,10 +183,32 @@ function Audio({ stream, onDone }: { stream: MediaStream; onDone: () => void }) 
     return () => { cancelAnimationFrame(raf); m.close(); };
   }, [rec, stream]);
   const micOk = spoken > 1200;
-  const beep = () => {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 660; g.gain.value = 0.15; o.connect(g); g.connect(ctx.destination);
-    o.start(); setTimeout(() => { o.stop(); ctx.close(); }, 700); setPlayed(true);
+  const [playing, setPlaying] = useState(false);
+  // A clear 3-note chime (about 1.6 s) and then a spoken sentence. The old 0.7 s beep at low volume was easy to miss,
+  // and Bluetooth headsets often swallow the first half second. The audio engine is resumed explicitly because a
+  // browser may create it paused.
+  const beep = async () => {
+    setPlaying(true); setPlayed(true);
+    try {
+      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      if (ctx.state !== "running") await ctx.resume();
+      const t0 = ctx.currentTime + 0.35;                 // a short lead-in so wireless headsets wake up first
+      [523.25, 659.25, 783.99].forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(), at = t0 + i * 0.45;
+        o.type = "triangle"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.6, at + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+        o.connect(g); g.connect(ctx.destination); o.start(at); o.stop(at + 0.45);
+      });
+      setTimeout(() => ctx.close(), 2200);
+    } catch { /* no Web Audio: the spoken check below still plays */ }
+    setTimeout(() => {
+      try {
+        const u = new SpeechSynthesisUtterance("Sound check. If you can hear this, press I heard it.");
+        u.rate = 1; u.volume = 1; u.onend = () => setPlaying(false); u.onerror = () => setPlaying(false);
+        window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+        setTimeout(() => setPlaying(false), 6000);
+      } catch { setPlaying(false); }
+    }, 1900);
   };
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -203,10 +225,10 @@ function Audio({ stream, onDone }: { stream: MediaStream; onDone: () => void }) 
       </div>
       <div className="rounded-lg bg-slate-950 p-4 text-center">
         <h3 className="mb-2 text-sm font-semibold text-slate-50">Speaker</h3>
-        <p className="mb-3 text-sm text-slate-400">Play a short tone and confirm you heard it.</p>
-        <Button size="sm" onClick={beep}><Volume2 className="h-4 w-4" aria-hidden />Play test sound</Button>
+        <p className="mb-3 text-sm text-slate-400">Turn your volume up, play the test sound (a chime, then a voice) and confirm you heard it.</p>
+        <Button size="sm" onClick={beep} disabled={playing}><Volume2 className={playing ? "h-4 w-4 animate-pulse text-teal-300" : "h-4 w-4"} aria-hidden />{playing ? "Playing…" : played ? "Play again" : "Play test sound"}</Button>
         {played && <div className="mt-3 flex justify-center gap-2"><Button size="sm" variant={heard ? "primary" : "secondary"} onClick={() => setHeard(true)}>I heard it</Button><Button size="sm" onClick={() => { setHeard(false); }}>I didn&apos;t hear it</Button></div>}
-        {heard === false && <p className="mt-2 text-xs text-red-300">Check your volume and output device, then play it again.</p>}
+        {heard === false && <p className="mt-2 text-xs text-red-300">Check that the volume is up and not muted, and that the right output is selected (laptop speakers or your headset: click the speaker icon in the taskbar). Then play it again.</p>}
       </div>
       <div className="md:col-span-2 flex justify-end"><Button variant="primary" disabled={!micOk || !heard} reason={!micOk ? "Read the numbers out loud first" : "Confirm you heard the test sound"} onClick={onDone}>Continue</Button></div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 import { inr } from "@/lib/api";
-import { Card, Field, inputCls } from "./ui";
+import { Card, Field, inputCls, NumInput } from "./ui";
 
 export type Plan = {
   model: "per_attempt" | "usage" | "hybrid" | "own_key"; licence_fee?: number; price_per_attempt: number; platform_fee_per_attempt: number; ai_markup_pct: number;
@@ -50,15 +50,15 @@ export function PlanEditor({ plan, onChange }: { plan: Plan; onChange: (p: Plan)
             <div className="font-semibold text-slate-50">{MODEL_LABEL[k]}</div><div className="mt-0.5 text-xs text-slate-400">{MODEL_HELP[k]}</div></button>))}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        {plan.model === "per_attempt" && <Field label="Price per attempt (₹)"><input className={inputCls} type="number" min={0} value={plan.price_per_attempt} onChange={(e) => set("price_per_attempt", num(e.target.value))} /></Field>}
-        {plan.model === "own_key" && <Field label="Monthly licence (₹)" hint="0 for none"><input className={inputCls} type="number" min={0} value={plan.licence_fee || 0} onChange={(e) => set("licence_fee", num(e.target.value))} /></Field>}
-        {(plan.model === "hybrid" || plan.model === "own_key") && <Field label="Platform fee per attempt (₹)"><input className={inputCls} type="number" min={0} value={plan.platform_fee_per_attempt} onChange={(e) => set("platform_fee_per_attempt", num(e.target.value))} /></Field>}
-        {(plan.model === "usage" || plan.model === "hybrid") && <Field label="Margin on AI cost (%)"><input className={inputCls} type="number" min={0} value={plan.ai_markup_pct} onChange={(e) => set("ai_markup_pct", num(e.target.value))} /></Field>}
-        <Field label="Free attempts per month"><input className={inputCls} type="number" min={0} value={plan.included_attempts} onChange={(e) => set("included_attempts", num(e.target.value))} /></Field>
-        <Field label="Monthly minimum (₹)" hint="0 for none"><input className={inputCls} type="number" min={0} value={plan.monthly_minimum} onChange={(e) => set("monthly_minimum", num(e.target.value))} /></Field>
-        <Field label="GST (%)"><input className={inputCls} type="number" min={0} max={50} value={plan.tax_pct} onChange={(e) => set("tax_pct", num(e.target.value))} /></Field>
-        <Field label="Monthly attempt cap" hint="Blank for no cap"><input className={inputCls} type="number" min={1} value={plan.attempt_cap ?? ""} onChange={(e) => set("attempt_cap", e.target.value === "" ? null : num(e.target.value))} /></Field>
-        <Field label="Payment terms (days)"><input className={inputCls} type="number" min={0} value={plan.payment_terms_days} onChange={(e) => set("payment_terms_days", num(e.target.value))} /></Field>
+        {plan.model === "per_attempt" && <Field label="Price per attempt (₹)"><NumInput className={inputCls} type="number" min={0} value={plan.price_per_attempt} onChange={(e) => set("price_per_attempt", num(e.target.value))} /></Field>}
+        {plan.model === "own_key" && <Field label="Monthly licence (₹)" hint="0 for none"><NumInput className={inputCls} type="number" min={0} value={plan.licence_fee || 0} onChange={(e) => set("licence_fee", num(e.target.value))} /></Field>}
+        {(plan.model === "hybrid" || plan.model === "own_key") && <Field label="Platform fee per attempt (₹)"><NumInput className={inputCls} type="number" min={0} value={plan.platform_fee_per_attempt} onChange={(e) => set("platform_fee_per_attempt", num(e.target.value))} /></Field>}
+        {(plan.model === "usage" || plan.model === "hybrid") && <Field label="Margin on AI cost (%)"><NumInput className={inputCls} type="number" min={0} value={plan.ai_markup_pct} onChange={(e) => set("ai_markup_pct", num(e.target.value))} /></Field>}
+        <Field label="Free attempts per month"><NumInput className={inputCls} type="number" min={0} value={plan.included_attempts} onChange={(e) => set("included_attempts", num(e.target.value))} /></Field>
+        <Field label="Monthly minimum (₹)" hint="0 for none"><NumInput className={inputCls} type="number" min={0} value={plan.monthly_minimum} onChange={(e) => set("monthly_minimum", num(e.target.value))} /></Field>
+        <Field label="GST (%)"><NumInput className={inputCls} type="number" min={0} max={50} value={plan.tax_pct} onChange={(e) => set("tax_pct", num(e.target.value))} /></Field>
+        <Field label="Monthly attempt cap" hint="Blank for no cap"><NumInput allowEmpty className={inputCls} type="number" min={1} value={plan.attempt_cap ?? ""} onChange={(e) => set("attempt_cap", e.target.value === "" ? null : num(e.target.value))} /></Field>
+        <Field label="Payment terms (days)"><NumInput className={inputCls} type="number" min={0} value={plan.payment_terms_days} onChange={(e) => set("payment_terms_days", num(e.target.value))} /></Field>
       </div>
       <PlanPreview plan={plan} />
     </div>

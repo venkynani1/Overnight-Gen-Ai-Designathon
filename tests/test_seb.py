@@ -66,3 +66,32 @@ def test_seb_assessment_rejects_ordinary_browsers(admin):
     pasted.c.cookies, pasted.csrf = plain.c.cookies, plain.csrf
     assert pasted.get(f"/api/sessions/{sid}/messages").status_code == 200
     assert plain.get(f"/api/sessions/{sid}/messages").status_code == 403
+
+
+def test_candidate_file_signs_in_inside_seb_and_its_key_is_accepted(admin):
+    """The invitation link works once (in the normal browser), so the candidate's file carries its own sign-in link:
+    SEB opens straight into the attempt's checks. The old "block *" rule is gone (it blocked SEB's blank first page)."""
+    import gzip
+    from urllib.parse import urlparse
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
+    r = admin.post("/api/assessments", {"title": "SEB launch", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
+                                        "warn_thresholds": [0.7, 0.9], "candidate_emails": ["seb-2@test.invalid"], "proctoring": PROCTOR})
+    tok = r.json()["sessions"][0]["join_token"]
+    plain = Api()
+    sid = plain.join(tok)
+    f = plain.c.get(f"/api/sessions/{sid}/seb-config")
+    raw = gzip.decompress(f.content)
+    conf = plistlib.loads(gzip.decompress(raw[4:]))
+    assert "/api/seb/start?t=" in conf["startURL"] and all(x["expression"] != "*" for x in conf["URLFilterRules"])
+    start = urlparse(conf["startURL"])
+    # SEB opens the start page with no cookies: it is signed in and sent to the checks
+    inside = SebApi(seb.config_key(conf))
+    go = inside.c.get(f"{start.path}?{start.query}", follow_redirects=False)
+    assert go.status_code == 302 and go.headers["location"].endswith(f"/session/{sid}/preflight"), go.headers
+    inside.csrf = inside.c.get("/api/auth/me").json()["csrf_token"]
+    view = inside.get(f"/api/sessions/{sid}").json()["proctoring"]
+    assert view["in_seb"] is True and view["fullscreen"] is False      # SEB is itself full screen, one display
+    assert inside.post(f"/api/sessions/{sid}/start", {"consent": True}).status_code == 200
+    # an unknown or expired link signs nobody in
+    bad = Api().c.get("/api/seb/start?t=nope", follow_redirects=False)
+    assert bad.status_code == 302 and "seb=expired" in bad.headers["location"]

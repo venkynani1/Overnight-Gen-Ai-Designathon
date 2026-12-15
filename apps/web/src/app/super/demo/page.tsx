@@ -5,7 +5,7 @@ import { Check, Copy, KeyRound } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { Shell } from "@/components/shell";
-import { Alert, Badge, Button, Card, Field, Spinner, inputCls, toast } from "@/components/ui";
+import { Alert, Badge, Button, Card, Field, Spinner, inputCls, toast, NumInput } from "@/components/ui";
 
 type Demo = { id: string; company: string; contact_name: string | null; contact_email: string | null; logins: string[]; expires_at: string | null;
   state: "ACTIVE" | "ENDED"; assessments: number; attempts: number; created_at: string | null };
@@ -65,7 +65,7 @@ export default function DemoAccess() {
               <Field label="Contact email (optional)"><input className={inputCls} type="email" value={f.contact_email} onChange={(e) => set({ contact_email: e.target.value })} /></Field>
             </div>
             <Field label="Login email (optional)" hint="Leave empty to use a generated demo address, so the contact's own email stays free for a real account later."><input className={inputCls} type="email" value={f.login_email} onChange={(e) => set({ login_email: e.target.value })} /></Field>
-            <Field label="Days the demo lasts"><input className={inputCls} type="number" min={1} max={60} value={f.days} onChange={(e) => set({ days: Math.max(1, Math.min(60, +e.target.value || 14)) })} /></Field>
+            <Field label="Days the demo lasts"><NumInput className={inputCls} type="number" min={1} max={60} value={f.days} onChange={(e) => set({ days: Math.max(1, Math.min(60, +e.target.value || 14)) })} /></Field>
             <label className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={f.send_email} disabled={!f.contact_email} onChange={(e) => set({ send_email: e.target.checked })} />Also email the login to the contact</label>
             {err && <Alert tone="error">{err}</Alert>}
             <Button variant="primary" busy={busy === "create"} disabled={f.company.trim().length < 2} reason="Enter the company name first" onClick={create}><KeyRound className="h-4 w-4" />Create demo access</Button>

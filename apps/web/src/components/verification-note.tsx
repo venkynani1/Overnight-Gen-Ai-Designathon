@@ -54,12 +54,12 @@ export function VerificationNote({ sessionId, saved, disabled, onPaste, variant 
   );
 
   return (
-    <div className={clsx("mb-2.5 rounded-xl border p-2.5", saved ? "border-slate-700 bg-slate-900" : "border-amber-300/40 bg-amber-300/[0.07]")}>
+    <div className={clsx("mb-2.5 rounded-xl border p-2.5 short:mb-1.5 short:py-1.5", saved ? "border-slate-700 bg-slate-900" : "border-amber-300/40 bg-amber-300/[0.07]")}>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
         {saved ? <Check className="h-4 w-4 shrink-0 text-lime" aria-hidden /> : <NotebookPen className="h-4 w-4 shrink-0 text-amber-200" aria-hidden />}
         <span className="min-w-0 flex-1">
           <span className={clsx("block text-[13px] font-medium", saved ? "text-slate-200" : "text-amber-100")}>{saved ? "Verification note saved" : "Verification note (up to 10 marks)"}</span>
-          <span className="block text-[11px] leading-snug text-slate-400">{saved ? "You can edit it until the BUILD passes." : "Not sent to the AI and uses no prompt. Needed for Prompt Improvement if your code passes first time."}</span>
+          <span className="block text-[11px] leading-snug text-slate-400 short:hidden">{saved ? "You can edit it until the BUILD passes." : "Not sent to the AI and uses no prompt. Needed for Prompt Improvement if your code passes first time."}</span>
         </span>
         <span className="shrink-0 text-[11px] text-slate-400">{open ? "Hide" : saved ? "Edit" : "Write"}</span>
       </button>

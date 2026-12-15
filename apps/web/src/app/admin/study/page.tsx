@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { Shell } from "@/components/shell";
-import { Alert, Badge, Button, Card, Spinner, Tabs, inputCls, toast } from "@/components/ui";
+import { Alert, Badge, Button, Card, Spinner, Tabs, inputCls, toast, NumInput } from "@/components/ui";
 
 const pct = (x: number | null | undefined) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)}%`);
 const num = (x: number | null | undefined) => (x === null || x === undefined ? "—" : x.toFixed(2));
@@ -84,7 +84,7 @@ function Agreement({ aid }: { aid: string }) {
             <ol className="max-h-64 space-y-2 overflow-auto rounded-lg bg-slate-950 p-3">{n.prompts.map((p: any, i: number) => <li key={i}><span className="text-xs text-slate-500">{p.stage} prompt {i + 1}</span><p className="whitespace-pre-wrap text-slate-200">{p.text}</p></li>)}</ol>
             {n.dimensions.map((d: any) => (
               <label key={d.dimension} className="flex items-center justify-between gap-3"><span>{d.dimension}</span>
-                <input type="number" min={0} max={d.max} step={0.5} className={inputCls + " w-24"} aria-label={`${d.dimension}, 0 to ${d.max}`} value={scores[d.dimension] ?? ""} onChange={(e) => setScores({ ...scores, [d.dimension]: e.target.value })} /></label>))}
+                <NumInput allowEmpty type="number" min={0} max={d.max} step={0.5} className={inputCls + " !w-24"} aria-label={`${d.dimension}, 0 to ${d.max}`} value={scores[d.dimension] ?? ""} onChange={(e) => setScores({ ...scores, [d.dimension]: e.target.value })} /></label>))}
             <Button variant="primary" busy={busy} disabled={n.dimensions.some((d: any) => scores[d.dimension] === undefined || scores[d.dimension] === "")} reason="Score every dimension" onClick={submit}>Save blind grade</Button>
           </div>)}
       </Card>

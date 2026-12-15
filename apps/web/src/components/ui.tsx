@@ -199,3 +199,34 @@ export function Stat({ label, value, sub, accent, className }: { label: string; 
 export function Stagger({ children, className }: { children: React.ReactNode; className?: string }) {
   return <motion.div variants={stagger} initial="hidden" animate="show" className={className}>{children}</motion.div>;
 }
+
+/** A number box that can be cleared while typing and never shows "010": the text is kept as typed, the parent only
+    receives clean numbers, and leaving the box puts back the parent's value (or the minimum when left empty).
+    Drop-in for <input type="number">: the same props, and onChange still reads e.target.value. */
+export function NumInput({ value, onChange, onBlur, allowEmpty, min, ...rest }: React.InputHTMLAttributes<HTMLInputElement> & { allowEmpty?: boolean }) {
+  const shown = value === undefined || value === null ? "" : String(value);
+  const [text, setText] = React.useState(shown);
+  const focused = useRef(false);
+  useEffect(() => { if (!focused.current) setText(shown); }, [shown]);
+  const send = (raw: string, e: React.ChangeEvent<HTMLInputElement> | React.FocusEvent<HTMLInputElement>) =>
+    onChange?.({ ...e, target: { ...e.target, value: raw }, currentTarget: { ...e.currentTarget, value: raw } } as React.ChangeEvent<HTMLInputElement>);
+  return (
+    <input {...rest} min={min} type="number" inputMode="decimal" value={text}
+      onFocus={(e) => { focused.current = true; rest.onFocus?.(e); }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        if (raw === "") { if (allowEmpty) send("", e); return; }
+        const n = Number(raw);
+        if (Number.isFinite(n)) send(String(n), e);     // "010" reaches the parent as "10"
+      }}
+      onBlur={(e) => {
+        focused.current = false;
+        if (text === "" && !allowEmpty) {               // left empty: fall back to the smallest allowed value
+          const fallback = min !== undefined ? String(min) : "0";
+          send(fallback, e); setText(fallback);
+        } else setText(text === "" ? "" : String(Number(text)) === "NaN" ? shown : String(Number(text)));
+        onBlur?.(e);
+      }} />
+  );
+}

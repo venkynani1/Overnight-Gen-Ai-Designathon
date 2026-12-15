@@ -91,7 +91,7 @@ function EmailTest() {
       <h2 className="font-semibold text-slate-50">Invitation emails</h2>
       <p className="mt-1 text-slate-400">Send one test message to check that candidates will receive their invitations.</p>
       <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <Field label="Send a test email to"><input type="email" required className={inputCls + " w-72"} value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@hexaware.com" /></Field>
+        <Field label="Send a test email to"><input type="email" required className={inputCls + " !w-72"} value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@hexaware.com" /></Field>
         <Button type="submit" busy={busy}>Send test email</Button>
       </form>
       {res && (res.sent

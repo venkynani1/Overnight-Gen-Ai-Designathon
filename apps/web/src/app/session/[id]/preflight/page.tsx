@@ -46,7 +46,8 @@ export default function Preflight() {
     const c = document.createElement("canvas"); c.width = 320; c.height = Math.round((320 * v.videoHeight) / v.videoWidth);
     c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height); setPhoto(c.toDataURL("image/jpeg", 0.7));
   };
-  const secureDisplay = !!(s?.proctoring?.enabled && s.proctoring.fullscreen);
+  const secureDisplay = !!(s?.proctoring?.enabled && s.proctoring.fullscreen && !s.proctoring.in_seb);   // SEB enforces one display itself
+  const sebOutside = !!(s?.proctoring?.enabled && s.proctoring.seb && !s.proctoring.in_seb);
   // eslint-disable-next-line react-hooks/rules-of-hooks
   useEffect(() => {
     if (!secureDisplay) return;
@@ -136,7 +137,18 @@ export default function Preflight() {
           <p className="mt-2">{s.policy.recorded} Kept for {s.policy.retention_days} days; visible to this organisation’s administrators and evaluators.</p>
         </details>
       </Card>
-      {s.proctoring?.enabled && (
+      {sebOutside && (
+        <Card className="mt-4 border-teal-500/40 bg-teal-500/10 px-5 py-4 text-sm text-slate-100">
+          <h2 className="font-semibold text-slate-50">This assessment opens in Safe Exam Browser</h2>
+          <p className="mt-1">Safe Exam Browser is a free app that locks your computer to the assessment. Everything else (your consent, the camera, microphone and ID checks) happens inside it, so there is nothing to do in this browser except open it.</p>
+          <ol className="mt-3 list-decimal space-y-2 pl-5">
+            <li><a className="font-medium text-teal-200 underline" href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noopener noreferrer">Install Safe Exam Browser</a> (Windows 10/11 or macOS). If your company laptop does not allow installing it, ask your IT team.</li>
+            <li><a className="font-medium text-teal-200 underline" href={`/api/sessions/${id}/seb-config`}>Download your assessment file</a> and open it. Safe Exam Browser starts and signs you in to this attempt by itself. The file is personal and works for 2 hours; download it again if it expires.</li>
+            <li>Inside Safe Exam Browser, read the rules, give consent and complete the checks, then start.</li>
+          </ol>
+        </Card>
+      )}
+      {s.proctoring?.enabled && !sebOutside && (
         <Card className="mt-4 border-sky-500/30 bg-sky-500/10 px-5 py-4 text-sm text-sky-100">
           <h2 className="font-semibold">Proctoring rules</h2><p className="mt-1">This assessment is monitored. Read what is checked, then give your consent.</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -182,12 +194,6 @@ export default function Preflight() {
       {secureDisplay && display === "extended" && <Alert tone="error" className="mt-4" title="Disconnect the second display">More than one display is connected. Unplug the extra monitor or projector (mirroring counts as one display), then wait a moment; this message clears by itself.</Alert>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
       <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them. <span className="font-normal text-slate-400">How your prompts, code{s.proctoring?.enabled ? ", camera stills" : ""} and results are used is explained in the <a className="underline underline-offset-2" href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></span></label>
-      {p?.enabled && p.seb && !p.in_seb && (
-        <Alert tone="warn" className="mt-4" title="Open this assessment in Safe Exam Browser">
-          This assessment runs only in Safe Exam Browser, a free app that locks your computer to the assessment. First install it (Windows 10/11 or macOS), then open the file below: Safe Exam Browser starts at the HexaIQ sign-in page, where you sign in with the same invitation link. If the file does not open, Safe Exam Browser is not installed yet, or your company blocks installing it: ask your IT team.
-          <div className="mt-2 flex flex-wrap gap-4"><a className="font-medium text-teal-200 underline" href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noopener noreferrer">1. Install Safe Exam Browser (free)</a>
-            <a className="font-medium text-teal-200 underline" href={`/api/sessions/${id}/seb-config`}>2. Open this assessment in it</a></div>
-        </Alert>)}
       <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={(p?.enabled && p.seb && !p.in_seb) || (secureDisplay && display !== "ok") || !agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2)) || (p?.enabled && p.id_check && !idCheck)} reason={p?.enabled && p.seb && !p.in_seb ? "Open this assessment in Safe Exam Browser" : secureDisplay && display !== "ok" ? "Use Chrome or Edge with a single display" : !agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : p?.enabled && p.id_check && !idCheck ? "Finish the ID check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` and covers all ${nProblems} problems, which open one at a time` : ""}.</span></div>
     </motion.main>
     </div>

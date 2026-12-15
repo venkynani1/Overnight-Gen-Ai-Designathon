@@ -297,7 +297,9 @@ def _proctoring_view(db, sess: m.Session, asm: m.Assessment) -> dict:
     p["violations"] = __import__("forgeiq.extras", fromlist=["x"]).violation_count(db, sess)
     if p.get("seb"):
         req = seb.current_request.get()
-        p["in_seb"] = bool(req is not None and seb.request_ok(req, seb.keys_for(asm)))
+        p["in_seb"] = bool(req is not None and seb.request_ok(req, seb.keys_for(asm, db, sess)))
+        if p["in_seb"]:
+            p["fullscreen"] = False   # SEB is itself a locked full-screen window that allows one display only
     return p
 
 

@@ -494,7 +494,7 @@ function WorkspaceView() {
               <span className="mt-0.5 text-[10px] font-medium text-slate-400">{g ? "assessment time left" : "time left"}</span>
             </span></span>
           {g && active && <Button size="sm" onClick={() => setFinishProblemOpen(true)}>{s.stage === "DEBUG" ? "Submit problem" : "Finish problem"}…</Button>}
-          <Button size="sm" variant="primary" disabled={!active && !g} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Finish<span className="hidden sm:inline">&nbsp;assessment</span>…</Button>
+          <Button size="sm" variant="primary" disabled={!active && !g} reason="The session is not active" onClick={() => setSubmitOpen(true)} className="whitespace-nowrap">Finish assessment…</Button>
         </span>
         {generating && <span className="ai-sweep absolute inset-x-0 -bottom-px h-px" aria-hidden />}
       </header>
@@ -737,7 +737,7 @@ function WorkspaceView() {
                   onCompositionEnd={(e) => keys.current.onComposition(e)}
                   onKeyDown={(e) => { keys.current.onKeyDown(e); if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && prompt.trim() && !sending && !s.active_request_id && !noPrompts && !frozen) send(); }}
                   placeholder={!active ? "The session is read-only." : !build ? "The assistant is off in the DEBUG stage." : frozen ? "This problem's BUILD is submitted." : "Describe the complete requirement: inputs, output and every rule…"}
-                  className="block w-full select-text resize-none rounded-t-xl bg-transparent p-3 text-[13px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed" />
+                  className="block w-full select-text resize-none rounded-t-xl bg-transparent p-3 text-[13px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed short:h-[76px] short:p-2.5" />
                 <div className="flex items-center gap-2 border-t border-slate-800 px-2.5 py-2">
                   <span className="text-[11px] text-slate-500">{prompt.length > 0 ? `${prompt.length.toLocaleString()} chars · ` : ""}1 prompt per send</span>
                   <span className="ml-auto hidden text-[11px] text-slate-500 sm:inline">Ctrl/⌘+Enter</span>
@@ -749,8 +749,8 @@ function WorkspaceView() {
               </div>
               {build && !frozen && (
                 <div className="mt-2 space-y-1 text-[11px] leading-snug text-slate-500">
-                  <p><b className="font-medium text-slate-300">Earlier prompts are not sent to the AI again.</b> Include the full requirement every time. Your last prompt stays in the box so you can extend it. Pasting is switched off.</p>
-                  <details className="group"><summary className="flex cursor-pointer list-none items-center gap-1 text-slate-400 hover:text-slate-200"><ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />Prompting tips</summary>
+                  <p className="short:hidden"><b className="font-medium text-slate-300">Earlier prompts are not sent to the AI again.</b> Include the full requirement every time. Your last prompt stays in the box so you can extend it. Pasting is switched off.</p>
+                  <details className="group"><summary className="flex cursor-pointer list-none items-center gap-1 text-slate-400 hover:text-slate-200"><ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />Prompting tips<span className="hidden short:inline">: earlier prompts are not sent again, so include the full requirement</span></summary>
                     <ul className="ml-4 mt-1 list-disc space-y-0.5">{TIPS.map((t) => <li key={t}>{t}</li>)}</ul></details>
                 </div>
               )}

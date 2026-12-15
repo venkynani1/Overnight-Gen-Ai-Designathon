@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* "short:" applies on short windows (a laptop at 125% zoom is about 650-730px tall) */
+@custom-variant short (@media (max-height: 820px));
 
 /* ============================================================================================
    HexaIQ design system — "signal on ink"
@@ -236,3 +238,6 @@ body.theme-light { background: #f4f6fc; color: #121a3d; }
 .theme-light * { scrollbar-color: #c9d0ef transparent; }
 .theme-light select option { background: #ffffff; color: #121a3d; }
 .theme-light tbody tr:hover { background-color: rgba(47, 73, 255, 0.035); }
+
+/* thin scrollbar for the sidebar link list */
+.nav-scroll { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,0.25) transparent; }

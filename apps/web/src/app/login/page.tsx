@@ -35,6 +35,13 @@ function Login() {
     try { const r = await api("/auth/demo-login", { body: { email: b.email } }); done(r, homeFor(r.user.role)); }
     catch (x) { setErr((x as ApiError).message); setBusy(null); }
   };
+  const [portal, setPortal] = useState<string | null>(null);
+  useEffect(() => { api<any>("/demo-portal/demo").then((d) => setPortal(d.available ? d.username : null)).catch(() => {}); }, []);
+  const portalLogin = async () => {
+    setErr(null); setBusy("portal");
+    try { const r = await api<{ token: string }>("/demo-portal/demo-login", { body: {} }); sessionStorage.setItem("hexaiq-portal-token", r.token); router.push("/portal"); }
+    catch (x) { setErr((x as ApiError).message); setBusy(null); }
+  };
   const [staff, setStaff] = useState(false);
   useEffect(() => { qc.removeQueries({ queryKey: ["me"] }); }, [qc]);
 
@@ -93,6 +100,11 @@ function Login() {
                     <button key={b.email} type="button" disabled={!!busy} onClick={() => demoLogin(b)} title={b.email}
                       className="flex h-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-medium text-slate-100 transition hover:border-teal-500 disabled:opacity-50">
                       {busy === b.email ? "Signing in…" : b.label}</button>))}</div>
+                  {portal && <div className="mt-2.5 border-t border-teal-800/40 pt-2.5">
+                    <button type="button" disabled={!!busy} onClick={portalLogin}
+                      className="flex h-9 w-full items-center justify-center rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-medium text-slate-100 transition hover:border-teal-500 disabled:opacity-50">
+                      {busy === "portal" ? "Opening…" : "Results portal (sample HR system)"}</button>
+                    <p className="mt-1 text-[11px] text-slate-400">Where webhook results arrive. Portal user <span className="font-mono text-slate-300">{portal}</span>; this is its own sign-in, not a HexaIQ account.</p></div>}
                 </section>
               )}
               {tab === "signin" ? (

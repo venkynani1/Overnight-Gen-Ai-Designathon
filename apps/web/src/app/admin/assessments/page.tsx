@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, when } from "@/lib/api";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Shell, StatusBadge } from "@/components/shell";
-import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner } from "@/components/ui";
+import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner, NumInput } from "@/components/ui";
 
 const PROMPT_PRESETS = [40, 45, 50];
 const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, seb: false, id_check: false, screen_share: false, max_warnings: 3, policy: "flag" };
@@ -208,19 +208,19 @@ export default function Assessments() {
             </section>
             <section className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2"><H>Time and scoring</H></div>
-              <Field label="Duration (minutes)"><input className={inputCls} type="number" min={5} max={240} value={f.minutes} onChange={(e) => set({ minutes: +e.target.value })} /></Field>
+              <Field label="Duration (minutes)"><NumInput className={inputCls} type="number" min={5} max={240} value={f.minutes} onChange={(e) => set({ minutes: +e.target.value })} /></Field>
               <Field label="AI assistant model" hint={f.live ? "Prices are AICredits list prices per million tokens" : "This assessment uses the scripted demo assistant"}>
                 <select className={inputCls} disabled={!f.live} value={f.model || mq.data?.default || ""} onChange={(e) => set({ model: e.target.value })}>
                   {(mq.data?.models || []).map((x: any) => <option key={x.model} value={x.model}>{x.label} — ₹{Number(x.input_per_mtok).toFixed(2)} in / ₹{Number(x.output_per_mtok).toFixed(2)} out</option>)}
                 </select></Field>
-              <Field label="Pass mark (out of 100)"><input className={inputCls} type="number" min={0} max={100} value={f.pass} onChange={(e) => set({ pass: +e.target.value })} /></Field>
+              <Field label="Pass mark (out of 100)"><NumInput className={inputCls} type="number" min={0} max={100} value={f.pass} onChange={(e) => set({ pass: +e.target.value })} /></Field>
               <Field label="Prompt allowance" hint="Requests a candidate may send to the AI assistant">
                 <div className="flex gap-1.5">{PROMPT_PRESETS.map((n) => <button key={n} type="button" onClick={() => set({ prompts: n })} aria-pressed={f.prompts === n}
                   className={clsx("rounded-md border px-3 py-1.5 text-sm", f.prompts === n ? "border-teal-700 bg-teal-500/10 font-medium" : "border-slate-700")}>{n}</button>)}
-                  <input aria-label="Custom prompt allowance" className={inputCls + " w-20"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></div></Field>
-              <Field label="Advisory token target (optional)" hint="Guidance only — never blocks or changes marks"><input className={inputCls} type="number" min={0} step={1000} value={f.target} onChange={(e) => set({ target: e.target.value })} placeholder="e.g. 60000" /></Field>
+                  <NumInput aria-label="Custom prompt allowance" className={inputCls + " !w-20"} type="number" min={1} max={200} value={f.prompts} onChange={(e) => set({ prompts: Math.max(1, Math.min(200, +e.target.value || 1)) })} /></div></Field>
+              <Field label="Advisory token target (optional)" hint="Guidance only — never blocks or changes marks"><NumInput className={inputCls} type="number" min={0} step={1000} value={f.target} onChange={(e) => set({ target: e.target.value })} placeholder="e.g. 60000" /></Field>
               <Field label="Complete by (optional)" hint="After this time invitations stop working. Leave empty for no deadline."><input className={inputCls} type="datetime-local" value={f.deadline} onChange={(e) => set({ deadline: e.target.value })} /></Field>
-              <Field label="Invitation links valid for (hours)"><input className={inputCls} type="number" min={1} max={1440} value={f.inviteHours} onChange={(e) => set({ inviteHours: Math.max(1, Math.min(1440, +e.target.value || 1)) })} /></Field>
+              <Field label="Invitation links valid for (hours)"><NumInput className={inputCls} type="number" min={1} max={1440} value={f.inviteHours} onChange={(e) => set({ inviteHours: Math.max(1, Math.min(1440, +e.target.value || 1)) })} /></Field>
             </section>
             <section>
               <H>Scoring rubric</H>
@@ -228,7 +228,7 @@ export default function Assessments() {
                 <p className="mb-2 text-xs text-slate-500">Points for each part of the 100-point score. Applies to candidates who have not started yet.</p>
                 <div className="grid gap-2 sm:grid-cols-2">{PARTS.map(([k, name, what]) => (
                   <label key={k} className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950 p-2.5">
-                    <input aria-label={`${name} points`} className={inputCls + " w-20 text-center"} type="number" min={0} max={100} value={f.weights[k]} onChange={(e) => set({ weights: { ...f.weights, [k]: Math.max(0, Math.min(100, +e.target.value || 0)) } })} />
+                    <NumInput aria-label={`${name} points`} className={inputCls + " !w-20 text-center"} type="number" min={0} max={100} value={f.weights[k]} onChange={(e) => set({ weights: { ...f.weights, [k]: Math.max(0, Math.min(100, +e.target.value || 0)) } })} />
                     <span className="min-w-0"><span className="block text-sm font-medium text-slate-200">{name}</span><span className="block text-xs text-slate-500">{what}</span></span></label>))}</div>
                 <div className="mt-2 flex items-center justify-between text-xs"><span className={sum === 100 ? "text-slate-400" : "font-medium text-red-300"}>Total: {sum} of 100{sum !== 100 ? " — the four parts must add up to 100" : ""}</span>
                   <button type="button" className="text-teal-200 underline" onClick={() => set({ weights: { ...W0 } })}>Reset to 40 / 10 / 30 / 20</button></div>
@@ -252,7 +252,7 @@ export default function Assessments() {
                 <Toggle disabled={!f.proctor.enabled} label="Identity photo and face matching" checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v, id_check: v ? f.proctor.id_check : false } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Government ID check (Aadhaar, PAN, passport, licence or voter ID)" checked={!!f.proctor.id_check} onChange={(v) => set({ proctor: { ...f.proctor, id_check: v, identity: v ? true : f.proctor.identity, webcam: v ? true : f.proctor.webcam } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Require Safe Exam Browser (locked-down kiosk)" checked={!!f.proctor.seb} onChange={(v) => set({ proctor: { ...f.proctor, seb: v } })} />
-                <div className="flex items-center gap-2 text-sm"><span>Warnings allowed</span><input aria-label="Warnings allowed" className={inputCls + " w-16"} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} />
+                <div className="flex items-center gap-2 text-sm"><span>Warnings allowed</span><NumInput aria-label="Warnings allowed" className={inputCls + " !w-16"} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} />
                   <select aria-label="What happens after the last warning" className={inputCls + " w-auto"} disabled={!f.proctor.enabled} value={f.proctor.policy} onChange={(e) => set({ proctor: { ...f.proctor, policy: e.target.value } })}><option value="flag">then flag</option><option value="auto_submit">then submit</option></select></div>
               </div>
             </section>

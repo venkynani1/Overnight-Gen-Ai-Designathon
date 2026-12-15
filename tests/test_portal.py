@@ -50,3 +50,20 @@ def test_demo_portal_receives_signed_results_and_has_its_own_sign_in(admin, monk
     portal.c.post("/api/demo-portal/logout", headers={"x-portal-token": tok})
     assert portal.c.get("/api/demo-portal/results", headers={"x-portal-token": tok}).status_code == 401
     admin.put("/api/admin/integrations/webhook", {"url": "", "enabled": False, "events": ["attempt.scored"]})   # leave the shared test company as it was
+
+
+def test_demo_button_opens_the_demo_portal_only_in_demo_mode(admin, monkeypatch):
+    from forgeiq import portal
+    from forgeiq.config import get_settings
+    monkeypatch.setattr(portal, "DEMO_PORTAL_ADMIN", "admin@forgeiq.demo")
+    admin.post("/api/admin/integrations/demo-portal", {})
+    anon = Api()
+    monkeypatch.setattr(get_settings(), "demo_mode", False)
+    assert anon.c.get("/api/demo-portal/demo").json() == {"available": False}
+    assert anon.c.post("/api/demo-portal/demo-login").status_code == 404
+    monkeypatch.setattr(get_settings(), "demo_mode", True)
+    info = anon.c.get("/api/demo-portal/demo").json()
+    assert info["available"] and info["username"].startswith("hr-") and "password" not in str(info)
+    tok = anon.c.post("/api/demo-portal/demo-login").json()["token"]
+    assert anon.c.get("/api/demo-portal/results", headers={"x-portal-token": tok}).status_code == 200
+    admin.put("/api/admin/integrations/webhook", {"url": "", "enabled": False, "events": ["attempt.scored"]})

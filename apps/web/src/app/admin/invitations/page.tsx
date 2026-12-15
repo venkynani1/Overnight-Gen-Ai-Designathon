@@ -6,7 +6,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError, when } from "@/lib/api";
 import { EmailTemplates } from "@/components/email-templates";
 import { Shell, StatusBadge } from "@/components/shell";
-import { Alert, Badge, Button, Card, Field, inputCls, Spinner, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Card, Field, inputCls, Spinner, Tabs, NumInput } from "@/components/ui";
 
 const EMAIL_TONE: Record<string, string> = { SENT: "teal", FAILED: "red", NOT_CONFIGURED: "amber", NOT_SENT: "slate" };
 const EMAIL_LABEL: Record<string, string> = { SENT: "email sent", FAILED: "email failed", NOT_CONFIGURED: "email not configured", NOT_SENT: "not emailed" };
@@ -75,7 +75,7 @@ function Invite({ aid }: { aid: string }) {
           {bad.length > 0 && <p className="text-xs text-red-300">{bad.length} row(s) will be skipped because the email is not valid.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Complete by (deadline)" hint="Optional. Shown in the email."><input className={inputCls} type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></Field>
-            <Field label="Link valid for (hours)" hint="Each link works once."><input className={inputCls} type="number" min={1} max={1440} value={valid} onChange={(e) => setValid(+e.target.value)} /></Field>
+            <Field label="Link valid for (hours)" hint="Each link works once."><NumInput className={inputCls} type="number" min={1} max={1440} value={valid} onChange={(e) => setValid(+e.target.value)} /></Field>
           </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-teal-700" checked={send && !!provider?.ready} disabled={!provider?.ready} onChange={(e) => setSend(e.target.checked)} />Email each candidate their invitation</label>
           {send && provider?.ready && <Field label="Email template"><select className={inputCls} value={template} onChange={(e) => setTemplate(e.target.value)}><option value="">Default invitation</option>{(tp.data?.templates || []).filter((t: any) => !t.is_default).map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}

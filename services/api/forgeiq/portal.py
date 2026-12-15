@@ -145,3 +145,38 @@ def portal_logout(request: Request, db=Depends(get_db)):
     except DomainError:
         pass
     return {"ok": True}
+
+
+DEMO_PORTAL_ADMIN = "hexaiqadmin@hexaware.com"   # the demo company whose results portal the sign-in page opens
+
+
+def _demo_portal(db) -> m.DemoPortal | None:
+    u = db.execute(select(m.User).where(m.User.email == DEMO_PORTAL_ADMIN)).scalar_one_or_none()
+    if u is None:
+        return None
+    return db.execute(select(m.DemoPortal).where(m.DemoPortal.org_id == u.org_id).order_by(m.DemoPortal.created_at.desc())).scalars().first()
+
+
+@router.get("/api/demo-portal/demo")
+def demo_portal_info(db=Depends(get_db)):
+    """For the sign-in page's demo buttons: whether a demo results portal exists (never its password)."""
+    if not get_settings().demo_mode:
+        return {"available": False}
+    p = _demo_portal(db)
+    return {"available": p is not None, "username": p.username if p else None}
+
+
+@router.post("/api/demo-portal/demo-login")
+def demo_portal_login(request: Request, db=Depends(get_db)):
+    """One-click sign-in to the demo results portal, only while DEMO_MODE is on. No password goes to the browser."""
+    if not get_settings().demo_mode:
+        raise DomainError(404, "not_found", "Not found.")
+    auth.rate_limit(db, f"portal-demo:{auth.client_ip(request)}", 30, 60)
+    p = _demo_portal(db)
+    if p is None:
+        raise DomainError(404, "no_portal", "No demo results portal yet. Create one on the Integrations page as the HexaIQ admin.")
+    tok = secrets.token_urlsafe(32)
+    p.session_hash, p.session_expires = hashlib.sha256(tok.encode()).hexdigest(), m.now() + timedelta(hours=12)
+    org = db.get(m.Organization, p.org_id)
+    db.commit()
+    return {"token": tok, "company": org.name if org else "", "username": p.username}

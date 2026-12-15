@@ -46,11 +46,11 @@ function SideNav({ items, path, onNavigate, counts = {} }: { items: NavItem[]; p
         const Icon = n.icon;
         return (
           <Link key={n.href} href={n.href} onClick={onNavigate} aria-current={active ? "page" : undefined}
-            className={clsx("group relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors duration-200", active ? "text-white" : "text-slate-400 hover:text-slate-100")}>
+            className={clsx("group relative flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors duration-200 short:h-8", active ? "text-white" : "text-slate-400 hover:text-slate-100")}>
             {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg border border-slate-700/80 bg-slate-800/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]" transition={{ type: "spring", stiffness: 520, damping: 42 }} />}
             {active && <motion.span layoutId="nav-signal" className="absolute -left-3 top-2 h-5 w-[3px] rounded-r-full bg-lime shadow-[0_0_12px_rgba(215,241,44,0.8)]" transition={{ type: "spring", stiffness: 520, damping: 42 }} />}
             <Icon className={clsx("relative h-4 w-4 transition-colors", active ? "text-teal-300" : "text-slate-500 group-hover:text-slate-300")} />
-            <span className="relative">{n.label}</span>
+            <span className="relative truncate">{n.label}</span>
             {n.hint && <span className="relative ml-auto rounded bg-lime/15 px-1.5 text-[10px] font-semibold tracking-wide text-lime">{n.hint}</span>}
             {!!counts[n.href] && <span className="relative ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold tabular-nums text-white" aria-label={`${counts[n.href]} new`} title={`${counts[n.href]} new, not yet picked up`}>{counts[n.href] > 99 ? "99+" : counts[n.href]}</span>}
           </Link>);
@@ -96,11 +96,12 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
     <div className="app-canvas relative min-h-full">
       <div className="hex-lattice lattice-fade pointer-events-none fixed inset-0 opacity-[0.07]" aria-hidden />
       {/* desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-slate-800/80 bg-slate-900/85 px-4 py-5 backdrop-blur-xl lg:flex">
-        <Link href="/" className="mb-6 px-1"><Logo light size="sm" /></Link>
-        <div className="mb-2 px-2.5 text-[11px] font-medium text-slate-500">{u.role === "SUPER_ADMIN" ? "Platform" : u.role === "CANDIDATE" ? "Your work" : "Workspace"}</div>
-        <SideNav items={items} path={path} counts={counts} />
-        <div className="mt-auto">{footer}<LegalLinks className="mt-3 px-1 text-[11px] text-slate-400" /></div>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-slate-800/80 bg-slate-900/85 py-5 backdrop-blur-xl short:py-3 lg:flex">
+        <Link href="/" className="mb-6 px-5 short:mb-3"><Logo light size="sm" /></Link>
+        <div className="mb-2 px-[26px] text-[11px] font-medium text-slate-500 short:mb-1">{u.role === "SUPER_ADMIN" ? "Platform" : u.role === "CANDIDATE" ? "Your work" : "Workspace"}</div>
+        {/* the links scroll on short screens, so the last ones and the account box are never cut off */}
+        <div className="nav-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-2"><SideNav items={items} path={path} counts={counts} /></div>
+        <div className="shrink-0 border-t border-slate-800/70 px-4 pt-3">{footer}<LegalLinks className="mt-3 px-1 text-[11px] text-slate-400 short:hidden" /></div>
       </aside>
 
       {/* mobile top bar + drawer */}
@@ -115,8 +116,8 @@ export function Shell({ roles, children, title, actions }: { roles: string[]; ch
             <motion.aside initial={{ x: -280 }} animate={{ x: 0 }} exit={{ x: -280 }} transition={{ type: "spring", stiffness: 420, damping: 40 }} onClick={(e) => e.stopPropagation()}
               className="flex h-full w-[272px] flex-col border-r border-slate-800 bg-slate-900 px-4 py-4">
               <div className="mb-6 flex items-center justify-between"><Logo light size="sm" /><button onClick={() => setDrawer(false)} aria-label="Close menu" className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800"><X className="h-5 w-5" /></button></div>
-              <SideNav items={items} path={path} counts={counts} onNavigate={() => setDrawer(false)} />
-              <div className="mt-auto">{footer}</div>
+              <div className="min-h-0 flex-1 overflow-y-auto"><SideNav items={items} path={path} counts={counts} onNavigate={() => setDrawer(false)} /></div>
+              <div className="shrink-0 pt-3">{footer}</div>
             </motion.aside>
           </motion.div>
         )}

@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { Shell } from "@/components/shell";
-import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Markdown, Spinner, Tabs, toast } from "@/components/ui";
+import { Alert, Badge, Button, Card, Dialog, Field, inputCls, Markdown, Spinner, Tabs, toast, NumInput } from "@/components/ui";
 
 function Changes({ c, version }: { c: any; version: number }) {
   const items: string[] = [];
@@ -110,8 +110,8 @@ export default function Authoring() {
           )}
           {step === "settings" && (
             <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
-              <Field label="Time limit (minutes)"><input className={inputCls} type="number" min={5} max={240} readOnly={!draft} value={Math.round(d.time_limit_s / 60)} onChange={(e) => setD({ ...d, time_limit_s: +e.target.value * 60 })} /></Field>
-              <Field label="Default token budget" hint="Processed input + output tokens of candidate workspace requests."><input className={inputCls} type="number" min={1000} readOnly={!draft} value={d.token_budget} onChange={(e) => setD({ ...d, token_budget: e.target.value })} /></Field>
+              <Field label="Time limit (minutes)"><NumInput className={inputCls} type="number" min={5} max={240} readOnly={!draft} value={Math.round(d.time_limit_s / 60)} onChange={(e) => setD({ ...d, time_limit_s: +e.target.value * 60 })} /></Field>
+              <Field label="Default token budget" hint="Processed input + output tokens of candidate workspace requests."><NumInput className={inputCls} type="number" min={1000} readOnly={!draft} value={d.token_budget} onChange={(e) => setD({ ...d, token_budget: e.target.value })} /></Field>
               <Field label="Warning thresholds (% of budget)" hint="Comma separated, e.g. 70, 90"><input className={inputCls} readOnly={!draft} value={d.warn_thresholds.map((t: number) => Math.round(t * 100)).join(", ")} onChange={(e) => setD({ ...d, warn_thresholds: e.target.value.split(",").map((x) => +x.trim() / 100).filter((x) => x > 0 && x < 1) })} /></Field>
               <Field label="AI policy"><input className={inputCls} readOnly value={`AI enabled in: ${Object.entries(d.ai_policy || {}).filter(([, v]) => v).map(([k]) => k).join(", ")}`} /></Field>
               <div className="sm:col-span-2 rounded-md border border-slate-800 bg-slate-950 p-3 text-sm">

@@ -853,3 +853,15 @@ class PortalEvent(Base):
     signature_ok: Mapped[bool] = mapped_column(Boolean, default=False)
     body: Mapped[dict] = mapped_column(J, default=dict)
     received_at: Mapped[datetime] = ts(default=now)
+
+
+class SebLaunch(Base):
+    """A Safe Exam Browser file made for one attempt: its start page signs the candidate in inside SEB (the invitation
+    link only works once, in the normal browser), and its Config Key is accepted for that attempt."""
+    __tablename__ = "seb_launches"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    config_key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = ts(default=now)
+    expires_at: Mapped[datetime] = ts()

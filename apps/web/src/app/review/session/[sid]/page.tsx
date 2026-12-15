@@ -8,7 +8,7 @@ import { DiffView } from "@/components/diff-view";
 import { ProctorEvidence } from "@/components/proctor-evidence";
 import { langLabel } from "@/lib/langs";
 import { Shell, StatusBadge } from "@/components/shell";
-import { Alert, Badge, Button, Card, Field, inputCls, ModeBadge, Spinner, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Card, Field, inputCls, ModeBadge, Spinner, Tabs, NumInput } from "@/components/ui";
 
 const LABEL: Record<string, string> = { PROMPT_QUALITY: "Prompt Quality", PROMPT_IMPROVEMENT: "Prompt Improvement", TEST_CASES: "Test Cases", DEBUG_TEST_CASES: "Debug Test Cases" };
 const ORIGIN: Record<string, string> = { STARTER: "Starter code", GENERATED: "AI-generated code applied by candidate", MANUAL: "Manual DEBUG edit by the candidate", MUTATED: "Platform-injected defect (debug round)", PREPARED_VARIANT: "Prepared debug variant (fallback)", RESTORED: "Restored earlier version" };
@@ -134,7 +134,7 @@ export default function ReviewSession() {
                             ))}</ul></div>}
                           {["PROMPT_QUALITY", "PROMPT_IMPROVEMENT"].includes(k) && (
                             <div className="grid grid-cols-4 gap-2 border-t border-slate-800 pt-2">
-                              <Field label="Adjust to"><input className={inputCls} type="number" min={0} max={x.max} step={0.5} placeholder={String(x.points)} value={ov[x.id]?.points ?? ""} onChange={(e) => setOv({ ...ov, [x.id]: { points: e.target.value, reason: ov[x.id]?.reason ?? "" } })} /></Field>
+                              <Field label="Adjust to"><NumInput allowEmpty className={inputCls} type="number" min={0} max={x.max} step={0.5} placeholder={String(x.points)} value={ov[x.id]?.points ?? ""} onChange={(e) => setOv({ ...ov, [x.id]: { points: e.target.value, reason: ov[x.id]?.reason ?? "" } })} /></Field>
                               <div className="col-span-3"><Field label="Reason (required for an adjustment)"><input className={inputCls} value={ov[x.id]?.reason ?? ""} onChange={(e) => setOv({ ...ov, [x.id]: { points: ov[x.id]?.points ?? "", reason: e.target.value } })} /></Field></div>
                             </div>
                           )}
