@@ -252,14 +252,9 @@ def delete(aid: str, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     ss = db.execute(select(m.Session).where(m.Session.assessment_id == a.id)).scalars().all()
     if a.is_synthetic or any(s.status != "READY" for s in ss):
         raise DomainError(409, "has_evidence", "Candidates have started this assessment, so it cannot be deleted. Archive it instead.")
-    for s in ss:
-        for model in (m.Invitation, m.JoinToken):
-            for row in db.execute(select(model).where(model.session_id == s.id)).scalars():
-                db.delete(row)
-        db.flush()
-        db.delete(s)
-    db.flush()
-    db.delete(a)
+    from .manage import delete_assessments_data
+    # nobody started, but a candidate may have opened the link: phone check-in, an SEB file, check-in photos
+    delete_assessments_data(db, [a.id])
     db.commit()
     return {"deleted": True}
 

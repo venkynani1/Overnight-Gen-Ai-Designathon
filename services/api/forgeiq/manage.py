@@ -590,6 +590,18 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
     ids = [a.id for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == org_id)).scalars() if a.id not in (keep or set())]
     if not ids:
         return 0
+    delete_assessments_data(db, ids)
+    db.execute(text("DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE is_synthetic)"))
+    # throwaway load-test candidates (tests/load/prepare.py uses the reserved .invalid domain) go with their attempts
+    gone = "(is_synthetic OR email LIKE '%@load.invalid') AND id NOT IN (SELECT candidate_id FROM sessions)"
+    db.execute(text(f"DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE {gone})"))
+    db.execute(text(f"DELETE FROM users WHERE {gone}"))
+    return len(ids)
+
+
+def delete_assessments_data(db, ids: list[str]) -> None:
+    """Remove assessments with every row that belongs to their attempts (and their stored photos). One list of tables,
+    used by both the demo clean-up and the admin's Delete, so a new feature's table cannot be forgotten in one of them."""
     p = {"a": ids}
     from .privacy import _delete_objects   # camera stills, selfies and ID photos in the bucket go first
     _delete_objects(db, list(db.execute(select(m.Session.id).where(m.Session.assessment_id.in_(ids))).scalars()))
@@ -608,9 +620,3 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
                 "DELETE FROM sessions WHERE assessment_id = ANY(:a)", "DELETE FROM invitations WHERE assessment_id = ANY(:a)",
                 "DELETE FROM assessments WHERE id = ANY(:a)"]:
         db.execute(text(sql), p)
-    db.execute(text("DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE is_synthetic)"))
-    # throwaway load-test candidates (tests/load/prepare.py uses the reserved .invalid domain) go with their attempts
-    gone = "(is_synthetic OR email LIKE '%@load.invalid') AND id NOT IN (SELECT candidate_id FROM sessions)"
-    db.execute(text(f"DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE {gone})"))
-    db.execute(text(f"DELETE FROM users WHERE {gone}"))
-    return len(ids)

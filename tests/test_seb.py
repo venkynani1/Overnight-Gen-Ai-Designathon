@@ -97,3 +97,17 @@ def test_candidate_file_signs_in_inside_seb_and_its_key_is_accepted(admin):
     # an unknown or expired link signs nobody in
     bad = Api().c.get("/api/seb/start?t=nope", follow_redirects=False)
     assert bad.status_code == 302 and bad.headers["location"].endswith("/seb/quit?reason=expired")
+
+
+def test_assessment_with_an_opened_seb_file_can_still_be_deleted(admin):
+    """A candidate who only downloaded the SEB file (nothing started) leaves an SEB launch row; Delete removes it too."""
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
+    r = admin.post("/api/assessments", {"title": "SEB delete", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
+                                        "warn_thresholds": [0.7, 0.9], "candidate_emails": ["seb-del@test.invalid"], "proctoring": PROCTOR})
+    aid, tok = r.json()["id"], r.json()["sessions"][0]["join_token"]
+    plain = Api()
+    sid = plain.join(tok)
+    assert plain.c.get(f"/api/sessions/{sid}/seb-config").status_code == 200
+    d = admin.c.delete(f"/api/assessments/{aid}", headers={"x-csrf-token": admin.csrf})
+    assert d.status_code == 200, d.text
+    assert all(a["id"] != aid for a in admin.get("/api/assessments").json())
