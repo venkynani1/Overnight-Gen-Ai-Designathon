@@ -1492,11 +1492,21 @@ def overview(ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
             "interrupted": [{"session_id": s.id, "note": s.interruption_note} for s in ss if s.status == "INTERRUPTED"]}
 
 
+def _language_status(s) -> list[dict]:
+    """Every language the platform knows and whether candidates can use it on this deployment."""
+    from .languages import COMPILED, supported
+    on = set(supported("status"))
+    out = [{"id": "python", "status": "ready"},
+           {"id": "javascript", "status": "ready" if "javascript" in on else "off (ENABLE_JAVASCRIPT)"}]
+    out += [{"id": l, "status": "ready" if l in on else "needs the compiler runner image (TOOLCHAIN_SNAPSHOT_ID)"} for l in COMPILED]
+    return out
+
+
 @app.get("/api/admin/status")
 def status(probe: bool = False, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     s = get_settings()
     out = {"database": {"ready": True}, "demo_mode": s.demo_mode, "ai_mode": s.ai_mode,
-           "languages": [{"id": "python", "status": "ready"}, {"id": "javascript", "status": "ready" if s.enable_javascript else "parked behind ENABLE_JAVASCRIPT (no deterministic mutation yet)"}, {"id": "java", "status": "not implemented"}]}
+           "languages": _language_status(s)}
     try:
         if s.tasks_eager:
             raise LookupError
