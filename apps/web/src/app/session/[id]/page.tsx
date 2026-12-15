@@ -512,7 +512,7 @@ function WorkspaceView() {
 
       {(notice || conflict || s.status !== "ACTIVE" || roundBusy || frozen) && (
         <div className="space-y-2 border-b border-slate-800 bg-slate-900 px-3 py-2">
-          {roundBusy && <Alert tone="info" title="Starting the debug round"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Planting one defect in each passed solution: {roundBusy.done} of {roundBusy.total} ready. The clock is paused while this happens.</span></Alert>}
+          {roundBusy && <Alert tone="info" title="Starting the debug round"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Planting bugs in each passed solution: {roundBusy.done} of {roundBusy.total} ready. The clock is paused while this happens.</span></Alert>}
           {!roundBusy && s.status === "TRANSITIONING" && <Alert tone="ok" title="BUILD submitted — every official test passed"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Your BUILD code and marks are frozen. A small defect is being planted and checked for the DEBUG stage. The clock is paused while this happens.</span></Alert>}
           {frozen && s.status === "ACTIVE" && <Alert tone="ok" title="This problem's BUILD passed and is frozen">Every official test passed. {g.problems.some((p: any) => !p.build_passed && LIVE.includes(p.status)) ? "Move on to the next problem; when you are ready, start the debug round for all problems together." : "All problems have passed. Start the debug round when you are ready."}</Alert>}
           {s.status === "INTERRUPTED" && <Alert tone="warn" title="Session paused by the platform">{s.interruption_note}</Alert>}
@@ -755,7 +755,7 @@ function WorkspaceView() {
           <p>This runs every official BUILD test on your current code (revision {revRef.current}).</p>
           <ul className="ml-5 list-disc space-y-1 marker:text-slate-500"><li>If any test fails, nothing is frozen and you keep working.</li>
             {g ? <li>If all pass, this problem&apos;s code and BUILD marks are frozen. The debug round starts for all problems together when you choose <b className="text-slate-50">Start debug round</b>.</li>
-              : <li>If all pass, your code and BUILD marks are frozen, and the DEBUG stage starts automatically: the assistant is switched off and you repair a defect by hand.</li>}</ul>
+              : <li>If all pass, your code and BUILD marks are frozen, and the DEBUG stage starts automatically: the assistant is switched off and you find and fix several planted bugs by hand (wrong operators, wrong output text and logic slips).</li>}</ul>
           {!savedNote && <VerificationNote variant="dialog" sessionId={id} saved={null} onPaste={blocked("paste_blocked")} />}
           <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setBuildOpen(false)}>Keep working</Button><Button variant="primary" onClick={() => { setBuildOpen(false); runTests("CHECK"); }}>Submit BUILD</Button></div>
         </div>

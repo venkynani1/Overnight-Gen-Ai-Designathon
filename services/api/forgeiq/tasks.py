@@ -333,12 +333,15 @@ def prepare_debug(session_id: str):
     tally = {"crashed": 0, "no_effect": 0, "ai_proposed": 0, "ai_error": None, "deterministic": 0}
     deadline = time.monotonic() + DEBUG_SEARCH_BUDGET_S
     best, best_rank = None, None
+    effective: list = []   # single defects confirmed to break at least one test, without crashing
+    tried: set = set()
 
     def consider(op, recipe, mutated, fallback, base_ok):
         """Run one candidate defect. Returns True when it is good enough to use at once; otherwise keeps the best
         non-crashing defect seen so far. Validity is judged only on tests the candidate's own code passed."""
         nonlocal attempts, best, best_rank, chosen
         attempts += 1
+        tried.add(mutated)
         res = run_suite(mutated, tests, lang)
         scoped = [r for r in res if r["test"].key in base_ok]
         v = validate_mutant(scoped)
@@ -349,6 +352,8 @@ def prepare_debug(session_id: str):
         if not v["defect_fail"]:
             tally["no_effect"] += 1
             return False
+        if fallback == "NONE":
+            effective.append((op, recipe, mutated))
         if v["valid"]:
             chosen = (op, recipe, mutated, fallback, summary, v)
             return True
@@ -356,6 +361,42 @@ def prepare_debug(session_id: str):
         if best_rank is None or rank < best_rank:
             best, best_rank = (op, {**recipe, "rank": round(rank, 2)}, mutated, fallback, summary, v), rank
         return False
+
+    def plant_more(first, base_ok):
+        """Grow the chosen defect into BUG_TARGET defects of mixed kinds, each confirmed on its own, then confirm the
+        combined code runs and fails a public test. Keeps the single defect if fewer than two can be combined."""
+        nonlocal attempts, deadline
+        target = mutation.BUG_TARGET
+        deadline = max(deadline, time.monotonic() + PLANT_BUDGET_S)
+        mine = [(first[0], first[1], first[2])] + [c for c in effective if c[2] != first[2]]
+        for op, recipe, mutated in mutation.bug_pool(source, seed, lang):
+            kinds = {mutation.kind_of(c[0]) for c in mutation.pick_set(source, mine, target)}
+            if len(mutation.pick_set(source, mine, target)) >= target and len(kinds) >= 3 or time.monotonic() > deadline:
+                break
+            if mutated in tried:
+                continue
+            if consider(op, recipe, mutated, "NONE", base_ok) is not None and effective and effective[-1][2] == mutated:
+                mine.append(effective[-1])
+        picks = mutation.pick_set(source, mine, target)
+        while len(picks) >= 2 and time.monotonic() <= deadline + 30:
+            code = mutation.combine(source, picks)
+            attempts += 1
+            res = run_suite(code, tests, lang)
+            scoped = [r for r in res if r["test"].key in base_ok]
+            crashed = [r["test"].key for r in scoped if r["outcome"] not in ("PASS", "FAIL")]
+            public_failing = next((r["test"].key for r in scoped if r["test"].visibility == "PUBLIC" and r["outcome"] == "FAIL"), None)
+            if not crashed and public_failing:
+                bugs = []
+                for c in picks:
+                    st, en, new = mutation.edit_of(source, c[2])
+                    bugs.append({**c[1], "operator": c[0], "kind_group": mutation.kind_of(c[0]), "line": mutation._line(source, st) + 1,
+                                 "edit": [st, en, new]})
+                v = {"valid": True, "defect_fail": [r["test"].key for r in scoped if r["outcome"] == "FAIL"], "stable_broken": [],
+                     "crashed": [], "public_failing": public_failing}
+                return ("multi_bug", {"operator": "multi_bug", "auto": True, "count": len(picks), "bugs": bugs, "language": lang}, code, "NONE",
+                        {r["test"].key: r["outcome"] for r in res}, v)
+            picks = picks[:-1]   # two defects can interact (one makes the other crash): drop the last and retry
+        return None
 
     def ai_candidates():
         from . import aibug
@@ -394,6 +435,9 @@ def prepare_debug(session_id: str):
                     if consider(op, recipe, mutated, fallback, base_ok) or time.monotonic() > deadline:
                         break
             chosen = chosen or best
+            if chosen and chosen[3] == "NONE":
+                first = chosen
+                chosen = plant_more(first, base_ok) or first
     except RunnerUnavailable as e:
         infra = str(e)
     with session_scope() as db:
@@ -426,12 +470,15 @@ def prepare_debug(session_id: str):
             integrity(db, sess.id, "clock_paused", {"seconds": round(paused.total_seconds(), 1), "reason": "debug preparation"})
 
         emit(db, sess.id, "stage.changed", {"stage": "DEBUG", "revision": snap.revision,
-                                             "variant": "Prepared debug variant" if fallback != "NONE" else "Your accepted code, with one injected defect",
+                                             "variant": "Prepared debug variant" if fallback != "NONE" else (f"Your accepted code, with {recipe['count']} injected defects"
+                                                                     if op == "multi_bug" else "Your accepted code, with one injected defect"),
+                                             "bug_count": recipe.get("count", 1) if op == "multi_bug" else 1,
                                              "public_failing_test": v["public_failing"]})
         integrity(db, sess.id, "stage_change", {"to": "DEBUG", "fallback": fallback})
 
 
 DEBUG_SEARCH_BUDGET_S = 150
+PLANT_BUDGET_S = 60   # extra time to confirm the further defects of the multi-bug round
 
 
 def mutant_rank(results: list[dict], v: dict) -> float:

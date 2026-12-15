@@ -28,7 +28,7 @@ export default function Challenges() {
   const qc = useQueryClient(); const router = useRouter();
   const [open, setOpen] = useState(false); const [way, setWay] = useState<Way>("ai");
   const [form, setForm] = useState({ slug: "", title: "", difficulty: "medium" }); const [err, setErr] = useState<string | null>(null);
-  const [gen, setGen] = useState({ topic: "", difficulty: "medium", public_tests: 3, hidden_tests: 5 });
+  const [gen, setGen] = useState({ topic: "", difficulty: "medium", public_tests: 3, hidden_tests: 9 });
   const [busy, setBusy] = useState(false); const [result, setResult] = useState<any>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [edit, setEdit] = useState<any>(null);
@@ -99,8 +99,8 @@ export default function Challenges() {
             <Field label="Topic or scenario" hint="For example: group payments by customer and flag those over a limit; or: find the longest streak of daily logins"><textarea className={inputCls} rows={3} required minLength={3} maxLength={300} value={gen.topic} onChange={(e) => setGen({ ...gen, topic: e.target.value })} /></Field>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Difficulty"><select className={inputCls} value={gen.difficulty} onChange={(e) => setGen({ ...gen, difficulty: e.target.value })}><option>easy</option><option>medium</option><option>hard</option></select></Field>
-              <Field label="Public tests"><input className={inputCls} type="number" min={1} max={6} value={gen.public_tests} onChange={(e) => setGen({ ...gen, public_tests: +e.target.value })} /></Field>
-              <Field label="Hidden tests"><input className={inputCls} type="number" min={2} max={12} value={gen.hidden_tests} onChange={(e) => setGen({ ...gen, hidden_tests: +e.target.value })} /></Field>
+              <Field label="Public tests"><input className={inputCls} type="number" min={2} max={6} value={gen.public_tests} onChange={(e) => setGen({ ...gen, public_tests: +e.target.value })} /></Field>
+              <Field label="Hidden tests" hint={`${gen.public_tests + gen.hidden_tests} in total; each problem needs 10 to 16`}><input className={inputCls} type="number" min={4} max={14} value={gen.hidden_tests} onChange={(e) => setGen({ ...gen, hidden_tests: +e.target.value })} /></Field>
             </div>
             <div className="flex items-center justify-end gap-2">{busy && <span className="mr-auto flex items-center gap-2 text-xs text-slate-400"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Writing the problem and running its reference solution against every test. This takes up to a minute.</span>}
               <Button type="button" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" type="submit" busy={busy}><Sparkles className="h-4 w-4" aria-hidden />Generate and check</Button></div>

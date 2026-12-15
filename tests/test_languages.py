@@ -73,7 +73,11 @@ def test_javascript_candidate_gets_a_mutation_of_their_own_code_not_a_substitute
     st = cand.get(f"/api/sessions/{sid}").json()
     assert st["stage"] == "DEBUG" and st["code_origin"] == "MUTATED" and "settled_at_s >= cutoff" in st["code"]
     assert any(t["outcome"] == "FAIL" for t in run(cand, sid, "PUBLIC")["public"])
-    fixed = st["code"].replace("settled_at_s >= cutoff", "settled_at_s > cutoff")
+    partly = st["code"].replace("settled_at_s >= cutoff", "settled_at_s > cutoff")
+    assert cand.put(f"/api/sessions/{sid}/code", {"content": partly, "expected_revision": st["code_revision"]}).status_code == 200
+    assert not run(cand, sid, "CHECK")["all_passed"]          # one of several defects fixed is not enough
+    st = cand.get(f"/api/sessions/{sid}").json()
+    fixed = code
     assert cand.put(f"/api/sessions/{sid}/code", {"content": fixed, "expected_revision": st["code_revision"]}).status_code == 200
     assert run(cand, sid, "CHECK")["all_passed"]
     cand.post(f"/api/sessions/{sid}/submit", {})

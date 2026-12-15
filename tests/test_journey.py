@@ -54,9 +54,13 @@ def test_full_assessment_journey(admin, evaluator):
         assert mutation.sha(src) == mut.source_sha
         assert mutation.sha(mutation.replay(src, mut.recipe, mut.seed)) == mut.mutated_sha
         assert mut.fallback_type == "NONE" and mut.clean_validation == {f"D{i}": "PASS" for i in range(1, 6)}
-        assert mut.mutated_validation["D1"] == "FAIL" and mut.mutated_validation["D2"] == "PASS"
+        assert mut.mutated_validation["D1"] == "FAIL"
+        # several defects of mixed kinds, each confirmed on its own, on different lines
+        assert mut.operator == "multi_bug" and mut.recipe["count"] >= 3, mut.recipe
+        assert len({b["kind_group"] for b in mut.recipe["bugs"]}) >= 2 and "operator" in {b["kind_group"] for b in mut.recipe["bugs"]}
+        print("planted", mut.recipe["count"], [(b["kind_group"], b.get("kind") or b["operator"], b["line"]) for b in mut.recipe["bugs"]])
     dbg = run(cand, sid, "PUBLIC")
-    assert {t["key"]: t["outcome"] for t in dbg["public"]} == {"D1": "FAIL", "D2": "PASS"}
+    assert {t["key"]: t["outcome"] for t in dbg["public"]}["D1"] == "FAIL"
 
     # DEBUG is manual: generation, application of BUILD artifacts and restore are all rejected; manual saves work
     used = st["prompts"]["used"]
@@ -68,7 +72,11 @@ def test_full_assessment_journey(admin, evaluator):
     good = [s for s in evaluator.get(f"/api/sessions/{sid}/snapshots").json() if s["origin"] == "GENERATED"][-1]
     assert cand.post(f"/api/sessions/{sid}/restore", {"snapshot_id": good["id"], "expected_revision": st["code_revision"]}).status_code == 403
     assert cand.post(f"/api/sessions/{sid}/drafts", {"text": "late note"}).status_code == 409        # scored note is frozen
-    fixed = st["code"].replace(">= cutoff", "> cutoff")
+    partly = st["code"].replace(">= cutoff", "> cutoff")   # fixing one defect is not enough
+    assert cand.put(f"/api/sessions/{sid}/code", {"content": partly, "expected_revision": st["code_revision"]}).status_code == 200
+    assert not run(cand, sid, "CHECK")["all_passed"]
+    st = cand.get(f"/api/sessions/{sid}").json()
+    fixed = src                                            # every defect fixed
     assert cand.put(f"/api/sessions/{sid}/code", {"content": fixed, "expected_revision": st["code_revision"]}).status_code == 200
     assert run(cand, sid, "CHECK")["all_passed"]
     assert cand.get(f"/api/sessions/{sid}").json()["prompts"]["used"] == used == 2      # tests, saves and rejected requests cost nothing
@@ -158,4 +166,4 @@ def test_debug_cannot_be_solved_by_restoring_the_passing_version(admin, evaluato
     assert "private_diff" not in cand.get(f"/api/sessions/{sid}").text and "recipe" not in cand.get(f"/api/sessions/{sid}").text
     cand.post(f"/api/sessions/{sid}/submit", {})          # unrepaired: build stays 30, debug reflects the failing checks
     card = evaluator.get(f"/api/review/sessions/{sid}").json()["scorecard"]["components"]
-    assert card["TEST_CASES"]["points"] == 30.0 and 0 < card["DEBUG_TEST_CASES"]["points"] < 20
+    assert card["TEST_CASES"]["points"] == 30.0 and 0 <= card["DEBUG_TEST_CASES"]["points"] < 20   # several bugs: often 0

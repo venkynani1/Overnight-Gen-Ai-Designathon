@@ -87,7 +87,8 @@ def test_templates_accept_any_kind_of_debug_bug(admin, evaluator, monkeypatch):
     save(cand, sid, ref)
     assert run(cand, sid, "CHECK")["all_passed"]
     st = cand.get(f"/api/sessions/{sid}").json()
-    assert st["stage"] == "DEBUG" and st["code"] == arith(ref)
+    from forgeiq import mutation
+    assert st["stage"] == "DEBUG" and mutation.edit_of(ref, arith(ref))[2] in st["code"]   # the AI's defect, among the planted ones
     assert seen["hint"] and "+" in seen["hint"] and "today + 1" in seen["hint"]
 
 
@@ -97,10 +98,11 @@ def test_one_problem_can_be_generated_with_ai_into_the_bank(admin, monkeypatch):
              "reference_solution": "def solve(payload):\n    best = cur = 0\n    prev = None\n    for d in payload['days']:\n        cur = cur + 1 if prev is not None and d == prev + 1 else 1\n        best = max(best, cur)\n        prev = d\n    return {'streak': best}\n",
              "tests": [{"visibility": "PUBLIC", "name": "two runs", "input": {"days": [1, 2, 3, 7, 8]}},
                        {"visibility": "HIDDEN", "name": "empty", "input": {"days": []}},
-                       {"visibility": "HIDDEN", "name": "single", "input": {"days": [5]}}]}
+                       {"visibility": "HIDDEN", "name": "single", "input": {"days": [5]}},
+                       *[{"visibility": "HIDDEN", "name": f"case {i}", "input": {"days": list(range(1, i + 2)) + [i + 5, i + 6]}} for i in range(8)]]}
     monkeypatch.setattr(builder, "_mode", lambda *a: "LIVE")
     monkeypatch.setattr(builder, "_llm", lambda *a, **k: json.dumps(draft))
-    r = admin.post("/api/builder/problem", {"topic": "login streaks", "difficulty": "easy", "public_tests": 1, "hidden_tests": 2}).json()
+    r = admin.post("/api/builder/problem", {"topic": "login streaks", "difficulty": "easy", "public_tests": 2, "hidden_tests": 8}).json()
     assert r["ok"], r
     ch = next(c for c in admin.get("/api/challenges").json() if c["title"] == "Streak Counter")
     assert ch["versions"][0]["status"] == "PUBLISHED" and ch["difficulty"] == "easy"

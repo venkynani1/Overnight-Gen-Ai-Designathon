@@ -141,6 +141,11 @@ def replay(source: str, stored_recipe: dict, seed: int, variant_code: str | None
     """Re-derive the mutated source from the stored recipe (used to prove reproducibility)."""
     if stored_recipe["operator"] == "prepared_variant":
         return variant_code or ""
+    if stored_recipe["operator"] == "multi_bug":   # each defect's exact edit of the accepted code, applied from the end
+        out = source
+        for st, en, new in sorted((b["edit"] for b in stored_recipe["bugs"]), key=lambda x: -x[0]):
+            out = out[:st] + new + out[en:]
+        return out
     res = apply_cmp_swap(source, {"from": stored_recipe["from"], "to": stored_recipe["to"],
                                   "involves": stored_recipe.get("involves")}, seed, stored_recipe.get("language", "python"))
     if res is None:
@@ -192,7 +197,33 @@ def _py_value_auto(source: str, tree) -> list[tuple[str, dict, str]]:
             a0 = node.args[0]
             s, e = span(a0)
             add("drops_last", a0, raw[s:e].decode() + "[:-1]")
-    return out[:24]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AugAssign) and isinstance(node.op, (ast.Add, ast.Sub)) and node.lineno == node.end_lineno:
+            ts, te = span(node.target)
+            vs, _ = span(node.value)
+            mid = raw[te:vs].decode()
+            if mid.count("+=") + mid.count("-=") == 1:
+                new = mid.replace("+=", "-=") if "+=" in mid else mid.replace("-=", "+=")
+                out.append(("value_slip", {"operator": "value_slip", "auto": True, "kind": "plus_minus_assign", "line": node.lineno},
+                            (raw[:te] + new.encode() + raw[vs:]).decode()))
+        elif isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.In, ast.NotIn)) and node.lineno == node.end_lineno:
+            ls, le = span(node.left)
+            rs, _ = span(node.comparators[0])
+            mid = raw[le:rs].decode()
+            new = mid.replace("not in", "in", 1) if isinstance(node.ops[0], ast.NotIn) else mid.replace("in", "not in", 1)
+            out.append(("value_slip", {"operator": "value_slip", "auto": True, "kind": "in_not_in", "line": node.lineno},
+                        (raw[:le] + new.encode() + raw[rs:]).decode()))
+        elif isinstance(node, ast.Subscript) and isinstance(node.slice, (ast.Constant, ast.UnaryOp)) and node.lineno == node.end_lineno:
+            sl = node.slice
+            val = sl.value if isinstance(sl, ast.Constant) else (-sl.operand.value if isinstance(sl.op, ast.USub) and isinstance(sl.operand, ast.Constant) else None)
+            if type(val) is int and val in (0, -1, 1):
+                add("index", sl, {0: "-1", -1: "0", 1: "0"}[val])
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "sorted" and node.args
+              and not any(k.arg == "reverse" for k in node.keywords) and node.lineno == node.end_lineno):
+            s, e = span(node)
+            out.append(("order_swap", {"operator": "order_swap", "auto": True, "kind": "sort_reversed", "line": node.lineno},
+                        (raw[:e - 1] + b", reverse=True" + raw[e - 1:]).decode()))
+    return out[:40]
 
 
 def _py_auto(source: str) -> list[tuple[str, dict, str]]:
@@ -330,8 +361,160 @@ def auto_candidates(source: str, seed: int, language: str = "python") -> list[tu
     """Deterministic: the same code and seed always give the same ordered list. Off-by-one defects first (they read
     like real bugs), then comparison flips; each group rotated by the seed so different candidates get different bugs."""
     cands = _py_auto(source) if language == "python" else _js_auto(source, language) + _order_auto(source, language)
-    cands = sorted({c[2]: c for c in cands if c[2] != source}.values(), key=lambda c: (c[0] != "off_by_one", c[1]["byte_span"][0]))
+    cands = sorted({c[2]: c for c in cands if c[2] != source}.values(), key=lambda c: (c[0] != "off_by_one", edit_of(source, c[2])[0]))
     obo = [c for c in cands if c[0] == "off_by_one"]
     cmp_ = [c for c in cands if c[0] != "off_by_one"]
     rot = lambda xs: xs[seed % len(xs):] + xs[:seed % len(xs)] if xs else xs
     return (rot(obo) + rot(cmp_))[:AUTO_MAX]
+
+
+# ---- Several defects at once (debug round) -------------------------------------------------------------------------
+# The debug round plants BUG_TARGET defects of mixed kinds in the candidate's own accepted code: comparison operators
+# (< > = flips), wrong output text, and logic slips (off-by-one, wrong starting value, + / - swapped, and/or swapped,
+# min/max swapped, reversed sort criterion). Every defect is first confirmed ON ITS OWN by real test runs (it breaks at
+# least one test), so a candidate who fixes four of five still sees a failing test.
+BUG_TARGET = 5
+KIND = {"cmp_swap": "operator", "output_slip": "output"}   # everything else is a logic slip
+
+
+def kind_of(op: str) -> str:
+    return KIND.get(op, "logic")
+
+
+def edit_of(source: str, mutated: str) -> tuple[int, int, str]:
+    """The one contiguous region where `mutated` differs from `source`: (start, end) in source, and the new text."""
+    p = 0
+    while p < min(len(source), len(mutated)) and source[p] == mutated[p]:
+        p += 1
+    q = 0
+    while q < min(len(source), len(mutated)) - p and source[len(source) - 1 - q] == mutated[len(mutated) - 1 - q]:
+        q += 1
+    return p, len(source) - q, mutated[p:len(mutated) - q]
+
+
+_STR = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'')
+_OUT_LINE = re.compile(r"\b(print|println|printf|puts|console\.log|System\.out|Console\.Write|fmt\.Print|cout|return|yield)\b")
+
+
+def _slip_text(body: str) -> str | None:
+    """A believable typo in a piece of output text: a lost separator space, a changed separator, or a capital letter."""
+    if not body or body.startswith("\\") or "{" in body or "%" in body and len(body) <= 3:
+        return None
+    if ": " in body:
+        return body.replace(": ", ":", 1)
+    if ", " in body:
+        return body.replace(", ", ",", 1)
+    if " " in body.strip():
+        i = body.index(" ", len(body) - len(body.lstrip()))
+        return body[:i] + body[i + 1:]
+    if body in (" ", ","):
+        return "," if body == " " else ";"
+    if body[0].isalpha():
+        return (body[0].lower() if body[0].isupper() else body[0].upper()) + body[1:]
+    return None
+
+
+def output_slips(source: str, language: str = "python") -> list[tuple[str, dict, str]]:
+    """Wrong output: one string literal on a print/return line gets a small typo (one per line)."""
+    out, pos = [], 0
+    for no, line in enumerate(source.splitlines(True), 1):
+        code = line.split("#", 1)[0] if language == "python" else line.split("//", 1)[0]
+        if _OUT_LINE.search(code) and not code.lstrip().startswith(("#include", "import", "from ", "using ", "package ")):
+            for mm in _STR.finditer(code):
+                lit = mm.group(0)
+                prefix = code[max(0, mm.start() - 1):mm.start()]
+                if prefix.isalpha() and prefix.lower() not in ("f",):   # b"", r"" and similar
+                    continue
+                new = _slip_text(lit[1:-1])
+                if new is None:
+                    continue
+                s, e = pos + mm.start(), pos + mm.end()
+                out.append(("output_slip", {"operator": "output_slip", "auto": True, "kind": "output_text", "line": no,
+                                            "from": lit, "to": lit[0] + new + lit[-1]}, source[:s] + lit[0] + new + lit[-1] + source[e:]))
+        pos += len(line)
+    return out
+
+
+_INIT = re.compile(r"(?<![=!<>+\-*/%&|^])=\s*(0|1)\s*;")
+_ANDOR = re.compile(r"&&|\|\|")
+_PM = re.compile(r"(?<=[\w\])]) ([+-]) (?=[A-Za-z_(])")
+
+
+def logic_slips_clike(source: str, language: str) -> list[tuple[str, dict, str]]:
+    """C-family and JavaScript: wrong starting value, && / || swapped, + / - swapped (one site each per line)."""
+    out, pos = [], 0
+    for no, line in enumerate(source.splitlines(True), 1):
+        code = line.split("//", 1)[0]
+        scan = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`', lambda q: " " * len(q.group(0)), code)
+        if not code.lstrip().startswith("#"):
+            for rx, kind, fn in ((_INIT, "initial_value", lambda g: g.group(0).replace(g.group(1), "1" if g.group(1) == "0" else "0")),
+                                 (_ANDOR, "and_or", lambda g: "||" if g.group(0) == "&&" else "&&"),
+                                 (_PM, "plus_minus", lambda g: " - " if g.group(1) == "+" else " + ")):
+                mm = rx.search(scan)
+                if mm:
+                    s, e = pos + mm.start(), pos + mm.end()
+                    out.append(("value_slip", {"operator": "value_slip", "auto": True, "kind": kind, "line": no, "language": language},
+                                source[:s] + fn(mm) + source[e:]))
+        pos += len(line)
+    return out
+
+
+def bug_pool(source: str, seed: int, language: str = "python", limit: int = 30) -> list[tuple[str, dict, str]]:
+    """Candidate single defects for the multi-bug round, alternating kinds (operator, output, logic) so the first
+    confirmed ones are already a mix. Deterministic for a given code and seed."""
+    if language == "python":
+        base = _py_auto(source)
+    else:
+        base = _js_auto(source, language) + _order_auto(source, language) + logic_slips_clike(source, language)
+    cands = {c[2]: c for c in base + output_slips(source, language) if c[2] != source}
+    groups: dict[str, list] = {"operator": [], "output": [], "logic": []}
+    for c in sorted(cands.values(), key=lambda c: edit_of(source, c[2])[0]):
+        groups[kind_of(c[0])].append(c)
+    for k, xs in groups.items():   # rotate by the seed so different candidates get different bugs
+        if xs:
+            r = seed % len(xs)
+            groups[k] = xs[r:] + xs[:r]
+    out = []
+    while any(groups.values()) and len(out) < limit:
+        for k in ("operator", "output", "logic"):
+            if groups[k]:
+                out.append(groups[k].pop(0))
+    return out
+
+
+def _line(source: str, i: int) -> int:
+    return source.count("\n", 0, i)
+
+
+def pick_set(source: str, effective: list[tuple[str, dict, str]], target: int = BUG_TARGET) -> list[tuple[str, dict, str]]:
+    """Choose up to `target` confirmed defects covering as many kinds as possible: on separate lines first, then at
+    most two on a line when they do not touch."""
+    chosen, lines, spans = [], {}, []
+    def fits(c, per_line):
+        s, e, _ = edit_of(source, c[2])
+        ls = set(range(_line(source, s), _line(source, max(s, e - 1)) + 1))
+        apart = all(e + 1 < a or b + 1 < s for a, b in spans)   # never touching another defect
+        return ls, apart and all(lines.get(x, 0) < per_line for x in ls)
+    order = list(effective)
+    for want_new_kind, per_line in ((True, 1), (False, 1), (False, 2)):
+        for c in order:
+            if len(chosen) >= target or c in chosen:
+                continue
+            if want_new_kind and kind_of(c[0]) in {kind_of(x[0]) for x in chosen}:
+                continue
+            ls, ok = fits(c, per_line)
+            if ok:
+                chosen.append(c)
+                st, en, _ = edit_of(source, c[2])
+                spans.append((st, en))
+                for x in ls:
+                    lines[x] = lines.get(x, 0) + 1
+    return chosen
+
+
+def combine(source: str, picks: list[tuple[str, dict, str]]) -> str:
+    """Apply several non-overlapping single defects together (from the end of the file backwards)."""
+    out = source
+    for s, e, new in sorted((edit_of(source, c[2]) for c in picks), key=lambda x: -x[0]):
+        out = out[:s] + new + out[e:]
+    return out

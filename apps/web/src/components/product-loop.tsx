@@ -1,6 +1,6 @@
 "use client";
 /* An animated illustration of one HexaIQ sitting, used on the landing and sign-in pages:
-   prompt → code lands in the editor → tests pass → a bug is planted with the AI off → fixed by hand.
+   prompt → code lands in the editor → tests pass → bugs are planted with the AI off → fixed by hand.
    Purely presentational (no data, no API). With reduced motion it shows the finished state. */
 import clsx from "clsx";
 import { Bot, Check, Lock, Play, X } from "lucide-react";
@@ -25,7 +25,7 @@ const BUG_LINE = 4;
 const T = { type: 0, code: 3300, tests: 5600, passed: 7400, bug: 8800, fix: 11400, fixed: 12600, end: 15500 };
 type Phase = "type" | "code" | "tests" | "passed" | "bug" | "fix" | "fixed";
 const LABEL: Record<Phase, string> = { type: "Candidate describes the whole requirement", code: "AI writes the code straight into the editor", tests: "Running tests in an isolated sandbox",
-  passed: "BUILD passed — code frozen", bug: "Debug round: a bug is planted, AI switched off", fix: "Fixed by hand", fixed: "All tests pass again" };
+  passed: "BUILD passed — code frozen", bug: "Debug round: bugs are planted, AI switched off", fix: "Fixed by hand", fixed: "All tests pass again" };
 
 export function ProductLoop({ className, compact }: { className?: string; compact?: boolean }) {
   const reduce = useReducedMotion();

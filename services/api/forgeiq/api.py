@@ -321,9 +321,14 @@ def session_state(db, sess: m.Session, staff: bool = False) -> dict:
         "deadline_at": sess.deadline_at.isoformat() if sess.deadline_at else None, "time_limit_s": sess.time_limit_s,
         "code": snap.content if snap else None, "code_revision": sess.code_revision, "code_origin": snap.origin if snap else None,
         "build_passed": bool(sess.build_frozen_snapshot_id), "debug_state": sess.debug_state,
-        "debug": ({"variant_label": "Prepared debug variant" if mut.fallback_type != "NONE" else "Your accepted code with one injected defect",
+        "debug": ({"variant_label": "Prepared debug variant" if mut.fallback_type != "NONE" else
+                   (f"Your accepted code with {mut.recipe.get('count')} planted bugs" if mut.operator == "multi_bug" else "Your accepted code with one injected defect"),
+                   "bug_count": mut.recipe.get("count", 1) if mut.operator == "multi_bug" else 1,
                    "public_failing_test": mut.public_failing_key,
-                   "note": "A defect was introduced after your build passed. Find it and repair it by hand, then resubmit. The assistant and earlier versions are not available in this stage."}
+                   "note": (f"{mut.recipe.get('count')} bugs were planted after your build passed: wrong operators, wrong output text or logic slips. "
+                            "Each one breaks at least one test. Find and fix them all by hand, then submit. The assistant and earlier versions are not available in this stage."
+                            if mut.operator == "multi_bug" else
+                            "A defect was introduced after your build passed. Find it and repair it by hand, then resubmit. The assistant and earlier versions are not available in this stage.")}
                   if mut and sess.stage == "DEBUG" else None),
         "challenge": {"slug": cv.challenge.slug, "title": cv.challenge.title, "version": cv.version, "difficulty": cv.challenge.difficulty,
                       "statement_md": __import__("forgeiq.languages", fromlist=["x"]).statement_for(cv.statement_md, sess.language), "language": sess.language, "public_tests": public,

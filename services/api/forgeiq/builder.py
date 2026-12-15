@@ -25,7 +25,7 @@ from .service import DomainError
 router = APIRouter()
 
 LANG_NAMES = {"python": "Python", "javascript": "JavaScript", "java": "Java", "cpp": "C++", "c": "C", "csharp": "C#", "go": "Go"}
-LIMITS = {"problems": (1, 5), "minutes": (15, 240), "prompts": (5, 200), "public_tests": (1, 6), "hidden_tests": (2, 12), "pass_mark": (0, 100)}
+LIMITS = {"problems": (1, 5), "minutes": (15, 240), "prompts": (5, 200), "public_tests": (2, 6), "hidden_tests": (4, 14), "pass_mark": (0, 100)}
 
 
 def _languages() -> list[str]:
@@ -92,6 +92,15 @@ def _json(text: str) -> dict | None:
     return None
 
 
+TESTS_MIN, TESTS_MAX = 10, 16   # build test cases per problem
+
+
+def _test_split(pub: int, hid: int) -> dict:
+    """Every problem has 10-16 build test cases: hidden tests are added or removed to fit."""
+    hid = max(TESTS_MIN - pub, min(TESTS_MAX - pub, hid))
+    return {"public_tests": pub, "hidden_tests": hid}
+
+
 def _clamp(v, key, default):
     lo, hi = LIMITS[key]
     try:
@@ -107,7 +116,7 @@ def normalize_spec(spec: dict) -> dict:
     for p in (spec.get("problems") or [])[:LIMITS["problems"][1]]:
         d = str(p.get("difficulty") or "medium").lower()
         probs.append({"topic": str(p.get("topic") or "Your choice")[:300], "difficulty": d if d in ("easy", "medium", "hard") else "medium",
-                      "public_tests": _clamp(p.get("public_tests"), "public_tests", 3), "hidden_tests": _clamp(p.get("hidden_tests"), "hidden_tests", 5)})
+                      **_test_split(_clamp(p.get("public_tests"), "public_tests", 3), _clamp(p.get("hidden_tests"), "hidden_tests", 9))})
     if not probs:
         raise DomainError(422, "bad_spec", "The assessment needs at least one problem.")
     return {"title": str(spec.get("title") or "AI-built assessment")[:200], "minutes": _clamp(spec.get("minutes"), "minutes", 45 * len(probs)),
@@ -128,7 +137,7 @@ Collect these values:
 - title of the assessment
 - number of problems (1 to 5)
 - for each problem: a topic or scenario (the admin may say "your choice"), difficulty (easy, medium or hard),
-  number of public tests (1 to 6) and hidden tests (2 to 12)
+  number of public tests (2 to 6) and hidden tests; public + hidden must be 10 to 16 test cases per problem
 - total duration in minutes (15 to 240; suggest about 30 minutes per easy, 40 per medium, 55 per hard problem)
 - prompts allowed per problem (5 to 200; suggest 40)
 - languages candidates may choose, from: {languages}
@@ -144,7 +153,7 @@ Reply with ONLY a JSON object, no other text:
 {{"reply": "<your message to the admin, plain text, short>", "spec": null}}
 or, after confirmation:
 {{"reply": "<short confirmation>", "spec": {{"title": "...", "minutes": 90, "prompts": 40, "pass_mark": 60, "languages": ["python"],
-  "problems": [{{"topic": "...", "difficulty": "medium", "public_tests": 3, "hidden_tests": 5}}]}}}}"""
+  "problems": [{{"topic": "...", "difficulty": "medium", "public_tests": 3, "hidden_tests": 9}}]}}}}"""
 
 
 class Msg(BaseModel):
@@ -201,7 +210,7 @@ def scripted_chat(messages: list[dict]) -> dict:
     if not diffs and not defaults:
         missing.append("What difficulty: easy, medium or hard? You can give one per problem.")
     if (pub is None or hid is None) and not defaults:
-        missing.append("How many public and hidden tests per problem? For example 3 public and 5 hidden.")
+        missing.append("How many public and hidden tests per problem? For example 3 public and 9 hidden (10 to 16 in total).")
     if minutes is None and not defaults:
         missing.append("How long should it be, in minutes? About 40 minutes per medium problem works well.")
     if missing:
@@ -211,7 +220,7 @@ def scripted_chat(messages: list[dict]) -> dict:
     d = [diffs[min(i, len(diffs) - 1)] if diffs else "medium" for i in range(n)]
     spec = normalize_spec({"title": f"{n}-problem AI coding assessment", "minutes": minutes or sum({"easy": 30, "medium": 40, "hard": 55}[x] for x in d),
                            "prompts": prompts or 40, "pass_mark": 60, "languages": langs or ["python"],
-                           "problems": [{"topic": "Sample library", "difficulty": d[i], "public_tests": pub or 3, "hidden_tests": hid or 5} for i in range(n)]})
+                           "problems": [{"topic": "Sample library", "difficulty": d[i], "public_tests": pub or 3, "hidden_tests": hid or 9} for i in range(n)]})
     summary = (f"Here is the plan: {n} problem{'s' if n > 1 else ''} ({', '.join(d)}), {spec['problems'][0]['public_tests']} public and "
                f"{spec['problems'][0]['hidden_tests']} hidden tests each, then one debug round. {spec['minutes']} minutes, {spec['prompts']} prompts per problem, "
                f"{', '.join(LANG_NAMES[x] for x in spec['languages'])}, pass mark {spec['pass_mark']}%.")
@@ -308,6 +317,11 @@ def _draft_one(ctx: Ctx, p: dict, index: int, avoid: list[str]) -> dict:
     pub, hid = sum(t["visibility"] == "PUBLIC" for t in tests), sum(t["visibility"] == "HIDDEN" for t in tests)
     if pub < 1 or hid < 1:
         errs.append("The draft needs at least one public and one hidden test.")
+    if mode != "SCRIPTED" and len(tests) > TESTS_MAX:   # the AI wrote too many: keep the asked number of each kind
+        tests = [t for t in tests if t["visibility"] == "PUBLIC"][:p["public_tests"]] + [t for t in tests if t["visibility"] == "HIDDEN"][:TESTS_MAX - min(pub, p["public_tests"])]
+        pub, hid = sum(t["visibility"] == "PUBLIC" for t in tests), sum(t["visibility"] == "HIDDEN" for t in tests)
+    if not TESTS_MIN <= len(tests) <= TESTS_MAX:
+        errs.append(f"Each problem needs {TESTS_MIN} to {TESTS_MAX} test cases; this draft has {len(tests)}. Press Regenerate.")
     if "def solve" not in d["reference_solution"]:
         errs.append("The reference solution does not define solve(payload).")
     if not errs:
@@ -319,8 +333,8 @@ def _draft_one(ctx: Ctx, p: dict, index: int, avoid: list[str]) -> dict:
 class ProblemGenIn(BaseModel):
     topic: str = Field(min_length=3, max_length=300)
     difficulty: str = Field(default="medium", pattern="^(easy|medium|hard)$")
-    public_tests: int = Field(default=3, ge=1, le=6)
-    hidden_tests: int = Field(default=5, ge=2, le=12)
+    public_tests: int = Field(default=3, ge=2, le=6)
+    hidden_tests: int = Field(default=9, ge=4, le=14)
 
 
 @router.post("/api/builder/problem")
@@ -332,7 +346,7 @@ def generate_problem(body: ProblemGenIn, ctx: Ctx = Depends(role("ADMIN")), db=D
     auth.rate_limit(db, f"builder-draft:{ctx.user.id}", 30, 600)
     if _mode(ctx.user.org_id) == "SCRIPTED":
         raise DomainError(409, "scripted", "AI problem generation needs a live AI connection. Use the template or write the problem yourself.")
-    p = {"topic": body.topic.strip(), "difficulty": body.difficulty, "public_tests": body.public_tests, "hidden_tests": body.hidden_tests}
+    p = {"topic": body.topic.strip(), "difficulty": body.difficulty, **_test_split(body.public_tests, body.hidden_tests)}
     d = _draft_one(ctx, p, 0, [])
     if not d["ok"]:
         return {"ok": False, "errors": d["errors"]}

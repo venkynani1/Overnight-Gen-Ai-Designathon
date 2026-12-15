@@ -50,6 +50,8 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
     debug = [t for t in cv.tests if t.suite == "DEBUG"]
     if not any(t.visibility == "PUBLIC" for t in build) or not any(t.visibility == "HIDDEN" for t in build):
         err("BUILD suite needs at least one public and one hidden test.")
+    if not 10 <= len(build) <= 16:
+        err(f"Each problem needs 10 to 16 build test cases; this one has {len(build)}.")
     roles = any(t.tags for t in debug)
     if not debug:
         err("DEBUG suite is empty.")

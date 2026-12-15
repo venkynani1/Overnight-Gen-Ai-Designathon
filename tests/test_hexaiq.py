@@ -31,7 +31,7 @@ def test_problem_template_round_trip_publishes_a_validated_problem(admin):
     assert wb.sheetnames == ["How to fill", "Problem", "Test cases"]
     r = admin.post("/api/problems/upload", {"filename": "t.xlsx", "content_b64": base64.b64encode(x.content).decode()}).json()
     assert r["ok"], r
-    assert r["tests"] == 8 and r["checks"]["reference"]["passed"] == 8 and r["checks"]["recipes"][0]["valid"]
+    assert r["tests"] == 15 and r["checks"]["reference"]["passed"] == 15 and r["checks"]["recipes"][0]["valid"]
     ch = next(c for c in admin.get("/api/challenges").json() if c["title"] == "Overdue Invoice Summary")
     assert ch["versions"][0]["status"] == "PUBLISHED"
     # a second upload of the same file gets its own problem, never overwriting the first
@@ -171,8 +171,11 @@ def test_problem_without_debug_setup_publishes_and_the_ai_plants_a_tested_bug(ad
     st = cand.get(f"/api/sessions/{sid}").json()
     assert st["stage"] == "DEBUG" and st["status"] == "ACTIVE", st
     rv = evaluator.get(f"/api/review/sessions/{sid}").json()
-    assert rv["mutation"]["operator"] == "ai_bug"                       # the crashing proposal was rejected by the tests
-    assert st["code"] == bug                                            # the candidate repairs THEIR code with one defect
+    mut = rv["mutation"]
+    ops = [b["operator"] for b in mut["recipe"]["bugs"]] if mut["operator"] == "multi_bug" else [mut["operator"]]
+    assert ops[0] == "ai_bug"                                           # the crashing proposal was rejected by the tests
+    from forgeiq import mutation
+    assert mutation.edit_of(ref, bug)[2] in st["code"] and st["code"] != ref   # THEIR code, with the AI's defect among the planted ones
 
 
 def test_ai_proposals_that_rewrite_too_much_or_announce_the_bug_are_refused():
@@ -326,7 +329,7 @@ def test_ai_builder_asks_drafts_with_computed_outputs_and_creates_a_multi_proble
     for i in range(2):
         d = admin.post("/api/builder/draft", {"spec": spec, "index": i, "avoid": [x["title"] for x in drafts]}).json()
         assert d["ok"], d
-        assert d["counts"]["asked_public"] == 2 and d["counts"]["asked_hidden"] == 3 and d["counts"]["public"] >= 1 and d["counts"]["hidden"] >= 1
+        assert d["counts"]["asked_public"] == 2 and d["counts"]["asked_hidden"] == 8 and d["counts"]["public"] >= 1 and d["counts"]["hidden"] >= 1
         assert all(t["expected"] is not None for t in d["problem"]["tests"])   # computed by running the reference
         drafts.append(d["problem"])
     assert drafts[0]["title"] != drafts[1]["title"]
@@ -351,7 +354,8 @@ def test_ai_builder_live_path_publishes_new_problems_through_validation(admin, m
                        {"visibility": "PUBLIC", "name": "on the due day", "input": {"invoices": [{"id": "c", "due": 4, "paid": 4}]}},
                        {"visibility": "HIDDEN", "name": "empty", "input": {"invoices": []}},
                        {"visibility": "HIDDEN", "name": "sorted ids", "input": {"invoices": [{"id": "z", "due": 1, "paid": 9}, {"id": "m", "due": 1, "paid": 2}, {"id": "q", "due": 5, "paid": 5}]}},
-                       {"visibility": "HIDDEN", "name": "all late", "input": {"invoices": [{"id": "x", "due": 0, "paid": 1}, {"id": "y", "due": 0, "paid": 3}]}}]}
+                       {"visibility": "HIDDEN", "name": "all late", "input": {"invoices": [{"id": "x", "due": 0, "paid": 1}, {"id": "y", "due": 0, "paid": 3}]}},
+                       *[{"visibility": "HIDDEN", "name": f"more {i}", "input": {"invoices": [{"id": f"k{i}", "due": i, "paid": i + (i % 3) - 1}, {"id": f"j{i}", "due": 2, "paid": i}]}} for i in range(7)]]}
     replies = iter([json.dumps({"reply": "Confirmed.", "spec": {"title": "Live built", "minutes": 30, "prompts": 30, "languages": ["python"],
                                                                  "problems": [{"topic": "invoices", "difficulty": "easy", "public_tests": 2, "hidden_tests": 3}]}}),
                     "```json\n" + json.dumps(draft) + "\n```"])
