@@ -25,7 +25,7 @@ export function useMe(roles?: string[]) {
 
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; hint?: string };
 const NAV: Record<string, NavItem[]> = {
-  SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/invoices", label: "Invoices", icon: FileText }, { href: "/super/leads", label: "Enquiries", icon: Inbox }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
+  SUPER_ADMIN: [{ href: "/super", label: "Overview", icon: LayoutDashboard }, { href: "/super/companies", label: "Companies", icon: Building2 }, { href: "/super/demo", label: "Demo access", icon: KeyRound }, { href: "/super/invoices", label: "Invoices", icon: FileText }, { href: "/super/leads", label: "Enquiries", icon: Inbox }, { href: "/admin/audit", label: "Audit log", icon: ScrollText }],
   ADMIN: [{ href: "/admin", label: "Overview", icon: LayoutDashboard }, { href: "/admin/assessments", label: "Assessments", icon: ClipboardList },
     { href: "/admin/challenges", label: "Problems", icon: BookOpen }, { href: "/admin/builder", label: "Build with AI", icon: Wand2, hint: "new" }, { href: "/admin/invitations", label: "Invitations", icon: Mail },
     { href: "/admin/results", label: "Results", icon: BarChart3 }, { href: "/admin/live", label: "Live proctoring", icon: Radar }, { href: "/admin/study", label: "Accuracy", icon: Target }, { href: "/admin/analytics", label: "Analytics", icon: LineChart },

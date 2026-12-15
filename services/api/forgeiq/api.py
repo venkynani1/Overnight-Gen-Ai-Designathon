@@ -1689,6 +1689,10 @@ from .jd import router as _jd_router  # noqa: E402
 app.include_router(_jd_router)
 from .livecall import router as _live_call_router  # noqa: E402
 app.include_router(_live_call_router)
+from .demo import router as _demo_router  # noqa: E402
+app.include_router(_demo_router)
+from .portal import router as _portal_router  # noqa: E402
+app.include_router(_portal_router)
 from .privacy import router as _privacy_router  # noqa: E402
 app.include_router(_privacy_router)
 from .leads import router as _leads_router  # noqa: E402

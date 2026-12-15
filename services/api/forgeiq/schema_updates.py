@@ -131,6 +131,14 @@ STATEMENTS = [
        user_id VARCHAR(32) NOT NULL REFERENCES users(id), session_id VARCHAR(32) REFERENCES sessions(id), assessment_id VARCHAR(32),
        kind VARCHAR(24) NOT NULL, title VARCHAR(200) NOT NULL, body TEXT NOT NULL DEFAULT '', read_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
     "CREATE INDEX IF NOT EXISTS ix_alerts_user_id ON alerts (user_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS demo_portals (id VARCHAR(32) PRIMARY KEY, org_id VARCHAR(32) NOT NULL REFERENCES organizations(id),
+       username VARCHAR(80) NOT NULL UNIQUE, password_hash VARCHAR(300) NOT NULL, session_hash VARCHAR(64), session_expires TIMESTAMPTZ,
+       created_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS ix_demo_portals_org_id ON demo_portals (org_id)",
+    """CREATE TABLE IF NOT EXISTS portal_events (id VARCHAR(32) PRIMARY KEY, portal_id VARCHAR(32) NOT NULL REFERENCES demo_portals(id) ON DELETE CASCADE,
+       event VARCHAR(40) NOT NULL, delivery_id VARCHAR(64), signature_ok BOOLEAN NOT NULL DEFAULT false, body JSONB NOT NULL DEFAULT '{}',
+       received_at TIMESTAMPTZ NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS ix_portal_events_portal_id ON portal_events (portal_id, received_at)",
 ]
 
 

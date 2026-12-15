@@ -24,6 +24,16 @@ export default function PrivacyRequests() {
   const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
   return (
     <Shell roles={["ADMIN"]} title="Candidate data requests">
+      <Card className="mb-4 max-w-4xl p-4 text-sm text-slate-300">
+        <h2 className="font-semibold text-slate-50">What a data request is</h2>
+        <p className="mt-1">Under India&apos;s Digital Personal Data Protection Act 2023 (and the GDPR for candidates in Europe), a person can ask a company for a copy of the personal data it holds about them, or ask for it to be erased. Candidates usually ask by email to HR or your privacy contact. This page is where you act on such a request for HexaIQ data.</p>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-400">
+          <li><b className="text-slate-200">Download their data</b> gives you one file with what HexaIQ holds about that candidate in your company: each attempt, every prompt they wrote, every version of their code, their scores with the reasons, and your hiring decision. Photos are not in the file; it lists how many are held, and you can show them on request. Send the file to the candidate.</li>
+          <li><b className="text-slate-200">Erase their data</b> permanently deletes their attempts, photos, ID images and scores in your company. It cannot be undone, and their results disappear from your reports.</li>
+          <li>Every request is written to the log on the right (who, when, what), which is your record that the request was handled. Other companies&apos; data is never touched.</li>
+          <li>Separately from requests, photos and identity data are deleted automatically after your retention period.</li>
+        </ul>
+      </Card>
       <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
         <Card className="p-5">
           <h2 className="font-semibold text-slate-50">Handle a request</h2>

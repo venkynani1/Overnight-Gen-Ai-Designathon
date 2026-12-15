@@ -112,6 +112,9 @@ def role(*roles: str):
             org = db.get(m.Organization, ctx.user.org_id)
             if org is not None and org.status == "SUSPENDED":
                 raise DomainError(403, "company_suspended", "Your company's HexaIQ account is suspended. Contact HexaIQ to restore access.")
+            demo_end = (org.plan or {}).get("demo_expires_at") if org is not None and (org.plan or {}).get("demo") else None
+            if demo_end and demo_end < m.now().isoformat():
+                raise DomainError(403, "demo_ended", "This demo access has ended. Contact HexaIQ to extend it or to set up your company account.")
             db.commit()
         return ctx
     return dep

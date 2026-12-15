@@ -28,6 +28,7 @@ export default function Integrations() {
         <p className="mt-1.5 text-slate-400">It is optional. If you only use HexaIQ&apos;s Results page and Excel downloads, you can ignore this page. Setting it up is a one-time task for your IT team.</p>
       </Card>
       <EmailTest />
+      <DemoPortal onChange={() => { setF(null); q.refetch(); }} />
       {!q.data || !f ? <Spinner /> : (
         <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <Card className="p-5">
@@ -96,6 +97,32 @@ function EmailTest() {
       {res && (res.sent
         ? <Alert tone="ok" className="mt-3">Accepted by {res.provider?.provider === "smtp" ? res.provider.host : res.provider?.provider} for delivery. Check the inbox (and spam) of {to}.</Alert>
         : <Alert tone="error" className="mt-3">Not sent. {res.error}</Alert>)}
+    </Card>
+  );
+}
+
+function DemoPortal({ onChange }: { onChange: () => void }) {
+  const q = useQuery({ queryKey: ["demo-portal"], queryFn: () => api<{ portal: any }>("/admin/integrations/demo-portal") });
+  const [made, setMade] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const create = async () => {
+    setBusy(true); setErr(null);
+    try { const r = await api<{ portal: any }>("/admin/integrations/demo-portal", { body: {} }); setMade(r.portal); q.refetch(); onChange(); toast("Demo portal ready. The webhook now sends results to it."); }
+    catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
+  };
+  const p = q.data?.portal;
+  return (
+    <Card className="mb-4 max-w-3xl p-4 text-sm">
+      <h2 className="font-semibold text-slate-50">Try it with a demo results portal</h2>
+      <p className="mt-1 text-slate-400">Not connected to a hiring system yet? Create a sample portal that stands in for one. HexaIQ sends your webhook events to it exactly as it would to a real system; the portal checks each signature and keeps what arrived, behind its own sign-in. Creating it points your webhook at the portal.</p>
+      {p && !made && <p className="mt-2 text-slate-300">Portal user <span className="font-mono">{p.username}</span> · {p.events} event(s) received · {p.connected ? <Badge tone="teal">webhook connected</Badge> : <Badge tone="slate">webhook points elsewhere</Badge>} · <a className="text-teal-200 underline" href="/portal" target="_blank" rel="noreferrer">Open portal</a></p>}
+      {made && <div className="mt-3 rounded-lg border border-teal-500/40 bg-teal-500/10 p-3">
+        <div className="font-medium text-slate-50">Portal sign-in (shown once)</div>
+        <div className="mt-1 font-mono text-xs text-slate-200">Address: {made.url}<br />Username: {made.username}<br />Password: {made.password}</div>
+        <p className="mt-1.5 text-xs text-slate-400">Results are sent to {made.receives_at}. Press “Send test event” on the webhook card below to see one arrive.</p></div>}
+      {err && <Alert tone="error" className="mt-2">{err}</Alert>}
+      <Button className="mt-3" busy={busy} onClick={create}>{p ? "Create a new portal (new sign-in, events cleared)" : "Create demo portal"}</Button>
     </Card>
   );
 }

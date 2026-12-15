@@ -830,3 +830,26 @@ class Alert(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     read_at: Mapped[datetime | None] = ts(nullable=True)
     created_at: Mapped[datetime] = ts(default=now)
+
+
+class DemoPortal(Base):
+    """A sample "HR system" that receives a company's webhook events, so the integration can be tried end to end."""
+    __tablename__ = "demo_portals"
+    id: Mapped[str] = pk()
+    org_id: Mapped[str] = fk("organizations.id", index=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(300))
+    session_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)   # the portal's own sign-in (not a HexaIQ login)
+    session_expires: Mapped[datetime | None] = ts(nullable=True)
+    created_at: Mapped[datetime] = ts(default=now)
+
+
+class PortalEvent(Base):
+    __tablename__ = "portal_events"
+    id: Mapped[str] = pk()
+    portal_id: Mapped[str] = fk("demo_portals.id", index=True)
+    event: Mapped[str] = mapped_column(String(40))
+    delivery_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    signature_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    body: Mapped[dict] = mapped_column(J, default=dict)
+    received_at: Mapped[datetime] = ts(default=now)
