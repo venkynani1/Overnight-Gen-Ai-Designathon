@@ -566,6 +566,8 @@ def purge_assessments(db, org_id: str, keep: set[str] | None = None) -> int:
     if not ids:
         return 0
     p = {"a": ids}
+    from .privacy import _delete_objects   # camera stills, selfies and ID photos in the bucket go first
+    _delete_objects(db, list(db.execute(select(m.Session.id).where(m.Session.assessment_id.in_(ids))).scalars()))
     S = "(SELECT id FROM sessions WHERE assessment_id = ANY(:a))"
     for sql in [f"DELETE FROM test_results WHERE run_id IN (SELECT id FROM execution_runs WHERE session_id IN {S})",
                 f"DELETE FROM score_criteria WHERE scorecard_id IN (SELECT id FROM scorecards WHERE session_id IN {S})",

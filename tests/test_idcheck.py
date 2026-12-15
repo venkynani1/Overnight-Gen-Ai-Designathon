@@ -107,3 +107,25 @@ def test_id_check_required_and_full_number_refused(admin):
     r = _start(cand, sid, me, {"id_type": "PAN", "name_on_id": "ASHA RAO", "number_last4": "234F", "masked_image": JPEG})
     assert r.status_code == 200, r.text   # PAN: no QR, no card face found -> face not checked, name matches
     assert "id_name_mismatch" not in _types(sid)
+
+
+def test_deleting_assessments_removes_their_photos_from_the_bucket(admin, monkeypatch, tmp_path):
+    from forgeiq import manage, objectstore
+    from forgeiq import models as m
+    from forgeiq.db import session_scope
+    from sqlalchemy import select
+    s = get_settings()
+    monkeypatch.setattr(s, "object_store", "local"); monkeypatch.setattr(s, "local_store_dir", str(tmp_path))
+    monkeypatch.setattr(objectstore, "_store", None)
+    cand, sid = _attempt(admin, "idc-del@test.invalid", "Asha Rao")
+    me = _vec(11)
+    r = _start(cand, sid, me, {"id_type": "PAN", "name_on_id": "Asha Rao", "number_last4": "234F", "masked_image": JPEG, "id_face_embedding": me})
+    assert r.status_code == 200, r.text
+    assert len([p for p in tmp_path.rglob("*") if p.is_file()]) == 2          # selfie + masked ID photo in the store
+    with session_scope() as db:
+        aid = db.get(m.Session, sid).assessment_id
+        org = db.get(m.Assessment, aid).org_id
+        keep = {a.id for a in db.execute(select(m.Assessment).where(m.Assessment.org_id == org)).scalars()} - {aid}
+        manage.purge_assessments(db, org, keep=keep)
+        db.commit()
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []              # nothing left behind

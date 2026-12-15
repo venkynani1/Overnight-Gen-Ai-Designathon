@@ -387,6 +387,8 @@ def remove_company(oid: str, body: RemoveIn, ctx: Ctx = Depends(role("SUPER_ADMI
             moved += 1
     db.flush()
     name = o.name
+    from .privacy import _delete_objects   # the company's stored photos go before the rows that point at them
+    _delete_objects(db, list(db.execute(select(m.Session.id).where(m.Session.assessment_id.in_(own or {""}))).scalars()))
     removed = delete_tree(db, "organizations", {o.id})
     db.commit()
     return {"removed": name, "candidates_kept": moved,
