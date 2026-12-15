@@ -13,3 +13,4 @@ httpx
 pytest
 vercel
 cryptography
+pypdf

@@ -1,6 +1,6 @@
 "use client";
 import clsx from "clsx";
-import { Check, Loader2, RefreshCw, RotateCcw, Send, Sparkles } from "lucide-react";
+import { Check, FileText, Loader2, RefreshCw, RotateCcw, Send, Sparkles, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +11,8 @@ import { Alert, Badge, Button, Card, inputCls, Markdown } from "@/components/ui"
 
 type Msg = { role: "admin" | "ai"; text: string };
 type Draft = { status: "waiting" | "busy" | "ok" | "error"; problem?: any; errors?: string[]; counts?: any };
-type Saved = { msgs: Msg[]; text: string; mode: string | null; spec: any; drafts: Draft[]; created: any };
+type Jd = { role: string; seniority: string; years: number | null; skills: string[]; languages: string[]; domain: string; topics: string[]; recommended: { problems: number; difficulties: string[]; minutes: number }; summary: string };
+type Saved = { msgs: Msg[]; text: string; mode: string | null; spec: any; drafts: Draft[]; created: any; jd?: Jd | null };
 const KEY = "builder";
 
 const GREETING = "Tell me what you need: how many problems, the topics and the level. I'll ask about anything missing (difficulty, number of tests, duration, prompts), then draft every problem for you to review before anything is published.";
@@ -31,6 +32,10 @@ export default function Builder() {
   const [created, setCreated] = useState<any>(null);
   const [approveErrs, setApproveErrs] = useState<string[]>([]);
   const [restored, setRestored] = useState(false);
+  const [jd, setJd] = useState<Jd | null>(null);
+  const [jdBusy, setJdBusy] = useState(false);
+  const [jdErr, setJdErr] = useState<string | null>(null);
+  const [paste, setPaste] = useState<string | null>(null);   // null: paste box closed
   const router = useRouter();
   const loaded = useRef(false);
   const end = useRef<HTMLDivElement>(null);
@@ -66,10 +71,30 @@ export default function Builder() {
     setMsgs(next); setText("");
     await ask(next);
   };
-  const ask = async (next: Msg[]) => {
+  // Job description: read on the server (PDF, Word or text), analysed, then the assistant proposes a plan from it.
+  const importJd = async (body: Record<string, string>) => {
+    setJdBusy(true); setJdErr(null);
+    try {
+      const r = await api<{ analysis: Jd }>("/builder/jd", { body });
+      setJd(r.analysis); setPaste(null);
+      const next: Msg[] = [{ role: "ai", text: GREETING }, { role: "admin", text: `Build an assessment for this job description: ${r.analysis.role}` }];
+      setMsgs(next); setSpec(null); setDrafts([]); setCreated(null);
+      await ask(next, r.analysis);
+    } catch (e) { setJdErr((e as ApiError).message); }
+    finally { setJdBusy(false); }
+  };
+  const onFile = (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > 3 * 1024 * 1024) { setJdErr("The file is larger than 3 MB. Paste the job description text instead."); return; }
+    const rd = new FileReader();
+    rd.onload = () => importJd({ filename: f.name, data_b64: String(rd.result).split(",", 2)[1] || "" });
+    rd.onerror = () => setJdErr("The file could not be read. Paste the text instead.");
+    rd.readAsDataURL(f);
+  };
+  const ask = async (next: Msg[], withJd: Jd | null = jd) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api("/builder/chat", { body: { messages: next.slice(1) } });   // the greeting is client-side only
+      const r = await api("/builder/chat", { body: { messages: next.slice(1), jd: withJd } });   // the greeting is client-side only
       setMode(r.mode);
       setMsgs((m) => [...m, { role: "ai", text: r.reply }]);
       if (r.spec) { setSpec(r.spec); setCreated(null); setApproveErrs([]); draftAll(r.spec); }
@@ -94,18 +119,18 @@ export default function Builder() {
     const s = loadDraft<Saved>(KEY);
     loaded.current = true;
     if (!s || !s.msgs || s.msgs.length < 2) { if (s?.text) setText(s.text); return; }
-    setMsgs(s.msgs); setText(s.text || ""); setMode(s.mode); setSpec(s.spec); setDrafts(s.drafts || []); setCreated(s.created); setRestored(true);
-    if (s.msgs[s.msgs.length - 1].role === "admin") ask(s.msgs);   // the reply never arrived
+    setMsgs(s.msgs); setText(s.text || ""); setMode(s.mode); setSpec(s.spec); setDrafts(s.drafts || []); setCreated(s.created); setJd(s.jd || null); setRestored(true);
+    if (s.msgs[s.msgs.length - 1].role === "admin") ask(s.msgs, s.jd || null);   // the reply never arrived
     else if (s.spec && !s.created && (s.drafts || []).some((d) => d.status === "waiting" || d.status === "busy")) draftRest(s.spec, s.drafts);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (!loaded.current) return;
     if (msgs.length < 2 && !text.trim()) { clearDraft(KEY); return; }
-    saveDraft(KEY, { msgs, text, mode, spec, drafts, created } satisfies Saved);
-  }, [msgs, text, mode, spec, drafts, created]);
+    saveDraft(KEY, { msgs, text, mode, spec, drafts, created, jd } satisfies Saved);
+  }, [msgs, text, mode, spec, drafts, created, jd]);
   const startOver = () => {
-    clearDraft(KEY); setMsgs([{ role: "ai", text: GREETING }]); setText(""); setMode(null); setSpec(null); setDrafts([]); setCreated(null); setApproveErrs([]); setErr(null); setRestored(false);
+    clearDraft(KEY); setMsgs([{ role: "ai", text: GREETING }]); setText(""); setMode(null); setSpec(null); setDrafts([]); setCreated(null); setApproveErrs([]); setErr(null); setRestored(false); setJd(null); setJdErr(null); setPaste(null);
   };
   const allOk = drafts.length > 0 && drafts.every((d) => d.status === "ok");
 
@@ -118,6 +143,13 @@ export default function Builder() {
         <Card className="flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col p-0">
           <div className="flex items-center gap-2 border-b border-slate-900 px-4 py-3"><Sparkles className="h-4 w-4 text-teal-300" aria-hidden /><span className="font-semibold">Assessment assistant</span>
             {msgs.length > 1 && <button onClick={startOver} disabled={busy} className="ml-auto flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 disabled:opacity-50"><RotateCcw className="h-3.5 w-3.5" aria-hidden />Start over</button>}</div>
+          {jd && (
+            <div className="border-b border-slate-900 bg-violet-500/10 px-4 py-2.5 text-xs text-violet-100">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-50"><FileText className="h-3.5 w-3.5 text-violet-300" aria-hidden />Job description: {jd.role}</div>
+              <p className="mt-1">{jd.seniority[0].toUpperCase() + jd.seniority.slice(1)} level{jd.years ? `, ${jd.years}+ years` : ""}{jd.skills.length ? ` · ${jd.skills.slice(0, 6).join(", ")}` : ""}</p>
+              {jd.summary && <p className="mt-1 text-violet-200/80">{jd.summary}</p>}
+            </div>
+          )}
           {restored && <p className="border-b border-slate-900 bg-teal-500/10 px-4 py-2 text-xs text-teal-200">Your conversation and drafts were kept while you were away. Press “Start over” to begin a new one.</p>}
           <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3 text-sm" aria-live="polite">
             {msgs.map((m, i) => (
@@ -127,6 +159,27 @@ export default function Builder() {
             {msgs.length === 1 && (
               <div className="flex flex-wrap gap-2 pt-1">{STARTERS.slice(0, 2).map((s) => (
                 <button key={s} onClick={() => send(s)} className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:border-teal-600 hover:text-teal-200">{s}</button>))}</div>
+            )}
+            {msgs.length === 1 && (
+              <div className="rounded-lg border border-dashed border-violet-400/40 bg-violet-500/5 p-3">
+                <div className="font-medium text-slate-100">Start from a job description</div>
+                <p className="mt-1 text-xs text-slate-400">Upload or paste the job description you are hiring for. The assistant reads the role, level and skills, suggests problems that test that work, then asks how many problems you want, the level of each and the total time. The document is not stored.</p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <label className={clsx("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-500", jdBusy && "pointer-events-none opacity-60")}>
+                    {jdBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Upload className="h-3.5 w-3.5" aria-hidden />}{jdBusy ? "Reading the job description…" : "Upload PDF or Word"}
+                    <input type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" className="sr-only"
+                      onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} disabled={jdBusy} />
+                  </label>
+                  <button className="text-xs text-violet-200 underline" onClick={() => setPaste(paste === null ? "" : null)} disabled={jdBusy}>{paste === null ? "Paste the text instead" : "Close"}</button>
+                </div>
+                {paste !== null && (
+                  <div className="mt-2">
+                    <textarea rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} className={inputCls + " text-xs"} placeholder="Paste the job description here" aria-label="Job description text" />
+                    <Button size="sm" className="mt-2" busy={jdBusy} disabled={paste.trim().length < 40} reason="Paste a few lines of the job description first" onClick={() => importJd({ text: paste })}>Analyse job description</Button>
+                  </div>
+                )}
+                {jdErr && <p className="mt-2 text-xs text-rose-300" role="alert">{jdErr}</p>}
+              </div>
             )}
             <div ref={end} />
           </div>

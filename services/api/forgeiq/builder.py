@@ -129,7 +129,7 @@ def normalize_spec(spec: dict) -> dict:
 CHAT_SYSTEM = """You help a hiring administrator create a coding assessment on HexaIQ.
 
 How HexaIQ assessments work: the candidate solves one or more coding problems by prompting an AI (the AI writes the code),
-then a single debug round at the end plants one bug in each solution that passed, and the candidate fixes it by hand.
+then a debug round plants about five bugs in each solution that passed, and the candidate fixes them by hand.
 The debug round is always included. Each problem has public tests (the candidate sees them) and hidden tests.
 Every problem uses one function, solve(payload), taking a JSON object and returning a JSON object.
 
@@ -144,6 +144,9 @@ Collect these values:
 - pass mark in percent (suggest 60)
 
 Rules:
+- If a job description analysis is given below, base the title and every problem topic on it, recommend the number of
+  problems, the level of each problem (from the seniority and the number of problems) and the total time, and ask the
+  admin to confirm or change those three things before anything else.
 - Ask only about what is still missing, at most 3 short questions per turn, and offer a sensible default for each.
 - Use only values the admin gave or accepted. If the admin says "you decide" or "defaults", use the suggested defaults.
 - When every value is known, summarise the whole assessment in a few short lines and ask the admin to confirm.
@@ -163,6 +166,7 @@ class Msg(BaseModel):
 
 class ChatIn(BaseModel):
     messages: list[Msg] = Field(min_length=1, max_length=40)
+    jd: dict | None = None   # the job description analysis from /api/builder/jd, if the admin imported one
 
 
 @router.post("/api/builder/chat")
@@ -170,9 +174,12 @@ def chat(body: ChatIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     from . import auth
     auth.rate_limit(db, f"builder-chat:{ctx.user.id}", 40, 600)
     mode = _mode(ctx.user.org_id)
+    jd = _jd(body.jd)
     if mode == "SCRIPTED":
-        return {**scripted_chat([m.model_dump() for m in body.messages]), "mode": mode}
+        return {**scripted_chat([m.model_dump() for m in body.messages], jd), "mode": mode}
     system = CHAT_SYSTEM.format(languages=", ".join(f"{k} ({LANG_NAMES.get(k, k)})" for k in _languages()))
+    if jd:
+        system += "\n\nJob description analysis (from the document the admin imported):\n" + json.dumps(jd)
     msgs = [{"role": "user" if m.role == "admin" else "assistant", "content": m.text if m.role == "admin" else json.dumps({"reply": m.text, "spec": None})}
             for m in body.messages]
     out = _json(_llm(system, msgs, 4000, ctx.user.org_id))
@@ -182,10 +189,18 @@ def chat(body: ChatIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
     return {"reply": out["reply"][:2000], "spec": spec, "mode": mode}
 
 
+def _jd(a: dict | None) -> dict | None:
+    """Only the expected, size-limited fields of an imported job description analysis reach the AI."""
+    if not isinstance(a, dict):
+        return None
+    from .jd import clean_analysis
+    return clean_analysis(a, _languages())
+
+
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "single": 1}
 
 
-def scripted_chat(messages: list[dict]) -> dict:
+def scripted_chat(messages: list[dict], jd: dict | None = None) -> dict:
     """Deterministic builder for demo/test environments: reads the admin's messages for each value and asks for the rest."""
     said = " ".join(m["text"] for m in messages if m["role"] == "admin").lower()
     last = next((m["text"].lower() for m in reversed(messages) if m["role"] == "admin"), "")
@@ -205,11 +220,28 @@ def scripted_chat(messages: list[dict]) -> dict:
     prompts = num(r"(\d+)\s+prompts?")
     langs = [k for k, v in LANG_NAMES.items() if re.search(rf"(?<![a-z+#]){re.escape(v.lower())}(?![a-z+#])", said) and k in _languages()]
     missing = []
+    if jd:
+        rec = jd["recommended"]
+        if n is None and len(messages) <= 1:
+            from .jd import recommend
+            return {"reply": f"I read the job description: {jd['role']} ({jd['seniority']} level"
+                             + (f", {', '.join(jd['skills'][:4])}" if jd["skills"] else "") + "). "
+                             f"I suggest {rec['problems']} problems ({', '.join(rec['difficulties'])}) based on "
+                             f"{', '.join(t.rstrip('.') for t in jd['topics'][:rec['problems']])}, {rec['minutes']} minutes in total. "
+                             "How many problems do you want, what level should each be, and what is the total time limit? Reply 'use your suggestion' to accept.",
+                    "spec": None}
+        if re.search(r"\b(suggest|suggestion|recommend|as proposed|sounds good)\b", said):
+            n, diffs, minutes = n or rec["problems"], diffs or rec["difficulties"], minutes or rec["minutes"]
+            defaults = True
+        if n is not None and not diffs:
+            from .jd import recommend
+            diffs = recommend(jd["seniority"], min(5, n))["difficulties"]
+        langs = langs or jd["languages"]
     if n is None:
         missing.append("How many problems should the assessment have (1 to 5)? The debug round is added at the end automatically.")
     if not diffs and not defaults:
         missing.append("What difficulty: easy, medium or hard? You can give one per problem.")
-    if (pub is None or hid is None) and not defaults:
+    if (pub is None or hid is None) and not defaults and not jd:   # with a job description, 3 public + 9 hidden by default
         missing.append("How many public and hidden tests per problem? For example 3 public and 9 hidden (10 to 16 in total).")
     if minutes is None and not defaults:
         missing.append("How long should it be, in minutes? About 40 minutes per medium problem works well.")
@@ -218,9 +250,10 @@ def scripted_chat(messages: list[dict]) -> dict:
         return {"reply": intro + " ".join(missing[:3]) + ("" if len(missing) <= 3 else " (Defaults are fine for the rest.)"), "spec": None}
     n = n or 1
     d = [diffs[min(i, len(diffs) - 1)] if diffs else "medium" for i in range(n)]
-    spec = normalize_spec({"title": f"{n}-problem AI coding assessment", "minutes": minutes or sum({"easy": 30, "medium": 40, "hard": 55}[x] for x in d),
+    topics = (jd or {}).get("topics") or []
+    spec = normalize_spec({"title": f"{jd['role']} assessment" if jd else f"{n}-problem AI coding assessment", "minutes": minutes or sum({"easy": 30, "medium": 40, "hard": 55}[x] for x in d),
                            "prompts": prompts or 40, "pass_mark": 60, "languages": langs or ["python"],
-                           "problems": [{"topic": "Sample library", "difficulty": d[i], "public_tests": pub or 3, "hidden_tests": hid or 9} for i in range(n)]})
+                           "problems": [{"topic": topics[i] if i < len(topics) else "Sample library", "difficulty": d[i], "public_tests": pub or 3, "hidden_tests": hid or 9} for i in range(n)]})
     summary = (f"Here is the plan: {n} problem{'s' if n > 1 else ''} ({', '.join(d)}), {spec['problems'][0]['public_tests']} public and "
                f"{spec['problems'][0]['hidden_tests']} hidden tests each, then one debug round. {spec['minutes']} minutes, {spec['prompts']} prompts per problem, "
                f"{', '.join(LANG_NAMES[x] for x in spec['languages'])}, pass mark {spec['pass_mark']}%.")
