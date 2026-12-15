@@ -1271,6 +1271,7 @@ class ProctoringIn(BaseModel):
     seb: bool = False          # require Safe Exam Browser (kiosk mode); candidate requests are verified by Config Key
     screen_share: bool = False # the whole screen must be shared at the start; the proctor sees it in live checks (needs webcam)
     room_scan: bool = False    # strict: before starting, a phone photographs the room (4 sides) and the desk; nobody else, no phones
+    evidence_clips: bool = False  # save a short camera clip (5-15 s, with sound if the microphone is on) when a high-severity signal fires
     seb_keys: list[str] = Field(default_factory=list, max_length=5)   # extra Config Keys for SEB files an admin edited
     max_warnings: int = Field(default=3, ge=1, le=50)
     policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")

@@ -44,3 +44,28 @@ def test_phone_checkin_unlocks_start_only_when_the_room_is_clear(admin):
     kinds = {x.get("event_type") for x in ev.get("snapshots", [])}
     assert {f"checkin_{k}" for k in rooms} <= kinds, kinds
     assert Api().c.get("/api/m/not-a-token").status_code == 410
+
+
+def test_evidence_clips_only_around_serious_signals_and_capped(admin):
+    import base64 as b64
+    webm = "data:video/webm;base64," + b64.b64encode(b"\x1a\x45\xdf\xa3" + b"\x00" * 200).decode()
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
+    p = {"enabled": True, "webcam": True, "microphone": True, "evidence_clips": True, "max_warnings": 50, "policy": "flag"}
+    r = admin.post("/api/assessments", {"title": "Clips", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
+                                        "warn_thresholds": [0.7, 0.9], "candidate_emails": ["clips-1@test.invalid"], "proctoring": p})
+    cand = Api()
+    sid = cand.join(r.json()["sessions"][0]["join_token"])
+    assert cand.post(f"/api/sessions/{sid}/proctor/clip", {"video": webm, "event_type": "tab_hidden", "seconds": 9}).status_code == 422   # not serious
+    assert cand.post(f"/api/sessions/{sid}/proctor/clip", {"video": "data:video/webm;base64,AAAA", "event_type": "phone_detected", "seconds": 9}).status_code == 422
+    for i in range(11):
+        out = cand.post(f"/api/sessions/{sid}/proctor/clip", {"video": webm, "event_type": "phone_detected", "seconds": 12}).json()
+    assert out == {"saved": False, "reason": "limit"}                     # at most 10 per attempt
+    ev = admin.get(f"/api/review/sessions/{sid}/proctor").json()
+    clips = [s for s in ev["snapshots"] if s["kind"] == "clip"]
+    assert len(clips) == 10 and clips[0]["meta"] == {"seconds": 12, "audio": True} and clips[0]["image"]
+    # an assessment without clips refuses them
+    r2 = admin.post("/api/assessments", {"title": "No clips", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
+                                         "warn_thresholds": [0.7, 0.9], "candidate_emails": ["clips-2@test.invalid"], "proctoring": {**p, "evidence_clips": False}})
+    c2 = Api()
+    s2 = c2.join(r2.json()["sessions"][0]["join_token"])
+    assert c2.post(f"/api/sessions/{s2}/proctor/clip", {"video": webm, "event_type": "phone_detected", "seconds": 9}).json()["error"]["code"] == "clips_off"

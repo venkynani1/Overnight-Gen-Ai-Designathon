@@ -447,3 +447,58 @@ def evidence_object(key: str, exp: int, sig: str):
     if data is None:
         raise DomainError(403, "link_expired", "This image link has expired. Reopen the review page.")
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+
+
+# ------------------------------------------------------------------ evidence clips
+CLIP_MAX = 10                       # per attempt
+CLIP_TYPES = {"phone_detected", "multiple_faces", "voice_detected", "face_missing", "identity_mismatch", "background_noise"}
+
+
+class ClipIn(BaseModel):
+    video: str = Field(max_length=3_000_000)            # data:video/webm;base64,...  (about 5-17 s at 360p)
+    event_type: str = Field(max_length=40)
+    seconds: int = Field(ge=1, le=60)
+
+
+@router.post("/api/sessions/{sid}/proctor/clip")
+def upload_clip(sid: str, body: ClipIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """A short camera clip around a high-severity signal (only when the assessment saves clips). The browser keeps
+    a rolling ~12 s recording in memory and uploads it only when such a signal fires; nothing else is uploaded."""
+    import base64
+    import binascii
+    import hashlib
+    sess = auth.authorize_session(db, ctx, sid)
+    p = sess.proctoring or {}
+    if not (p.get("enabled") and p.get("webcam") and p.get("evidence_clips")):
+        raise DomainError(409, "clips_off", "This assessment does not save video clips.")
+    if body.event_type not in CLIP_TYPES:
+        raise DomainError(422, "bad_type", "Clips are only saved for high-severity signals.")
+    if not body.video.startswith("data:video/webm"):
+        raise DomainError(422, "bad_video", "Only WebM clips are accepted.")
+    n = db.execute(select(func.count()).select_from(m.ProctorSnapshot).where(m.ProctorSnapshot.session_id == sid, m.ProctorSnapshot.kind == "clip")).scalar()
+    if n >= CLIP_MAX:
+        return {"saved": False, "reason": "limit"}
+    try:
+        data = base64.b64decode(body.video.split(",", 1)[1], validate=True)
+    except (ValueError, binascii.Error, IndexError) as e:
+        raise DomainError(422, "bad_video", "The clip could not be read.") from e
+    if not data.startswith(b"\x1a\x45\xdf\xa3"):          # the WebM/Matroska signature
+        raise DomainError(422, "bad_video", "Only WebM clips are accepted.")
+    snap = m.ProctorSnapshot(session_id=sid, kind="clip", event_type=body.event_type, meta={"seconds": body.seconds, "audio": bool(p.get("microphone"))})
+    st = objectstore.store()
+    db.add(snap)
+    db.flush()
+    if st is None:
+        snap.image = body.video
+    else:
+        a = db.get(m.Assessment, sess.assessment_id)
+        snap.object_key = f"proctor/{a.org_id}/{sess.assessment_id}/{sid}/{snap.id}.webm"
+        snap.size_bytes, snap.sha256 = len(data), hashlib.sha256(data).hexdigest()
+        try:
+            st.put(snap.object_key, data, "video/webm")
+        except objectstore.StoreError as e:
+            db.rollback()
+            raise DomainError(503, "store_unavailable", "The clip could not be stored.") from e
+    integrity(db, sid, "evidence_clip", {"for": body.event_type, "seconds": body.seconds, "snapshot_id": snap.id})
+    db.commit()
+    return {"saved": True, "id": snap.id}

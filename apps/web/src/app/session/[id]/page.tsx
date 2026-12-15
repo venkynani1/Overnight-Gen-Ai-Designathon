@@ -7,6 +7,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
+import { blobToDataUrl, startClips, type Clips } from "@/lib/clips";
+
+const CLIP_TYPES = new Set(["phone_detected", "multiple_faces", "voice_detected", "face_missing", "identity_mismatch", "background_noise"]);
 import { CandidateLiveCall, ScreenShareGate, useScreenShare } from "@/components/live-call-candidate";
 import { devtoolsSuspected, enterFullscreen, keyCounter, lockEscape, screensExtended, virtualCamera, watchScreens, watchTabs } from "@/lib/guard";
 import { LANGS } from "@/lib/langs";
@@ -252,7 +255,9 @@ function WorkspaceView() {
 
   // ---- proctoring (only when the administrator enabled it and the candidate consented)
   const proctor = s?.proctoring;
+  const clipsRef = useRef<Clips | null>(null);   // evidence clips: a rolling recording, uploaded only around a serious signal
   const report = useCallback(async (type: string, meta: Record<string, any> = {}) => {
+    if (CLIP_TYPES.has(type)) clipsRef.current?.flag(type);
     try {
       const r = await api(`/sessions/${id}/integrity`, { body: { type, meta } });
       if (r.action === "submitted") { router.replace(`/session/${id}/result`); return; }
@@ -327,6 +332,13 @@ function WorkspaceView() {
     let stopMonitor: (() => void) | null = null;
     return () => { stopped = true; stopMonitor?.(); stream?.getTracks().forEach((t) => t.stop()); setCamStream(null); };
   }, [active, proctor?.enabled, proctor?.webcam, proctor?.microphone, report]);
+  useEffect(() => {
+    if (!camStream || !active || !proctor?.evidence_clips) return;
+    clipsRef.current = startClips(camStream, async (video, type, seconds) => {
+      try { await api(`/sessions/${id}/proctor/clip`, { body: { video: await blobToDataUrl(video), event_type: type, seconds } }); } catch { /* a lost clip is not retried */ }
+    });
+    return () => { clipsRef.current?.stop(); clipsRef.current = null; };
+  }, [camStream, active, proctor?.evidence_clips, id]);
   const screenShare = useScreenShare(!!(proctor?.enabled && proctor?.screen_share), active, report);
   const sharedOnce = useRef(false);
   if (screenShare.stream) sharedOnce.current = true;

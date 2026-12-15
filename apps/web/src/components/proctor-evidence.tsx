@@ -5,7 +5,7 @@ import { api, when } from "@/lib/api";
 import { Alert, Badge, Dialog, Spinner } from "./ui";
 
 const LABEL: Record<string, string> = { id_qr_invalid: "Aadhaar QR signature invalid", id_qr_mismatch: "Aadhaar QR differs from card", id_name_mismatch: "Name on ID differs", id_face_mismatch: "ID photo differs from selfie", id_check_missing: "ID check missing", identity_mismatch: "Face did not match", identity_unverified: "Face not re-checked", liveness_failed: "Liveness check incomplete", phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
-  voice_detected: "Sustained talking", background_noise: "Loud background noise", monitoring_degraded: "Camera checks not running", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
+  voice_detected: "Sustained talking", background_noise: "Loud background noise", evidence_clip: "Video clip saved", room_scan_issue: "Room scan: retake needed", room_scan_done: "Room scan completed", phone_checkin_done: "Phone check-in completed", checkin_room_front: "Room scan: in front", checkin_room_left: "Room scan: left", checkin_room_right: "Room scan: right", checkin_room_behind: "Room scan: behind", checkin_desk: "Room scan: desk", monitoring_degraded: "Camera checks not running", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   large_paste: "Large paste", device_detected: "Other device", second_screen: "Second display", multiple_tabs: "Second tab",
   virtual_camera: "Virtual camera", devtools_suspected: "Developer tools", monitoring_silent: "Monitoring went silent",
   prompt_not_typed: "Prompt not typed", large_edit: "Large code change", focus_lost: "Window lost focus", snapshot_restore: "Restored earlier code" };
@@ -20,6 +20,7 @@ export function ProctorEvidence({ sid }: { sid: string }) {
   const d = q.data;
   if (!d.proctoring?.enabled) return <p className="text-sm text-slate-500">This assessment was not proctored.</p>;
   const flagged = d.snapshots.filter((s: any) => s.kind === "event");
+  const clips = d.snapshots.filter((s: any) => s.kind === "clip");
   const periodic = d.snapshots.filter((s: any) => s.kind === "periodic");
   const counted = new Set(d.counted_types);
   return (
@@ -40,6 +41,15 @@ export function ProctorEvidence({ sid }: { sid: string }) {
           <p className="mt-1 text-xs text-slate-500">Red is high severity, amber medium, grey low. Signals marked "counts" count towards the warning limit; the rest are for review only. Signals are evidence for a human decision and never change the score.</p>
         </div>
       </div>
+      {clips.length > 0 && <div>
+        <h3 className="mb-2 font-semibold">Video clips of flagged moments ({clips.length})</h3>
+        <p className="mb-2 text-xs text-slate-500">Each clip covers the seconds before and about 5 seconds after a high-severity signal{clips.some((c: any) => c.meta?.audio) ? ", with sound" : ""}. Nothing else was recorded.</p>
+        <div className="grid gap-3 sm:grid-cols-2">{clips.map((c: any) => (
+          <figure key={c.id} className="overflow-hidden rounded-lg border border-red-500/30 bg-black">
+            {c.image ? <video src={c.image} controls preload="metadata" className="aspect-video w-full" aria-label={`Clip: ${LABEL[c.event_type] || c.event_type}`} /> : <div className="grid aspect-video place-items-center text-xs text-slate-500">Clip deleted</div>}
+            <figcaption className="bg-slate-950 p-2 text-xs"><span className="font-semibold text-red-200">{LABEL[c.event_type] || c.event_type}</span> · {when(c.at)} · {c.meta?.seconds ?? "?"} s</figcaption>
+          </figure>))}</div>
+      </div>}
       <div>
         <h3 className="mb-2 font-semibold">Flagged moments ({flagged.length})</h3>
         {flagged.length === 0 ? <p className="text-slate-500">No photo was flagged.</p> : (
