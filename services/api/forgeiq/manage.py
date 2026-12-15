@@ -444,22 +444,39 @@ def upload_problem(body: UploadIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends
     return publish_problem(db, ctx, prob, tests)
 
 
-def publish_problem(db, ctx: Ctx, prob: dict, tests: list[dict], commit: bool = True) -> dict:
-    """Create and validate one problem from template fields and tests (blank expected values are computed by running
-    the reference solution in the isolated runner). Published only if every check passes; otherwise kept as a draft."""
-    from .runner import RunnerUnavailable, get_runner, run_one
-    from .validation import validate_version
-    ref = str(prob["reference_solution"])
+def fill_expected(ref: str, tests: list[dict]) -> str | None:
+    """Fill blank expected values by running the reference solution on every such input in ONE sandbox (a fresh
+    sandbox per test took several seconds each). Returns an error message, or None. Touches no database."""
+    from .runner import RunnerUnavailable, get_runner, run_batch
+    todo = [t for t in tests if not t["has_expected"]]
+    if not todo:
+        return None
     try:
-        r = get_runner()
-        for t in tests:   # fill blank expected values from the reference solution, in the isolated runner
-            if not t["has_expected"]:
-                out = run_one(r, ref, t["input"], None)
-                if out["actual"] is None:
-                    return {"ok": False, "errors": [f"Your reference solution did not return a JSON result for test {t['key']} ({out['outcome']}). {out['stderr'][-300:]}"]}
-                t["expected"] = out["actual"]
+        outs = run_batch(get_runner(), ref, [(t["input"], None) for t in todo])
     except RunnerUnavailable as e:
         raise DomainError(503, "runner_unavailable", f"The isolated runner is not available: {e}")
+    for t, out in zip(todo, outs):
+        if out["actual"] is None:
+            return f"Your reference solution did not return a JSON result for test {t['key']} ({out['outcome']}). {out['stderr'][-300:]}"
+        t["expected"], t["has_expected"] = out["actual"], True
+    return None
+
+
+def finish_validation(cv) -> None:
+    from .validation import validate_version
+    cv.validation_report = validate_version(cv)
+    if cv.validation_report["ok"]:
+        cv.status, cv.published_at = "PUBLISHED", m.now()
+
+
+def publish_problem(db, ctx: Ctx, prob: dict, tests: list[dict], commit: bool = True, validate: bool = True) -> dict:
+    """Create and validate one problem from template fields and tests (blank expected values are computed by running
+    the reference solution in the isolated runner). Published only if every check passes; otherwise kept as a draft.
+    validate=False creates the version and leaves validation to the caller (the AI builder validates problems in parallel)."""
+    ref = str(prob["reference_solution"])
+    problem = fill_expected(ref, tests)
+    if problem:
+        return {"ok": False, "errors": [problem]}
     title = str(prob["title"]).strip()[:200]
     ch = m.Challenge(org_id=ctx.user.org_id, slug=_slug(db, title), title=title, difficulty=str(prob.get("difficulty") or "medium").strip().lower())
     db.add(ch)
@@ -489,9 +506,9 @@ def publish_problem(db, ctx: Ctx, prob: dict, tests: list[dict], commit: bool = 
     cv.reference = m.ReferenceSolution(code=ref)
     db.add(cv)
     db.flush()
-    cv.validation_report = validate_version(cv)
-    if cv.validation_report["ok"]:
-        cv.status, cv.published_at = "PUBLISHED", m.now()
+    if not validate:
+        return {"ok": True, "cv": cv, "challenge_version_id": cv.id, "title": title, "tests": len(tests)}
+    finish_validation(cv)
     if commit:
         db.commit()
     return {"ok": cv.validation_report["ok"], "challenge_version_id": cv.id, "title": title, "tests": len(tests),

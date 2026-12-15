@@ -292,12 +292,12 @@ class DraftIn(BaseModel):
 
 
 def _run_reference(ref: str, tests: list[dict]) -> tuple[list[dict], list[str]]:
-    from .runner import RunnerUnavailable, get_runner, run_one
+    from .runner import RunnerUnavailable, get_runner, run_batch
     errs = []
     try:
-        r = get_runner()
-        for t in tests:
-            out = run_one(r, ref, t["input"], None)
+        # all tests in one sandbox: a fresh sandbox per test made each draft take a minute or more
+        outs = run_batch(get_runner(), ref, [(t["input"], None) for t in tests])
+        for t, out in zip(tests, outs):
             if out["actual"] is None:
                 errs.append(f"The reference solution failed on “{t['name']}” ({out['outcome'].replace('_', ' ').lower()}).")
             t["expected"] = out["actual"]
@@ -448,6 +448,10 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
             if cv is None:
                 raise DomainError(422, "bad_drafts", "The demo builder can only use its sample problems. Regenerate the drafts.")
             vids.append(cv.id)
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .manage import fill_expected, finish_validation
+    work = []
     for i, d in enumerate(body.problems if not vids else []):
         for k in ("title", "statement_md", "starter_code", "reference_solution"):
             if not isinstance(d.get(k), str) or not d[k].strip():
@@ -456,10 +460,27 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
                   "has_expected": False, "tags": [], "weight": 1.0} for t in _keyed(d.get("tests") or [])]   # outputs are recomputed here, never taken from the browser
         prob = {"title": d["title"].strip()[:200], "description": d["statement_md"], "starter_code": d["starter_code"], "reference_solution": d["reference_solution"],
                 "difficulty": spec["problems"][i]["difficulty"], "time_limit_minutes": spec["minutes"]}
-        r = publish_problem(db, ctx, prob, tests, commit=False)
-        if not r["ok"]:
-            errors += [f"Problem {i + 1} ({prob['title']}): {e}" for e in (r.get("errors") or ["did not pass validation"])]
-        vids.append(r.get("challenge_version_id"))
+        work.append((i, prob, tests))
+    # Sandbox work runs for all problems at once (it took minutes one after another and timed out at the gateway):
+    # 1) expected outputs, one sandbox per problem; 2) the versions are created in this request's session; 3) each version
+    # is validated in parallel (validation only runs code, it does not use the database session).
+    if work:
+        with ThreadPoolExecutor(max_workers=min(4, len(work))) as pool:
+            filled = list(pool.map(lambda w: fill_expected(w[1]["reference_solution"], w[2]), work))
+        cvs = []
+        for (i, prob, tests), problem in zip(work, filled):
+            if problem:
+                errors.append(f"Problem {i + 1} ({prob['title']}): {problem}")
+                continue
+            r = publish_problem(db, ctx, prob, tests, commit=False, validate=False)
+            cvs.append((i, prob, r["cv"]))
+            vids.append(r["challenge_version_id"])
+        if not errors:
+            with ThreadPoolExecutor(max_workers=min(4, len(cvs))) as pool:
+                list(pool.map(lambda c: finish_validation(c[2]), cvs))
+            for i, prob, cv in cvs:
+                if not cv.validation_report["ok"]:
+                    errors += [f"Problem {i + 1} ({prob['title']}): {e}" for e in (cv.validation_report.get("errors") or ["did not pass validation"])]
     if errors:
         db.rollback()
         return {"ok": False, "errors": errors[:20]}

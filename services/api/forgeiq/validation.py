@@ -100,7 +100,8 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
         if ai_debug(cv):
             # No author rule: report whether a deterministic bug exists for the reference as a fallback; the AI plants
             # the bug per candidate at run time, and every planted bug is still checked against these tests.
-            fb = next((op for op, _, code in mutation.auto_candidates(cv.reference.code, 0) if validate_mutant(run_suite(code, debug))["valid"]), None)
+            # informational only, so at most 3 tries (each is a sandbox run)
+            fb = next((op for op, _, code in mutation.auto_candidates(cv.reference.code, 0)[:3] if validate_mutant(run_suite(code, debug))["valid"]), None)
             report["checks"]["debug_bug"] = {"mode": "ai_per_candidate", "deterministic_fallback_for_reference": fb}
         elif not any(x.get("valid") for x in recs):
             err("No bug recipe produces a validated mutant.")
