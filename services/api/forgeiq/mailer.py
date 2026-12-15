@@ -101,10 +101,10 @@ def render(template: m.EmailTemplate | dict, values: dict) -> dict:
 
 def provider_status() -> dict:
     s = get_settings()
+    if s.resend_api_key and s.email_from:   # a Resend key wins: cloud servers are often refused by Gmail SMTP
+        return {"ready": True, "provider": "resend", "from": s.email_from}
     if s.smtp_user and s.smtp_password:
         return {"ready": True, "provider": "smtp", "from": s.email_from or s.smtp_user, "host": s.smtp_host}
-    if s.resend_api_key and s.email_from:
-        return {"ready": True, "provider": "resend", "from": s.email_from}
     missing = [k for k, v in (("SMTP_USER", s.smtp_user), ("SMTP_PASSWORD", s.smtp_password)) if not v]
     return {"ready": False, "provider": None, "missing": missing,
             "reason": f"No email provider is configured: {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set on the API service "
