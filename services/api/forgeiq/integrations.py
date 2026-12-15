@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import ipaddress
 import json
 import secrets
@@ -295,3 +296,25 @@ def view_share(token: str, db=Depends(get_db)):
     return {"company": org.name if org and not org.is_platform else "HexaIQ", "assessment": a.title,
             "candidate": db.get(m.User, s.candidate_id).display_name, "pass_mark": a.pass_mark, "decision": s.decision,
             "total": round(sum(totals) / len(totals), 2) if totals else None, "problems": problems, "expires_at": r.expires_at.isoformat()}
+
+
+# ------------------------------------------------------------------ email: test the configured provider
+class EmailTestIn(BaseModel):
+    to: str = Field(min_length=3, max_length=254)
+
+
+@router.post("/api/admin/email/test")
+def email_test(body: EmailTestIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_db)):
+    """Send one short test message through the configured provider and report the exact outcome (nothing is stored)."""
+    from . import auth, mailer
+    auth.rate_limit(db, f"email-test:{ctx.user.id}", 5, 600)
+    to = body.to.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to):
+        raise DomainError(422, "bad_email", "Enter a valid email address.")
+    status = mailer.provider_status()
+    probe = m.Invitation(email=to, candidate_name="test", status="NOT_SENT")   # never added to the session: not saved
+    rendered = {"subject": "HexaIQ test email", "text": "This is a test from HexaIQ. If you can read it, invitation emails work.",
+                "html": "<p>This is a test from HexaIQ. If you can read it, invitation emails work.</p>"}
+    mailer.send(probe, rendered)
+    db.rollback()
+    return {"provider": status, "sent": probe.status == "SENT", "status": probe.status, "error": probe.error}

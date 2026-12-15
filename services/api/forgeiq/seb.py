@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
+import gzip
 import plistlib
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -86,7 +87,10 @@ def keys_for(a: m.Assessment) -> list[str]:
 
 
 def config_file(a: m.Assessment) -> bytes:
-    return plistlib.dumps(settings_for(a.title), fmt=plistlib.FMT_XML)
+    # SEB file format: gzip( "plnd" + gzip(XML plist) ) for an unencrypted configuration. A bare plist is rejected
+    # by Safe Exam Browser as an invalid settings file.
+    xml = plistlib.dumps(settings_for(a.title), fmt=plistlib.FMT_XML)
+    return gzip.compress(b"plnd" + gzip.compress(xml))
 
 
 def request_ok(request: Request, keys: list[str]) -> bool:

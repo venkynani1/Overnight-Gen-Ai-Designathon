@@ -123,16 +123,28 @@ def _send_smtp(inv: m.Invitation, rendered: dict, s) -> None:
         msg["List-Unsubscribe"] = f"<{rendered['unsubscribe']}>"
     msg.set_content(rendered["text"])
     msg.add_alternative(rendered["html"], subtype="html")
+    stage = "connect"
     try:
-        with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20) as smtp:
-            smtp.starttls()
+        # port 465 is TLS from the first byte (Office 365 / Gmail both also offer 587 with STARTTLS)
+        smtp = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=20) if s.smtp_port == 465 else smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20)
+        with smtp:
+            smtp.ehlo()
+            if s.smtp_port != 465:
+                stage = "encrypt"
+                smtp.starttls()
+                smtp.ehlo()
+            stage = "sign-in"
             smtp.login(s.smtp_user, s.smtp_password.replace(" ", ""))
+            stage = "send"
             refused = smtp.send_message(msg)
-    except smtplib.SMTPAuthenticationError:
-        inv.status, inv.error = "FAILED", "The mail server rejected the sign-in. Check SMTP_USER and the app password."
+    except smtplib.SMTPAuthenticationError as e:
+        inv.status, inv.error = "FAILED", f"The mail server rejected the sign-in ({e.smtp_code}). Check SMTP_USER and the app password."
         return
     except (smtplib.SMTPException, OSError) as e:
-        inv.status, inv.error = "FAILED", f"{type(e).__name__}: the mail server did not accept the message"
+        detail = str(e)[:160] or type(e).__name__
+        hint = (" The server closed the connection: Gmail does this when it blocks or rate-limits an account sending from cloud "
+                "servers. Use the company's mail relay (for example smtp.office365.com) or a transactional provider." if isinstance(e, smtplib.SMTPServerDisconnected) else "")
+        inv.status, inv.error = "FAILED", f"{type(e).__name__} during {stage}: {detail}.{hint}"
         return
     if refused:
         inv.status, inv.error = "FAILED", f"Recipient refused by the mail server: {list(refused)[:1]}"

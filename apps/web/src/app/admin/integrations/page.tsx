@@ -27,6 +27,7 @@ export default function Integrations() {
         <p className="mt-1">If your company tracks applicants in a hiring system (Zoho Recruit, Greenhouse, Lever, Darwinbox or your own), HexaIQ can send each candidate&apos;s score there automatically the moment it is ready, and again when you mark someone hired or rejected. Recruiters then see results in the tool they already use, without copying scores by hand.</p>
         <p className="mt-1.5 text-slate-400">It is optional. If you only use HexaIQ&apos;s Results page and Excel downloads, you can ignore this page. Setting it up is a one-time task for your IT team.</p>
       </Card>
+      <EmailTest />
       {!q.data || !f ? <Spinner /> : (
         <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <Card className="p-5">
@@ -69,5 +70,32 @@ export default function Integrations() {
           </div>
         </div>)}
     </Shell>
+  );
+}
+
+
+/* Invitation emails: check the configured provider end to end with one short message. */
+function EmailTest() {
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ sent: boolean; error: string | null; provider: any } | null>(null);
+  const send = async () => {
+    setBusy(true); setRes(null);
+    try { setRes(await api("/admin/email/test", { body: { to } })); }
+    catch (e) { setRes({ sent: false, error: (e as ApiError).message, provider: null }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card className="mb-4 max-w-3xl p-4 text-sm text-slate-300">
+      <h2 className="font-semibold text-slate-50">Invitation emails</h2>
+      <p className="mt-1 text-slate-400">Send one test message to check that candidates will receive their invitations.</p>
+      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <Field label="Send a test email to"><input type="email" required className={inputCls + " w-72"} value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@hexaware.com" /></Field>
+        <Button type="submit" busy={busy}>Send test email</Button>
+      </form>
+      {res && (res.sent
+        ? <Alert tone="ok" className="mt-3">Accepted by {res.provider?.provider === "smtp" ? res.provider.host : res.provider?.provider} for delivery. Check the inbox (and spam) of {to}.</Alert>
+        : <Alert tone="error" className="mt-3">Not sent. {res.error}</Alert>)}
+    </Card>
   );
 }

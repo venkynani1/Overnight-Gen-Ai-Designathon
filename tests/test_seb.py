@@ -41,7 +41,10 @@ def test_seb_assessment_rejects_ordinary_browsers(admin):
     aid, tok = r.json()["id"], r.json()["sessions"][0]["join_token"]
     f = admin.c.get(f"/api/assessments/{aid}/seb-config")
     assert f.status_code == 200 and f.headers["content-type"].startswith("application/seb")
-    conf = plistlib.loads(f.content)
+    import gzip
+    raw = gzip.decompress(f.content)                      # the SEB file format: gzip( "plnd" + gzip(plist) )
+    assert raw[:4] == b"plnd"
+    conf = plistlib.loads(gzip.decompress(raw[4:]))
     assert conf["startURL"].endswith("/login") and conf["URLFilterEnable"] is True and conf["allowScreenSharing"] is False
     key = f.headers["x-seb-config-key"]
     assert key == seb.config_key(conf)
