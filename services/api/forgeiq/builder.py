@@ -451,6 +451,7 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
     from concurrent.futures import ThreadPoolExecutor
 
     from .manage import fill_expected, finish_validation
+    from .runner import with_request_context
     work = []
     for i, d in enumerate(body.problems if not vids else []):
         for k in ("title", "statement_md", "starter_code", "reference_solution"):
@@ -466,7 +467,7 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
     # is validated in parallel (validation only runs code, it does not use the database session).
     if work:
         with ThreadPoolExecutor(max_workers=min(4, len(work))) as pool:
-            filled = list(pool.map(lambda w: fill_expected(w[1]["reference_solution"], w[2]), work))
+            filled = list(pool.map(with_request_context(lambda w: fill_expected(w[1]["reference_solution"], w[2])), work))
         cvs = []
         for (i, prob, tests), problem in zip(work, filled):
             if problem:
@@ -477,7 +478,7 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
             vids.append(r["challenge_version_id"])
         if not errors:
             with ThreadPoolExecutor(max_workers=min(4, len(cvs))) as pool:
-                list(pool.map(lambda c: finish_validation(c[2]), cvs))
+                list(pool.map(with_request_context(lambda c: finish_validation(c[2])), cvs))
             for i, prob, cv in cvs:
                 if not cv.validation_report["ok"]:
                     errors += [f"Problem {i + 1} ({prob['title']}): {e}" for e in (cv.validation_report.get("errors") or ["did not pass validation"])]

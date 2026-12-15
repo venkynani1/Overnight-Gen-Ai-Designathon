@@ -462,6 +462,21 @@ class VercelSandboxRunner:
 _override = None
 
 
+def with_request_context(fn):
+    """Wrap fn for a worker thread. On Vercel the sandbox signs in with the OIDC token from the current request's
+    headers, which live in a context variable that new threads do not inherit; this hands them over."""
+    try:
+        from vercel.headers import get_headers, set_headers
+    except ImportError:   # not on Vercel's SDK (local runner): nothing to carry
+        return fn
+    h = get_headers()
+
+    def run(*a, **k):
+        set_headers(h)
+        return fn(*a, **k)
+    return run
+
+
 def set_runner_override(r):
     global _override
     _override = r
