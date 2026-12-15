@@ -115,7 +115,7 @@ def test_full_assessment_journey(admin, evaluator):
     x = evaluator.get(f"/api/assessments/{aid}/export.xlsx")
     assert x.status_code == 200 and x.content[:2] == b"PK"
     wb = load_workbook(io.BytesIO(x.content))
-    assert wb.sheetnames[0] == "Candidate Summary" and len(wb.sheetnames) == 10 and wb.sheetnames[-1] == "Data Dictionary"
+    assert wb.sheetnames[:2] == ["Results", "Candidate Summary"] and len(wb.sheetnames) == 11 and wb.sheetnames[-1] == "Data Dictionary"
     row = [c.value for c in wb["Candidate Summary"][2]]
     head = [c.value for c in wb["Candidate Summary"][1]]
     d = dict(zip(head, row))

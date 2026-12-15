@@ -490,3 +490,33 @@ def test_retention_deletes_old_proctoring_images_only(admin):
         s = db.get(m.Session, sid)
         assert s.identity_photo is None and s.submitted_at is not None
         assert db.query(m.ProctorSnapshot).filter_by(session_id=sid).count() == 0
+
+
+def test_results_sheet_follows_the_template_and_ranks_flagged_attempts_last(admin, evaluator):
+    """Results tab: one row per attempt, a column group per problem, average, and an integrity-aware rank."""
+    import io
+    from openpyxl import load_workbook
+    p1, p2 = _vid(admin, "payment-settlement"), _vid(admin, "inventory-ledger")
+    aid = _launch(admin, "payment-settlement", problem_version_ids=[p1, p2])
+    a_cand, a_sid = _join(admin, aid, "rank-a@example.com")
+    b_cand, b_sid = _join(admin, aid, "rank-b@example.com")
+    for cand, sid in ((a_cand, a_sid), (b_cand, b_sid)):
+        cand.post(f"/api/sessions/{sid}/start")
+    for t in ("phone_detected", "multiple_faces"):   # candidate B: high risk
+        b_cand.post(f"/api/sessions/{b_sid}/integrity", {"type": t, "meta": {}})
+    for cand, sid in ((a_cand, a_sid), (b_cand, b_sid)):
+        assert cand.post(f"/api/sessions/{sid}/finish-assessment", {}).status_code == 200
+    wb = load_workbook(io.BytesIO(evaluator.get(f"/api/assessments/{aid}/export.xlsx").content))
+    assert wb.sheetnames[0] == "Results"
+    ws = wb["Results"]
+    head = [c.value for c in ws[2]]
+    per = ["Test ID", "Test Name", "Group total (Max 100)", "Prompt Quality (40)", "Prompt Improvement (10)", "Test Case (30)", "Debug Test Case (20)"]
+    assert head[:5] == ["Test User ID", "Candidate ID", "Name", "Primary Email", "Current Status"]
+    assert head[5:5 + 14] == per * 2 and head[19:21] == ["Overall Marks Avg", "Rank"] and "Risk level" in head
+    assert str(ws.cell(1, 6).value).startswith("Problem 1:") and str(ws.cell(1, 13).value).startswith("Problem 2:")
+    rows = {r[3]: r for r in ws.iter_rows(min_row=3, values_only=True)}
+    a, b = rows["rank-a@example.com"], rows["rank-b@example.com"]
+    assert a[4].startswith("Completed") and a[5] == "payment-settlement v1" and a[12].startswith("inventory-ledger")
+    assert b[head.index("Risk level")] == "high" and b[head.index("Integrity")] == "Hold: high risk"
+    if a[19] is not None and b[19] is not None:     # both scored: the flagged attempt ranks after the clean one
+        assert a[20] < b[20]

@@ -110,7 +110,7 @@ def test_five_synthetic_histories_are_labelled_consistent_and_derived_from_recor
     assert "ranking" not in json.dumps(d).lower().replace("no overall ranking", "")
 
 
-SHEETS = ["Candidate Summary", "Assessment Scores", "Prompt History", "Prompt and Token Usage", "Context Optimisation", "Cost Analytics",
+SHEETS = ["Results", "Candidate Summary", "Assessment Scores", "Prompt History", "Prompt and Token Usage", "Context Optimisation", "Cost Analytics",
           "Test Execution Results", "Debugging Evidence", "Evaluator Review", "Data Dictionary"]
 
 
@@ -158,7 +158,7 @@ def test_synthetic_workbook_has_ten_sheets_reconciles_and_neutralises_formulas(e
     dd = json.dumps([[c.value for c in r] for r in wb["Data Dictionary"].iter_rows()])
     assert "SYNTHETIC" in dd and "ADVISORY" in dd and "Not a provider invoice" in dd
     for sheet in wb.worksheets:
-        assert sheet.freeze_panes == "A2" and sheet.auto_filter.ref
+        assert sheet.freeze_panes == ("F3" if sheet.title == "Results" else "A2") and sheet.auto_filter.ref   # Results: 2 header rows, names stay in view
         for row in sheet.iter_rows():
             for c in row:
                 assert c.data_type != "f", "no cell may be a live formula"

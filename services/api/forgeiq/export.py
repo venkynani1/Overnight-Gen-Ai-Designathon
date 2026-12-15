@@ -46,6 +46,127 @@ def _sheet(wb: Workbook, title: str, headers: list[str], rows: list[list], width
     return ws
 
 
+COMP = [("PROMPT_QUALITY", "Prompt Quality (40)"), ("PROMPT_IMPROVEMENT", "Prompt Improvement (10)"), ("TEST_CASES", "Test Case (30)"),
+        ("DEBUG_TEST_CASES", "Debug Test Case (20)")]
+HOLD_FILL = PatternFill("solid", fgColor="FDE2E1")
+GROUP_FILL = PatternFill("solid", fgColor="1E293B")
+
+
+def attempt_status(db, sibs: list[m.Session]) -> str:
+    st = {x.status for x in sibs}
+    if any((x.interruption_note or "").startswith("Stopped by the proctor") for x in sibs):
+        return "Stopped by proctor"
+    if st <= {"READY"}:
+        return "Not started"
+    if st & {"ACTIVE", "TRANSITIONING"}:
+        return "In progress"
+    if "INTERRUPTED" in st:
+        return "Interrupted (technical review)"
+    auto = db.execute(select(m.IntegrityEvent.id).where(m.IntegrityEvent.session_id.in_([x.id for x in sibs]),
+                                                       m.IntegrityEvent.type == "proctoring_auto_submit")).first()
+    if auto:
+        return "Auto-submitted (warning limit)"
+    if st & {"SUBMITTED", "SCORING"}:
+        return "Completed, scoring"
+    if "REVIEW_REQUIRED" in st:
+        return "Completed, awaiting review"
+    if "EXPIRED" in st and not st & {"SCORED", "REVIEWED", "FINAL"}:
+        return "Time up"
+    return "Completed"
+
+
+def results_table(db, assessment: m.Assessment) -> dict:
+    """The results scorecard: one row per candidate attempt, one column group per problem, then the average and a
+    rank that takes integrity into account (attempts with high risk or stopped by a proctor rank after clean ones)."""
+    from .api import _session_row
+    from .integrity_guard import risk
+    sessions = db.execute(select(m.Session).where(m.Session.assessment_id == assessment.id).order_by(m.Session.created_at)).scalars().all()
+    groups: dict[str, list[m.Session]] = {}
+    for x in sessions:
+        groups.setdefault(x.group_id or x.id, []).append(x)
+    n_prob = max([len(v) for v in groups.values()] or [1])
+    titles: list[tuple[str, str]] = [("", "")] * n_prob
+    for sibs in groups.values():
+        for x in sibs:
+            i = x.problem_index or 0
+            if i < n_prob and not titles[i][0]:
+                cv = db.get(m.ChallengeVersion, x.challenge_version_id)
+                titles[i] = (f"{cv.challenge.slug} v{cv.version}", cv.challenge.title)
+    rows = []
+    for gid, sibs in groups.items():
+        sibs = sorted(sibs, key=lambda x: x.problem_index or 0)
+        u = db.get(m.User, sibs[0].candidate_id)
+        cells, totals, scored = [], [], 0
+        for i in range(n_prob):
+            x = next((y for y in sibs if (y.problem_index or 0) == i), None)
+            if x is None:
+                cells += ["", "", None, None, None, None, None]
+                totals.append(0.0)
+                continue
+            row = _session_row(db, x)
+            cv = db.get(m.ChallengeVersion, x.challenge_version_id)
+            sc = row["scores"]
+            cells += [f"{cv.challenge.slug} v{cv.version}", cv.challenge.title, row["total"]] + [sc.get(k) for k, _ in COMP]
+            totals.append(float(row["total"] or 0))
+            scored += row["total"] is not None
+        high = sum(x.integrity_high or 0 for x in sibs)
+        rk = risk(high, sum(x.integrity_medium or 0 for x in sibs), sum(x.integrity_low or 0 for x in sibs))
+        flags: dict[str, int] = {}
+        stop_note = ""
+        for ie in db.execute(select(m.IntegrityEvent).where(m.IntegrityEvent.session_id.in_([x.id for x in sibs]))).scalars():
+            if ie.type == "stopped_by_proctor":
+                stop_note = str((ie.meta or {}).get("note") or "")
+            from .integrity_guard import severity_of
+            if severity_of(ie.type) in ("high", "medium"):
+                flags[ie.type] = flags.get(ie.type, 0) + 1
+        status = attempt_status(db, sibs)
+        hold = status == "Stopped by proctor" or rk["risk_level"] == "high"
+        avg = round(sum(totals) / n_prob, 2) if scored else None
+        rows.append({"cells": [gid, u.id, u.display_name, u.email, status] + cells, "avg": avg, "hold": hold, "risk": rk,
+                     "flags": "; ".join(f"{k.replace('_', ' ')} x{v}" for k, v in sorted(flags.items(), key=lambda kv: -kv[1])[:6]),
+                     "stop_note": stop_note, "synthetic": any(x.mode == "SYNTHETIC" for x in sibs)})
+    # rank: clean attempts first by average, then attempts on integrity hold, each by average; unscored attempts unranked
+    ranked = sorted([r for r in rows if r["avg"] is not None], key=lambda r: (r["hold"], -r["avg"]))
+    for i, r in enumerate(ranked, 1):
+        r["rank"] = i
+    return {"problems": titles, "rows": rows}
+
+
+def write_results_sheet(wb: Workbook, db, assessment: m.Assessment):
+    t = results_table(db, assessment)
+    ws = wb.create_sheet("Results", 0)
+    base = ["Test User ID", "Candidate ID", "Name", "Primary Email", "Current Status"]
+    per = ["Test ID", "Test Name", "Group total (Max 100)"] + [h for _, h in COMP]
+    tail = ["Overall Marks Avg", "Rank", "Integrity", "Risk level", "Risk score", "High-severity signals", "Flags (high and medium)", "Proctor note"]
+    head = base + per * len(t["problems"]) + tail
+    ws.append([""] * len(base) + sum([[f"Problem {i + 1}: {title or 'not reached'}"] + [""] * (len(per) - 1) for i, (_, title) in enumerate(t["problems"])], []) + [""] * len(tail))
+    for i in range(len(t["problems"])):
+        c0 = len(base) + 1 + i * len(per)
+        ws.merge_cells(start_row=1, start_column=c0, end_row=1, end_column=c0 + len(per) - 1)
+    ws.append(head)
+    for row in ws.iter_rows(min_row=1, max_row=2):
+        for c in row:
+            c.fill, c.font, c.alignment = (GROUP_FILL if c.row == 1 else HEAD_FILL), HEAD_FONT, Alignment(vertical="center", horizontal="center" if c.row == 1 else "left", wrap_text=True)
+    for r in sorted(t["rows"], key=lambda r: (r.get("rank") or 10**6, r["cells"][2])):
+        integ = "Stopped by proctor" if r["cells"][4] == "Stopped by proctor" else "Hold: high risk" if r["hold"] else "Medium risk, review" if r["risk"]["risk_level"] == "medium" else "Clear"
+        ws.append([safe(v) for v in r["cells"]] + [r["avg"], r.get("rank", "Not ranked"), integ, r["risk"]["risk_level"], r["risk"]["risk_score"],
+                                                  r["risk"]["high"], safe(r["flags"]), safe(r["stop_note"])])
+        if r["hold"]:
+            for c in ws[ws.max_row]:
+                c.fill = HOLD_FILL
+    ws.freeze_panes = "F3"
+    ws.auto_filter.ref = f"A2:{get_column_letter(len(head))}{max(2, ws.max_row)}"
+    widths = [34, 34, 22, 30, 26] + [18, 28, 12, 12, 12, 12, 12] * len(t["problems"]) + [12, 10, 20, 10, 10, 12, 40, 50]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.row_dimensions[2].height = 32
+    for row in ws.iter_rows(min_row=3):
+        for c in row:
+            if isinstance(c.value, float):
+                c.number_format = "0.00"
+    return ws
+
+
 def build_workbook(db, assessment: m.Assessment) -> bytes:
     from .api import _session_row  # persisted-source row builder shared with the dashboard
     cv = db.get(m.ChallengeVersion, assessment.challenge_version_id)
@@ -60,7 +181,8 @@ def build_workbook(db, assessment: m.Assessment) -> bytes:
     summary, rubric, tests_rows, tokens, events = [], [], [], [], []
     prompts_rows, context_rows, cost_rows, debug_rows, review_rows = [], [], [], [], []
     profile = costmod.PLANNING_PROFILE
-    tcs = {t.id: t for t in cv.tests}
+    cvs = {s.challenge_version_id: db.get(m.ChallengeVersion, s.challenge_version_id) for s in sessions}
+    tcs = {t.id: t for v in cvs.values() for t in v.tests} | {t.id: t for t in cv.tests}
     for s in sorted(sessions, key=lambda s: users[s.id].display_name):
         u = users[s.id]
         row = _session_row(db, s)
@@ -68,7 +190,8 @@ def build_workbook(db, assessment: m.Assessment) -> bytes:
         outcome = ("Not scored" if row["total"] is None else "Build incomplete" if not s.build_frozen_snapshot_id else
                    "Debug not reached" if s.debug_state != "ATTEMPTED" else "Build passed; debug fully repaired" if sc["DEBUG_TEST_CASES"] == 20
                    else "Build passed; debug partially repaired")
-        summary.append([u.display_name, label(s), assessment.title, f"{cv.challenge.slug} v{cv.version}", s.stage, s.status,
+        scv = cvs.get(s.challenge_version_id) or cv
+        summary.append([u.display_name, label(s), assessment.title, f"{scv.challenge.slug} v{scv.version}", s.stage, s.status,
                         sc["PROMPT_QUALITY"], sc["PROMPT_IMPROVEMENT"], sc["TEST_CASES"], sc["DEBUG_TEST_CASES"], row["total"],
                         row["review_status"], prompt_usage(db, s)["used"], s.prompt_limit, row["tokens_used"], s.token_target if s.token_target else "not set",
                         row["input_tokens"], row["output_tokens"],
@@ -215,6 +338,16 @@ def build_workbook(db, assessment: m.Assessment) -> bytes:
         ["Sheet: Debugging Evidence", "The defect is a validated, seeded operator mutation of the candidate's own passing code. 'Substitute exercise used' must read NONE for Python. The private diff is not exported."],
         ["Sheet: Evaluator Review", "One row per scorecard version; adjustments list original and final points with the reviewer's comment."],
     ]
+    readme += [
+        ["Sheet: Results", "One row per candidate attempt in the results template: Test User ID (the attempt), Candidate ID, name, email and status, "
+                           "then for each problem its Test ID, name, total out of 100 and the four parts (Prompt Quality 40, Prompt Improvement 10, "
+                           "Test Case 30, Debug Test Case 20). Overall Marks Avg = average of the problem totals (a problem not reached counts 0)."],
+        ["Rank", "Integrity is taken into account: attempts stopped by a proctor or with high risk are ranked after every clear attempt (and shaded red), "
+                 "each group ordered by Overall Marks Avg. Attempts not yet scored are not ranked. Integrity never changes the marks themselves."],
+        ["Risk level", "From the proctoring signals: high when there are 2 or more high-severity signals (for example phone, another person, "
+                       "second screen, screen share stopped) or the weighted score reaches 30; medium from one high signal or a score of 10."],
+    ]
+    write_results_sheet(wb, db, assessment)
     ws = _sheet(wb, "Data Dictionary", ["Item", "Description"], readme, [28, 120])
     for row in ws.iter_rows(min_row=2):
         row[1].alignment = Alignment(wrap_text=True, vertical="top")
