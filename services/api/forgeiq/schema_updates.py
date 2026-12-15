@@ -142,6 +142,10 @@ STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS seb_launches (id VARCHAR(32) PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
        token_hash VARCHAR(64) NOT NULL UNIQUE, config_key VARCHAR(64) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS ix_seb_launches_session_id ON seb_launches (session_id)",
+    """CREATE TABLE IF NOT EXISTS mobile_checkins (id VARCHAR(32) PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+       token_hash VARCHAR(64) NOT NULL UNIQUE, status VARCHAR(12) NOT NULL DEFAULT 'WAITING', id_check JSONB, photos JSONB NOT NULL DEFAULT '{}',
+       device VARCHAR(200), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL, completed_at TIMESTAMPTZ)""",
+    "CREATE INDEX IF NOT EXISTS ix_mobile_checkins_session_id ON mobile_checkins (session_id)",
 ]
 
 

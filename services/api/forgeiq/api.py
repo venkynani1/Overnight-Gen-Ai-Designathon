@@ -484,9 +484,18 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
         if (sess.proctoring or {}).get("enabled") and sess.proctoring.get("id_check"):
             if not (body and body.consent):
                 raise DomainError(422, "consent_required", "This assessment checks a government ID. You must give consent before starting.")
+            if body.id_check is None:   # an ID photographed with the phone counts
+                from . import checkin
+                done = checkin.completed(db, sess) or checkin._latest(db, sess.id)
+                if done is not None and done.id_check:
+                    body.id_check = idcheck.IdCheckIn(**done.id_check)
             if body.id_check is None:
-                raise DomainError(422, "id_check_required", "This assessment requires a government ID check. Show your ID to the camera first.")
+                raise DomainError(422, "id_check_required", "This assessment requires a government ID check. Show your ID to the camera or photograph it with your phone first.")
             idcheck.run(db, sess, body.id_check, body.identity_name or "", identity.valid(body.identity_embedding) if body.identity_embedding else None)
+        if (sess.proctoring or {}).get("enabled") and sess.proctoring.get("room_scan"):
+            from . import checkin
+            if checkin.completed(db, sess) is None:
+                raise DomainError(422, "room_scan_required", "This assessment needs a room scan with your phone first. Scan the QR code and follow the steps on your phone.")
         if (sess.proctoring or {}).get("enabled"):
             if not (body and body.consent):
                 raise DomainError(422, "consent_required", "This assessment is monitored. You must give consent to the described monitoring before starting.")
@@ -1261,6 +1270,7 @@ class ProctoringIn(BaseModel):
     id_check: bool = False     # government ID shown to the camera at entry, checked against the name and the selfie (needs identity)
     seb: bool = False          # require Safe Exam Browser (kiosk mode); candidate requests are verified by Config Key
     screen_share: bool = False # the whole screen must be shared at the start; the proctor sees it in live checks (needs webcam)
+    room_scan: bool = False    # strict: before starting, a phone photographs the room (4 sides) and the desk; nobody else, no phones
     seb_keys: list[str] = Field(default_factory=list, max_length=5)   # extra Config Keys for SEB files an admin edited
     max_warnings: int = Field(default=3, ge=1, le=50)
     policy: str = Field(default="flag", pattern="^(flag|auto_submit)$")
@@ -1695,6 +1705,8 @@ from .demo import router as _demo_router  # noqa: E402
 app.include_router(_demo_router)
 from .portal import router as _portal_router  # noqa: E402
 app.include_router(_portal_router)
+from .checkin import router as _checkin_router  # noqa: E402
+app.include_router(_checkin_router)
 from .privacy import router as _privacy_router  # noqa: E402
 app.include_router(_privacy_router)
 from .leads import router as _leads_router  # noqa: E402

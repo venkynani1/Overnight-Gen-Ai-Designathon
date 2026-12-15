@@ -865,3 +865,19 @@ class SebLaunch(Base):
     config_key: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = ts(default=now)
     expires_at: Mapped[datetime] = ts()
+
+
+class MobileCheckin(Base):
+    """Phone check-in before an attempt: the candidate scans a QR code and their phone takes the ID photo and a
+    room scan (four sides and the desk). The phone needs no login: the link carries a one-attempt token."""
+    __tablename__ = "mobile_checkins"
+    id: Mapped[str] = pk()
+    session_id: Mapped[str] = fk("sessions.id", index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(12), default="WAITING")   # WAITING | OPENED | DONE
+    id_check: Mapped[dict | None] = mapped_column(J, nullable=True)     # the same masked result the laptop ID check makes
+    photos: Mapped[dict] = mapped_column(J, default=dict)              # kind -> {snapshot_id, people, devices, ok}
+    device: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = ts(default=now)
+    expires_at: Mapped[datetime] = ts()
+    completed_at: Mapped[datetime | None] = ts(nullable=True)

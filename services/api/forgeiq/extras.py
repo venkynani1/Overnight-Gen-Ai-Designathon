@@ -25,7 +25,8 @@ VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", 
                    "screen_share_stopped": "screen_share"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
 REVIEW_ONLY_TYPES = {"id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "background_noise", "monitoring_degraded", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
-                     "monitoring_silent", "fullscreen_return", "live_check_started", "live_check_note", "live_evidence", "stopped_by_proctor", "screen_share_started"}
+                     "monitoring_silent", "fullscreen_return", "live_check_started", "live_check_note", "live_evidence", "stopped_by_proctor", "screen_share_started",
+                "room_scan_issue", "room_scan_done", "phone_checkin_done", "evidence_clip"}
 
 
 # ------------------------------------------------------------------ proctoring

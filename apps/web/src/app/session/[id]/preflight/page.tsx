@@ -8,6 +8,7 @@ import { api, ApiError } from "@/lib/api";
 import { useMe } from "@/components/shell";
 import { Alert, Button, Card, inputCls, ModeBadge, Spinner } from "@/components/ui";
 import { ProctorSetup } from "@/components/proctor-setup";
+import { PhoneCheckin } from "@/components/phone-checkin";
 import { langLabel } from "@/lib/langs";
 import { enterFullscreen, screenCheckSupported, screensExtended, watchScreens } from "@/lib/guard";
 
@@ -23,6 +24,7 @@ export default function Preflight() {
   const [media, setMedia] = useState<"idle" | "ok" | "denied">("idle");
   const [photo, setPhoto] = useState(""); const [fullName, setFullName] = useState("");
   const [idCheck, setIdCheck] = useState<any>(null);
+  const [phoneC, setPhoneC] = useState<any>(null);   // phone check-in: ID photo and room scan
   const [face, setFace] = useState<{ embedding: number[] | null; liveness: { required: string[]; passed: string[] } | null }>({ embedding: null, liveness: null });
   const [setupDone, setSetupDone] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null); const streamRef = useRef<MediaStream | null>(null);
@@ -162,6 +164,7 @@ export default function Preflight() {
             {s.proctoring.webcam && <li>Your camera must stay on. A still photo is taken about once a minute and whenever a possible issue is detected: no face, another person, a mobile phone, or looking away for a long time. Turning the camera off is counted.</li>}
             {s.proctoring.webcam && <li>Phone use, another person in view and leaving the camera count as warnings. Looking away is noted for the evaluator only.</li>}
             {s.proctoring.microphone && <li>Your microphone must stay on. It is checked for sustained talking and loud background noise, which are noted for the evaluator; no audio is recorded or uploaded.</li>}
+            {s.proctoring.room_scan && <li>Before you start, you scan a QR code and use your phone to photograph your ID{s.proctoring.id_check ? "" : " (if asked)"} and your room: in front of you, left, right, behind you and your desk. Nobody else may be in the room and no other phone or device within reach. The photos are kept with your attempt for the reviewer. Afterwards put your phone away, out of reach.</li>}
             {s.proctoring.screen_share && <li>You must share your entire screen when the assessment starts and keep sharing until you finish. Stopping the share is counted and pauses your workspace until you share again.</li>}
             {s.proctoring.webcam && <li>A proctor may join a live check at any time: they see your camera{s.proctoring.screen_share ? " and screen" : ""}, hear your microphone, and you see and hear them. They may ask you to show the room or your desk, and may stop the attempt if they see a rule being broken. Live checks are not recorded; the proctor may save a still photo as evidence.</li>}
             {s.proctoring.identity && <li>A selfie and your typed full name are stored for the evaluator to confirm your identity, and an encrypted face descriptor (128 numbers, not a photo) is used to check every 10 minutes that the same person is working. Both are deleted after {s.policy.retention_days} days.</li>}
@@ -169,6 +172,9 @@ export default function Preflight() {
             <li>Nothing is recorded as video. Face and phone detection run on your own device; only the still photos and the signals are sent. These are review evidence and do not change your score.</li>
           </ul>
           <label className="mt-3 flex items-start gap-2 font-medium"><input type="checkbox" className="mt-1" checked={consent} onChange={(e) => { setConsent(e.target.checked); if (!e.target.checked) { streamRef.current?.getTracks().forEach((t) => t.stop()); setMedia("idle"); setPhoto(""); } }} />I consent to this monitoring for the duration of the assessment.</label>
+          {consent && (p.room_scan || p.id_check) && (
+            <div className="mt-3"><PhoneCheckin sid={id} roomRequired={!!p.room_scan} onChange={setPhoneC} /></div>
+          )}
           {needsMedia && consent && (
             <div className="mt-3 rounded-md border border-sky-500/30 bg-slate-900 p-3 text-slate-200">
               {media !== "ok" && <Button size="sm" variant="primary" onClick={enableMedia}>Allow {[(p.webcam || p.identity) && "camera", p.microphone && "microphone"].filter(Boolean).join(" and ")}</Button>}
@@ -176,7 +182,7 @@ export default function Preflight() {
               {media === "ok" && streamRef.current && (
                 <>
                   {p.identity && <input className={inputCls + " max-w-sm"} placeholder="Your full name" aria-label="Your full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />}
-                  <ProctorSetup stream={streamRef.current} needCamera={!!(p.webcam || p.identity)} needMic={!!p.microphone} identity={!!p.identity} idCheck={!!p.id_check} names={[s.invited_name || "", fullName]}
+                  <ProctorSetup stream={streamRef.current} needCamera={!!(p.webcam || p.identity)} needMic={!!p.microphone} identity={!!p.identity} idCheck={!!p.id_check && !phoneC?.id_done} names={[s.invited_name || "", fullName]}
                     onDone={(r) => { setPhoto(r.selfie); setFace({ embedding: r.embedding, liveness: r.liveness }); setIdCheck(r.idCheck); setSetupDone(true); }} />
                 </>
               )}
@@ -194,7 +200,7 @@ export default function Preflight() {
       {secureDisplay && display === "extended" && <Alert tone="error" className="mt-4" title="Disconnect the second display">More than one display is connected. Unplug the extra monitor or projector (mirroring counts as one display), then wait a moment; this message clears by itself.</Alert>}
       {err && <Alert tone="error" className="mt-4">{err}</Alert>}
       <label className="mt-4 flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm font-medium"><input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the assessment rules{s.proctoring?.enabled ? " and the monitoring rules" : ""}, and I will follow them. <span className="font-normal text-slate-400">How your prompts, code{s.proctoring?.enabled ? ", camera stills" : ""} and results are used is explained in the <a className="underline underline-offset-2" href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></span></label>
-      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={(p?.enabled && p.seb && !p.in_seb) || (secureDisplay && display !== "ok") || !agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2)) || (p?.enabled && p.id_check && !idCheck)} reason={p?.enabled && p.seb && !p.in_seb ? "Open this assessment in Safe Exam Browser" : secureDisplay && display !== "ok" ? "Use Chrome or Edge with a single display" : !agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : p?.enabled && p.id_check && !idCheck ? "Finish the ID check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` and covers all ${nProblems} problems, which open one at a time` : ""}.</span></div>
+      <div className="mt-4 flex items-center gap-3"><Button variant="primary" disabled={(p?.enabled && p.seb && !p.in_seb) || (secureDisplay && display !== "ok") || !agree || (p?.enabled && !consent) || (needsMedia && (media !== "ok" || !setupDone)) || (p?.enabled && p.identity && (!photo || fullName.trim().length < 2)) || (p?.enabled && p.id_check && !idCheck && !phoneC?.id_done) || (p?.enabled && p.room_scan && !phoneC?.complete)} reason={p?.enabled && p.room_scan && !phoneC?.complete && consent && agree ? "Finish the phone check-in (ID and room scan) first" : p?.enabled && p.seb && !p.in_seb ? "Open this assessment in Safe Exam Browser" : secureDisplay && display !== "ok" ? "Use Chrome or Edge with a single display" : !agree ? "Confirm that you have read the rules first" : !consent ? "Monitoring consent is required for this assessment" : media !== "ok" ? "Allow camera/microphone access first" : !setupDone ? "Finish the selfie and audio check first" : p?.enabled && p.id_check && !idCheck ? "Finish the ID check first" : "Enter your full name and take the identity photo"} busy={busy} onClick={start}>Start assessment</Button><span className="text-xs text-slate-500">The {mins}-minute timer starts now{nProblems > 1 ? ` and covers all ${nProblems} problems, which open one at a time` : ""}.</span></div>
     </motion.main>
     </div>
   );
