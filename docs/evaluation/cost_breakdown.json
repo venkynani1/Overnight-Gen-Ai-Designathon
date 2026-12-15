@@ -1,0 +1,207 @@
+{
+ "today_variable": [
+  [
+   "AI assistant answers",
+   "Candidates' prompts to the coding assistant (Claude Haiku 5.5 via AICredits)",
+   "20 prompts × 600 × ₹0.064 (measured)",
+   768
+  ],
+  [
+   "AI scoring and debug prep",
+   "Scoring each candidate's prompts and preparing the debug round",
+   "3 calls × 600 × ₹0.065 (measured)",
+   117
+  ],
+  [
+   "Code runs",
+   "Isolated sandboxes that run candidates' code and tests (Vercel Sandbox, 2 vCPU)",
+   "15,000 runs × ₹0.141",
+   2116
+  ],
+  [
+   "App servers",
+   "API requests: heartbeats, autosave, proctoring events (Vercel functions)",
+   "470 requests × 600",
+   50
+  ],
+  [
+   "Database on exam day",
+   "Upgrading Supabase to Medium for the 3 exam hours",
+   "3 h × $0.0822",
+   23
+  ],
+  [
+   "Proctoring stills",
+   "Storing about 65 small photos per candidate for 90 days (Cloudflare R2)",
+   "457 MB × 3 months",
+   19
+  ],
+  [
+   "Phone check-in photos and clips",
+   "ID and 5 room photos per candidate, flagged-moment clips (R2)",
+   "about 0.5 GB × 3 months (est.)",
+   4
+  ],
+  [
+   "Live video checks",
+   "Relay for two-way proctor video (Cloudflare TURN)",
+   "inside the free 1,000 GB a month",
+   0
+  ],
+  [
+   "Email",
+   "Invitations and results (Gmail SMTP)",
+   "free",
+   0
+  ]
+ ],
+ "today_variable_total": 3098,
+ "today_per_candidate": 5.16,
+ "today_fixed_monthly": [
+  [
+   "Vercel Pro",
+   "Hosting for the web app and API, 1 seat",
+   1900
+  ],
+  [
+   "Supabase Pro",
+   "Postgres database (includes the Micro compute credit)",
+   2375
+  ],
+  [
+   "Cloudflare R2, TURN",
+   "Inside free tiers at pilot volume",
+   0
+  ],
+  [
+   "AICredits",
+   "Prepaid; billed per use above",
+   0
+  ]
+ ],
+ "today_fixed_total": 4275,
+ "prod_fixed_monthly_usd": [
+  [
+   "Kubernetes control plane",
+   "Amazon EKS cluster",
+   "$0.10/h × 730",
+   73
+  ],
+  [
+   "App nodes (always on)",
+   "Web, API and worker pods on 2 × m7i.xlarge across 2 zones",
+   "2 × $0.2121/h × 730",
+   310
+  ],
+  [
+   "Runner node (always on)",
+   "1 × m7i.2xlarge for practice tests between assessments",
+   "$0.4242/h × 730",
+   310
+  ],
+  [
+   "Database",
+   "RDS PostgreSQL db.m7g.xlarge (4 vCPU, 16 GB), Multi-AZ standby",
+   "2 × ~$350/month",
+   700
+  ],
+  [
+   "Database storage and backups",
+   "100 GB disk, 7-day backups (est.)",
+   "est.",
+   30
+  ],
+  [
+   "Redis",
+   "ElastiCache, 2 small nodes for the job queue (est.)",
+   "est.",
+   200
+  ],
+  [
+   "Network",
+   "Load balancer, NAT gateways, data transfer (est.)",
+   "est.",
+   150
+  ],
+  [
+   "Monitoring and logs",
+   "CloudWatch logs, metrics, alarms (est.)",
+   "est.",
+   100
+  ],
+  [
+   "Registry, secrets, keys",
+   "ECR images, Secrets Manager, KMS (est.)",
+   "est.",
+   15
+  ]
+ ],
+ "prod_fixed_total_usd": 1887,
+ "prod_fixed_total_inr": 179297,
+ "prod_variable": [
+  [
+   "AI assistant, scoring, debug prep",
+   "Same calls as today, billed to Hexaware's own Azure OpenAI / Bedrock key",
+   "same token use as today (price per model may differ)",
+   885
+  ],
+  [
+   "Runner scale-out",
+   "Up to 40 runner pods: 10 × m7i.2xlarge for 3 h",
+   "10 × $0.4242 × 3 h",
+   1209
+  ],
+  [
+   "App scale-out",
+   "API to 12 pods, workers to 10: 3 × m7i.2xlarge for 3 h",
+   "3 × $0.4242 × 3 h",
+   363
+  ],
+  [
+   "Evidence storage",
+   "Stills, phone photos, clips in S3 for 90 days (est.)",
+   "about 1 GB",
+   20
+  ],
+  [
+   "Email",
+   "Invitations, reminders, results through SES (est.)",
+   "about 1,800 emails",
+   17
+  ],
+  [
+   "Live video checks",
+   "Cloudflare TURN",
+   "inside the free tier",
+   0
+  ]
+ ],
+ "prod_variable_total": 2494,
+ "prod_per_candidate_variable": 4.16,
+ "by_assessments_per_month": {
+  "1": {
+   "today_per_assessment": 7373,
+   "today_per_candidate": 12.29,
+   "prod_per_assessment": 181790,
+   "prod_per_candidate": 302.98
+  },
+  "4": {
+   "today_per_assessment": 4167,
+   "today_per_candidate": 6.94,
+   "prod_per_assessment": 47318,
+   "prod_per_candidate": 78.86
+  },
+  "10": {
+   "today_per_assessment": 3525,
+   "today_per_candidate": 5.88,
+   "prod_per_assessment": 20423,
+   "prod_per_candidate": 34.04
+  },
+  "20": {
+   "today_per_assessment": 3312,
+   "today_per_candidate": 5.52,
+   "prod_per_assessment": 11458,
+   "prod_per_candidate": 19.1
+  }
+ }
+}
