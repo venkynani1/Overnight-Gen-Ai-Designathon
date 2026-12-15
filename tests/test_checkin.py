@@ -69,3 +69,18 @@ def test_evidence_clips_only_around_serious_signals_and_capped(admin):
     c2 = Api()
     s2 = c2.join(r2.json()["sessions"][0]["join_token"])
     assert c2.post(f"/api/sessions/{s2}/proctor/clip", {"video": webm, "event_type": "phone_detected", "seconds": 9}).json()["error"]["code"] == "clips_off"
+
+
+def test_new_face_signals_are_accepted_and_reviewed(admin):
+    """Eyes off the screen, repeated head turning and mouth movement are review signals with evidence stills."""
+    vid = next(c for c in admin.get("/api/challenges").json() if c["slug"] == "payment-settlement")["versions"][-1]["id"]
+    pr = {**PROCTOR, "id_check": False, "room_scan": False, "webcam": True}
+    r = admin.post("/api/assessments", {"title": "Face signals", "challenge_version_id": vid, "token_budget": 15000, "time_limit_s": 2700,
+                                        "warn_thresholds": [0.7, 0.9], "candidate_emails": ["face-sig@test.invalid"], "proctoring": pr})
+    cand = Api()
+    sid = cand.join(r.json()["sessions"][0]["join_token"])
+    assert cand.post(f"/api/sessions/{sid}/start", {"consent": True}).status_code == 200
+    for t in ("eyes_off_screen", "head_turning", "lip_movement"):
+        assert cand.post(f"/api/sessions/{sid}/integrity", {"type": t, "meta": {"seconds": 3}}).status_code == 200, t
+        assert cand.post(f"/api/sessions/{sid}/proctor/snapshot", {"kind": "event", "event_type": t, "image": JPEG, "meta": {}}).status_code == 200, t
+    assert cand.post(f"/api/sessions/{sid}/integrity", {"type": "made_up_signal", "meta": {}}).status_code == 422

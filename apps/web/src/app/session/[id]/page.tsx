@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
 import { blobToDataUrl, startClips, type Clips } from "@/lib/clips";
 
-const CLIP_TYPES = new Set(["phone_detected", "multiple_faces", "voice_detected", "face_missing", "identity_mismatch", "background_noise"]);
+const CLIP_TYPES = new Set(["phone_detected", "multiple_faces", "voice_detected", "face_missing", "identity_mismatch", "background_noise", "head_turning", "lip_movement"]);
 import { CandidateLiveCall, ScreenShareGate, useScreenShare } from "@/components/live-call-candidate";
 import { devtoolsSuspected, enterFullscreen, keyCounter, lockEscape, screensExtended, virtualCamera, watchScreens, watchTabs } from "@/lib/guard";
 import { LANGS } from "@/lib/langs";

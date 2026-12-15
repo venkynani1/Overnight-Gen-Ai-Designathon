@@ -10,7 +10,7 @@ import { Shell, StatusBadge } from "@/components/shell";
 import { Alert, Badge, Button, Card, Dialog, Field, inputCls, ModeBadge, Spinner, NumInput } from "@/components/ui";
 
 const PROMPT_PRESETS = [40, 45, 50];
-const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: false, paste: true, webcam: false, microphone: false, identity: false, seb: false, id_check: false, screen_share: false, room_scan: false, evidence_clips: false, max_warnings: 3, policy: "flag" };
+const PROCTOR0 = { enabled: false, tab_switch: true, fullscreen: true, paste: true, webcam: false, microphone: false, identity: false, seb: false, id_check: false, screen_share: false, room_scan: false, evidence_clips: false, max_warnings: 3, policy: "flag" };
 const W0 = { PROMPT_QUALITY: 40, PROMPT_IMPROVEMENT: 10, TEST_CASES: 30, DEBUG_TEST_CASES: 20 };
 const PARTS: [keyof typeof W0, string, string][] = [["PROMPT_QUALITY", "Prompt quality", "How clearly the task, rules and edge cases reach the AI (four equal dimensions)"],
   ["PROMPT_IMPROVEMENT", "Prompt improvement", "Using test failures to ask better (3 · 3 · 2 · 2 split)"], ["TEST_CASES", "Build tests", "Share of official BUILD tests passed, public and hidden"],
@@ -243,9 +243,28 @@ export default function Assessments() {
             <section>
               <H>Proctoring</H>
               <Toggle label="Enable proctoring" hint="Candidates are told exactly what is monitored and must consent before starting." checked={f.proctor.enabled} onChange={(v) => set({ proctor: { ...f.proctor, enabled: v } })} />
-              <div className="mt-2 grid gap-2 border-l-2 border-slate-800 pl-4 sm:grid-cols-2">
+              <fieldset disabled={!f.proctor.enabled} className="mt-3 disabled:opacity-50">
+                <legend className="mb-2 text-sm font-medium text-slate-200">Where candidates take the exam</legend>
+                <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
+                  {([
+                    [true, "Safe Exam Browser", "Candidates install Safe Exam Browser and open their own exam file. Every check and the whole exam run locked inside it; other apps, sites and copy-paste are blocked, and only the exam pages open."],
+                    [false, "Browser (no Safe Exam Browser)", "Candidates use Chrome or Edge. Full screen is required, leaving the tab is recorded and, with the camera on, the whole screen can be shared for live checks."],
+                  ] as const).map(([seb, title, desc]) => {
+                    const on = !!f.proctor.seb === seb;
+                    return (
+                      <button type="button" role="radio" aria-checked={on} key={title}
+                        onClick={() => set({ proctor: { ...f.proctor, seb, ...(seb ? { fullscreen: false } : { fullscreen: true, tab_switch: true }) } })}
+                        className={`rounded-lg border p-3 text-left transition-colors ${on ? "border-teal-400 bg-teal-400/10" : "border-slate-800 bg-slate-900 hover:border-slate-600"}`}>
+                        <span className="flex items-center gap-2 text-sm font-semibold text-white"><span className={`grid h-4 w-4 place-items-center rounded-full border ${on ? "border-teal-300" : "border-slate-500"}`}>{on && <span className="h-2 w-2 rounded-full bg-teal-300" />}</span>{title}</span>
+                        <span className="mt-1 block text-xs text-slate-400">{desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              <div className="mt-3 grid gap-2 border-l-2 border-slate-800 pl-4 sm:grid-cols-2">
                 <Toggle disabled={!f.proctor.enabled} label="Detect leaving the tab" checked={f.proctor.tab_switch} onChange={(v) => set({ proctor: { ...f.proctor, tab_switch: v } })} />
-                <Toggle disabled={!f.proctor.enabled} label="Require full screen" checked={f.proctor.fullscreen} onChange={(v) => set({ proctor: { ...f.proctor, fullscreen: v } })} />
+                <Toggle disabled={!f.proctor.enabled || !!f.proctor.seb} label={f.proctor.seb ? "Full screen (Safe Exam Browser is always full screen)" : "Require full screen"} checked={f.proctor.seb ? true : f.proctor.fullscreen} onChange={(v) => set({ proctor: { ...f.proctor, fullscreen: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Camera on (not recorded)" checked={f.proctor.webcam} onChange={(v) => set({ proctor: { ...f.proctor, webcam: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Microphone on (not recorded)" checked={f.proctor.microphone} onChange={(v) => set({ proctor: { ...f.proctor, microphone: v } })} />
                 <Toggle disabled={!f.proctor.enabled || !f.proctor.webcam} label="Share entire screen (for live checks)" checked={!!f.proctor.screen_share} onChange={(v) => set({ proctor: { ...f.proctor, screen_share: v } })} />
@@ -253,7 +272,6 @@ export default function Assessments() {
                 <Toggle disabled={!f.proctor.enabled || !f.proctor.webcam} label="Save video clips of flagged moments" checked={!!f.proctor.evidence_clips} onChange={(v) => set({ proctor: { ...f.proctor, evidence_clips: v } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Identity photo and face matching" checked={f.proctor.identity} onChange={(v) => set({ proctor: { ...f.proctor, identity: v, id_check: v ? f.proctor.id_check : false } })} />
                 <Toggle disabled={!f.proctor.enabled} label="Government ID check (Aadhaar, PAN, passport, licence or voter ID)" checked={!!f.proctor.id_check} onChange={(v) => set({ proctor: { ...f.proctor, id_check: v, identity: v ? true : f.proctor.identity, webcam: v ? true : f.proctor.webcam } })} />
-                <Toggle disabled={!f.proctor.enabled} label="Require Safe Exam Browser (locked-down kiosk)" checked={!!f.proctor.seb} onChange={(v) => set({ proctor: { ...f.proctor, seb: v } })} />
                 <div className="flex items-center gap-2 text-sm"><span>Warnings allowed</span><NumInput aria-label="Warnings allowed" className={inputCls + " !w-16"} type="number" min={1} max={50} disabled={!f.proctor.enabled} value={f.proctor.max_warnings} onChange={(e) => set({ proctor: { ...f.proctor, max_warnings: +e.target.value } })} />
                   <select aria-label="What happens after the last warning" className={inputCls + " w-auto"} disabled={!f.proctor.enabled} value={f.proctor.policy} onChange={(e) => set({ proctor: { ...f.proctor, policy: e.target.value } })}><option value="flag">then flag</option><option value="auto_submit">then submit</option></select></div>
               </div>

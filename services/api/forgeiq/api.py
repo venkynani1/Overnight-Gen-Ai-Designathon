@@ -824,7 +824,7 @@ def finish_assessment(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDA
 
 class IntegrityIn(BaseModel):
     type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked"
-                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|background_noise|monitoring_degraded|screen_share_stopped|screen_share_started)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
+                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|background_noise|monitoring_degraded|screen_share_stopped|screen_share_started|eyes_off_screen|head_turning|lip_movement)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
     meta: dict = Field(default_factory=dict)
 
 
@@ -833,12 +833,24 @@ def integrity_event(sid: str, body: IntegrityIn, background: BackgroundTasks, ct
     """Review signals only (never automatic penalties). Paste CONTENT is never accepted, only its size."""
     authorize_session(db, ctx, sid)
     auth.rate_limit(db, f"integrity:{sid}", 120, 60)
-    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id", "label", "screens", "keys", "yaw", "pitch", "direction")
+    meta = {k: v for k, v in body.meta.items() if k in ("chars", "lines", "target", "seconds", "faces", "score", "device", "snapshot_id", "label", "screens", "keys", "yaw", "pitch", "direction",
+                                                       "turns", "spread", "detector", "people")
             and isinstance(v, (int, float, str)) and len(str(v)) < 40}
-    integrity(db, sid, body.type, meta)
     from .extras import enforce_proctoring
-    out = enforce_proctoring(db, sid, body.type)
-    db.commit()
+    from sqlalchemy.exc import OperationalError
+    for attempt in range(3):
+        # two signals from the same candidate can arrive together and lock the same rows in opposite order; Postgres
+        # aborts one of them, which is simply retried
+        try:
+            integrity(db, sid, body.type, meta)
+            out = enforce_proctoring(db, sid, body.type)
+            db.commit()
+            break
+        except OperationalError as e:
+            db.rollback()
+            if "deadlock" not in str(e).lower() or attempt == 2:
+                raise
+            time.sleep(0.05 * (attempt + 1))
     for x in out.pop("finalize", []) if out.get("action") == "submitted" else []:
         enqueue("finalize", x)
     if guard.severity_of(body.type) == "high":

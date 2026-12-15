@@ -168,6 +168,9 @@ def candidate_config(sid: str, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends
                     headers={"Content-Disposition": f'attachment; filename="hexaiq-{name}.seb"', "Cache-Control": "no-store"})
 
 
+SEB_COOKIE = "hexaiq_seb"
+
+
 @router.get("/api/seb/start")
 def seb_start(t: str, request: Request, db=Depends(get_db)):
     """SEB's start page: signs the candidate in (inside SEB) and opens the attempt's checks."""
@@ -176,11 +179,11 @@ def seb_start(t: str, request: Request, db=Depends(get_db)):
     row = db.query(m.SebLaunch).filter(m.SebLaunch.token_hash == hashlib.sha256(t.encode()).hexdigest()).one_or_none()
     base = get_settings().public_url.rstrip("/")
     if row is None or row.expires_at < m.now():
-        return RedirectResponse(f"{base}/login?seb=expired", status_code=302)
+        return RedirectResponse(f"{base}/seb/quit?reason=expired", status_code=302)
     sess = db.get(m.Session, row.session_id)
     u = db.get(m.User, sess.candidate_id) if sess else None
     if sess is None or u is None or sess.status not in ("READY", "ACTIVE", "TRANSITIONING", "INTERRUPTED"):
-        return RedirectResponse(f"{base}/login?seb=ended", status_code=302)
+        return RedirectResponse(f"{base}/seb/quit?reason=ended", status_code=302)
     tok, _ = auth.create_auth_session(db, u)
     db.commit()
     first = sess
@@ -190,4 +193,6 @@ def seb_start(t: str, request: Request, db=Depends(get_db)):
     to = f"{base}/session/{first.id}" if first.status in ("ACTIVE", "TRANSITIONING", "INTERRUPTED") else f"{base}/session/{first.id}/preflight"
     resp = RedirectResponse(to, status_code=302)
     auth.set_cookie(resp, tok)
+    # Inside SEB the web app only serves this attempt's pages; this cookie tells it which attempt (see web/src/proxy.ts).
+    resp.set_cookie(SEB_COOKIE, first.id, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=6 * 3600, path="/")
     return resp

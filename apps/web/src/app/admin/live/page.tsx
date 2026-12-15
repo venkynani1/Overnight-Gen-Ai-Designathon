@@ -19,7 +19,7 @@ type Summary = { total: number; active: number; online: number; high: number; me
 const SIGNAL: Record<string, string> = { phone_detected: "Phone", multiple_faces: "Another person", second_screen: "Second display", monitoring_silent: "Monitoring silent",
   virtual_camera: "Virtual camera", multiple_tabs: "Second tab", camera_off: "Camera off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   face_missing: "No face", large_paste: "Large paste", large_edit: "Large edit", prompt_not_typed: "Prompt not typed", devtools_suspected: "Developer tools",
-  mic_off: "Microphone off", looking_away: "Looking away", looking_down: "Looking down", voice_detected: "Talking", background_noise: "Background noise", room_scan_issue: "Room scan issue", monitoring_degraded: "Checks not running", focus_lost: "Lost focus", identity_mismatch: "Face does not match",
+  mic_off: "Microphone off", looking_away: "Looking away", looking_down: "Looking down", eyes_off_screen: "Eyes off the screen", head_turning: "Head turning away repeatedly", lip_movement: "Mouth moving (talking)", voice_detected: "Talking", background_noise: "Background noise", room_scan_issue: "Room scan issue", monitoring_degraded: "Checks not running", focus_lost: "Lost focus", identity_mismatch: "Face does not match",
   screen_share_stopped: "Stopped screen sharing", stopped_by_proctor: "Stopped by proctor", live_evidence: "Live check evidence" };
 const RISK_TONE = { high: "red", medium: "amber", low: "slate" } as const;
 const ago = (iso: string | null) => { if (!iso) return "never"; const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };

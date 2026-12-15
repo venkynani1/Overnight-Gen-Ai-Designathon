@@ -1,6 +1,8 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Clock, Loader2 } from "lucide-react";
+import { CheckCircle2, Clock, Loader2, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+import { inSeb } from "@/lib/seb";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api } from "@/lib/api";
@@ -12,6 +14,8 @@ import { Alert, Card, Spinner } from "@/components/ui";
 export default function Result() {
   const { id } = useParams<{ id: string }>();
   useMe(["CANDIDATE"]);
+  const [seb, setSeb] = useState(false);
+  useEffect(() => setSeb(inSeb()), []);
   const q = useQuery({ queryKey: ["result", id], queryFn: () => api(`/sessions/${id}/result`),
     refetchInterval: (x) => (["SUBMITTED", "EXPIRED", "SCORING"].includes(x.state.data?.status) || x.state.data?.group?.pending ? 3000 : false) });
   const r = q.data;
@@ -43,7 +47,14 @@ export default function Result() {
           </ul>
         </Card>
         {pending && <p className="mt-3 text-xs text-slate-500">Finishing up. You can close this page; your submission is safe.</p>}
-        <Link href="/candidate" className="done-rise mt-8 text-sm text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white [animation-delay:320ms]">Back to my assessments</Link>
+        {seb ? (
+          // the exam's settings name /seb/quit as SEB's quit URL: opening it closes Safe Exam Browser (after a confirmation)
+          <a href="/seb/quit" className="done-rise mt-8 inline-flex items-center gap-2 rounded-lg bg-teal-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-teal-300 [animation-delay:320ms]">
+            <LogOut className="h-4 w-4" aria-hidden />Exit Safe Exam Browser
+          </a>
+        ) : (
+          <Link href="/candidate" className="done-rise mt-8 text-sm text-slate-400 underline decoration-slate-700 underline-offset-4 hover:text-white [animation-delay:320ms]">Back to my assessments</Link>
+        )}
       </div>
     </div>
   );

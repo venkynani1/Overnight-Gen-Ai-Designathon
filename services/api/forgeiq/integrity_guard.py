@@ -38,6 +38,7 @@ SEVERITY = {
     "id_qr_mismatch": "medium",
     "id_check_missing": "medium",
     "monitoring_degraded": "medium", "background_noise": "low", "voice_detected": "medium",
+    "head_turning": "medium", "lip_movement": "medium", "eyes_off_screen": "low",
     "screen_share_stopped": "high", "stopped_by_proctor": "high", "live_evidence": "medium",
     "room_scan_issue": "medium", "evidence_clip": "low",
 }

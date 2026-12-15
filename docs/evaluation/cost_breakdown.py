@@ -80,3 +80,55 @@ out = {
 }
 print(json.dumps(out, indent=1, ensure_ascii=False))
 json.dump(out, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cost_breakdown.json"), "w"), indent=1, ensure_ascii=False)
+
+# ---------- production, pay-as-you-go on AWS Mumbai (ECS on Fargate, Aurora Serverless v2) ----------
+# Fargate US East: $0.000011244/vCPU-s ($0.0405/h), $0.000001235/GB-s ($0.0044/h); Mumbai assumed +10% (est.).
+FG_VCPU_H, FG_GB_H = 0.0445, 0.0049
+ACU_H = 0.14            # Aurora Serverless v2 per ACU-hour, Mumbai (est.)
+def fg(vcpu, gb, hours): return (vcpu * FG_VCPU_H + gb * FG_GB_H) * hours * INR
+payg_drive = [  # one 600-candidate drive, 3-hour window
+    ("AI (prompts, scoring, debug prep)", "Same calls as today, on Hexaware's Azure OpenAI or Bedrock key", "measured token use", 20 * N * 0.064 + 3 * N * 0.065),
+    ("Code runs", "Runner containers: 40 tasks × 2 vCPU, 4 GB for 3 h (Fargate)", "240 vCPU-h + 480 GB-h", fg(80, 160, EXAM_HOURS)),
+    ("App servers", "API 12, workers 10, web 8 containers for 3 h (Fargate)", "57 vCPU-h + 114 GB-h", fg(19, 38, EXAM_HOURS)),
+    ("Database (usage)", "Aurora Serverless v2 awake at about 8 ACU for 3 h", "24 ACU-h (est. price)", 8 * EXAM_HOURS * ACU_H * INR),
+    ("Storage and email", "Evidence in S3 for 90 days; about 1,800 emails through SES", "est.", 37.0),
+]
+payg_fixed_usd = [  # billed every month even with no tests
+    ("Always-on app container", "0.5 vCPU, 1 GB so admins can sign in between tests", (0.5 * FG_VCPU_H + 1 * FG_GB_H) * H),
+    ("Load balancer", "Application Load Balancer, hourly (est.)", 20.0),
+    ("Database storage and backups", "About 50 GB, 7-day backups (est.)", 15.0),
+    ("Evidence file storage", "S3, about 20 GB (est.)", 2.0),
+    ("Logs and alarms", "CloudWatch (est.)", 15.0),
+    ("Secrets, keys, images", "Secrets Manager, KMS, ECR (est.)", 5.0),
+]
+payg_spread_extra = [  # same 600 spread over 22 working days, 8 h a day (176 h)
+    ("Code runs", "1 runner container (2 vCPU, 4 GB) awake 176 h", fg(2, 4, 176)),
+    ("Database (usage)", "Aurora awake about 0.5 ACU for 176 h", 0.5 * 176 * ACU_H * INR),
+    ("App servers", "1 extra API container (0.5 vCPU, 1 GB) for 176 h", fg(0.5, 1, 176)),
+]
+pdv = sum(r[3] for r in payg_drive)
+pfx = sum(r[2] for r in payg_fixed_usd) * INR
+spread_var = payg_drive[0][3] + payg_drive[4][3] + sum(r[2] for r in payg_spread_extra)
+today_items = {  # grouped like the production rows
+    "AI (prompts, scoring, debug prep)": today_var[0][3] + today_var[1][3], "Code runs": today_var[2][3],
+    "App servers": today_var[3][3], "Database (usage)": today_var[4][3], "Storage and email": today_var[5][3] + today_var[6][3] + today_var[8][3],
+}
+comparison = []
+for name, _, _, v in payg_drive:
+    t = today_items[name]
+    comparison.append([name, round(t / N, 2), round(t), round(v / N, 2), round(v)])
+comparison.append(["Usage subtotal", round(tv / N, 2), round(tv), round(pdv / N, 2), round(pdv)])
+comparison.append(["Monthly fixed, shared across 600", round(tf / N, 2), round(tf), round(pfx / N, 2), round(pfx)])
+comparison.append(["Total", round((tv + tf) / N, 2), round(tv + tf), round((pdv + pfx) / N, 2), round(pdv + pfx)])
+payg = {
+    "drive_items": [(a, b, c, round(d)) for a, b, c, d in payg_drive], "drive_usage_total": round(pdv),
+    "fixed_items_usd": [(a, b, round(c, 1)) for a, b, c in payg_fixed_usd], "fixed_total_usd": round(sum(r[2] for r in payg_fixed_usd), 1), "fixed_total_inr": round(pfx),
+    "spread_extra": [(a, b, round(c)) for a, b, c in payg_spread_extra], "spread_usage_total": round(spread_var),
+    "drive_total_600": round(pdv + pfx), "drive_per_candidate": round((pdv + pfx) / N, 2),
+    "spread_total_600": round(spread_var + pfx), "spread_per_candidate": round((spread_var + pfx) / N, 2),
+    "always_on_total_600": round(pv + pf), "always_on_per_candidate": round((pv + pf) / N, 2),
+    "comparison_600_per_month": comparison,
+}
+out["payg"] = payg
+print(json.dumps(payg, indent=1, ensure_ascii=False))
+json.dump(out, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cost_breakdown.json"), "w"), indent=1, ensure_ascii=False)

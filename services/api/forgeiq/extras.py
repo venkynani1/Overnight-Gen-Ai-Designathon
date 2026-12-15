@@ -24,7 +24,7 @@ VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", 
                    "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam",
                    "screen_share_stopped": "screen_share"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
-REVIEW_ONLY_TYPES = {"id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "background_noise", "monitoring_degraded", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
+REVIEW_ONLY_TYPES = {"eyes_off_screen", "head_turning", "lip_movement", "id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "background_noise", "monitoring_degraded", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
                      "monitoring_silent", "fullscreen_return", "live_check_started", "live_check_note", "live_evidence", "stopped_by_proctor", "screen_share_started",
                 "room_scan_issue", "room_scan_done", "phone_checkin_done", "evidence_clip"}
 
@@ -360,7 +360,7 @@ MAX_SNAPSHOTS_PER_SESSION = 400
 
 class SnapshotIn(BaseModel):
     kind: str = Field(pattern="^(periodic|event)$")
-    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|background_noise|device_detected|camera_off)$")
+    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|background_noise|device_detected|camera_off|eyes_off_screen|head_turning|lip_movement)$")
     image: str = Field(min_length=100, max_length=MAX_SNAPSHOT_CHARS)
     meta: dict = Field(default_factory=dict)
 
@@ -451,7 +451,7 @@ def evidence_object(key: str, exp: int, sig: str):
 
 # ------------------------------------------------------------------ evidence clips
 CLIP_MAX = 10                       # per attempt
-CLIP_TYPES = {"phone_detected", "multiple_faces", "voice_detected", "face_missing", "identity_mismatch", "background_noise"}
+CLIP_TYPES = {"phone_detected", "multiple_faces", "voice_detected", "face_missing", "identity_mismatch", "background_noise", "head_turning", "lip_movement"}
 
 
 class ClipIn(BaseModel):

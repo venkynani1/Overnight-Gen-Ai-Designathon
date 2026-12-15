@@ -45,7 +45,7 @@ export async function analyse(video: HTMLVideoElement, ts = performance.now(), w
   return { ...f, ...o, brightness, faceBrightness, ms: performance.now() - t0 };
 }
 
-export type Analyser = { mode: "worker" | "main"; analyse: (video: HTMLVideoElement, withObjects: boolean) => Promise<Frame | null>; close: () => void };
+export type Analyser = { mode: "worker" | "main"; analyse: (video: HTMLVideoElement, withObjects: boolean, deep?: boolean) => Promise<Frame | null>; close: () => void };
 
 /** Runs the models in a Web Worker when the browser can (Chrome and Edge can), otherwise on the main thread. */
 export async function createAnalyser(): Promise<Analyser> {
@@ -74,18 +74,19 @@ export async function createAnalyser(): Promise<Analyser> {
     });
     return {
       mode: "worker",
-      async analyse(video, withObjects) {
+      async analyse(video, withObjects, deep = false) {
         if (!video.videoWidth || video.readyState < 2) return null;
         const bmp = await createImageBitmap(video);
         const id = ++seq;
         return new Promise<Frame | null>((resolve) => {
           pending.set(id, resolve);
-          worker.postMessage({ type: "frame", id, bmp, ts: performance.now(), objects: withObjects }, [bmp]);
+          worker.postMessage({ type: "frame", id, bmp, ts: performance.now(), objects: withObjects, deep }, [bmp]);
         });
       },
       close() { worker.terminate(); pending.forEach((r) => r(null)); pending.clear(); },
     };
-  } catch {
+  } catch (err) {
+    console.warn("[vision] worker unavailable, using the main thread:", String((err as Error)?.message || err));
     await loadVision();   // workers blocked (policy or old browser): same models on the main thread
     return main;
   }

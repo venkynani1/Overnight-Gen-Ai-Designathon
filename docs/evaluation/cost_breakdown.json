@@ -203,5 +203,156 @@
    "prod_per_assessment": 11458,
    "prod_per_candidate": 19.1
   }
+ },
+ "payg": {
+  "drive_items": [
+   [
+    "AI (prompts, scoring, debug prep)",
+    "Same calls as today, on Hexaware's Azure OpenAI or Bedrock key",
+    "measured token use",
+    885
+   ],
+   [
+    "Code runs",
+    "Runner containers: 40 tasks × 2 vCPU, 4 GB for 3 h (Fargate)",
+    "240 vCPU-h + 480 GB-h",
+    1238
+   ],
+   [
+    "App servers",
+    "API 12, workers 10, web 8 containers for 3 h (Fargate)",
+    "57 vCPU-h + 114 GB-h",
+    294
+   ],
+   [
+    "Database (usage)",
+    "Aurora Serverless v2 awake at about 8 ACU for 3 h",
+    "24 ACU-h (est. price)",
+    319
+   ],
+   [
+    "Storage and email",
+    "Evidence in S3 for 90 days; about 1,800 emails through SES",
+    "est.",
+    37
+   ]
+  ],
+  "drive_usage_total": 2773,
+  "fixed_items_usd": [
+   [
+    "Always-on app container",
+    "0.5 vCPU, 1 GB so admins can sign in between tests",
+    19.8
+   ],
+   [
+    "Load balancer",
+    "Application Load Balancer, hourly (est.)",
+    20.0
+   ],
+   [
+    "Database storage and backups",
+    "About 50 GB, 7-day backups (est.)",
+    15.0
+   ],
+   [
+    "Evidence file storage",
+    "S3, about 20 GB (est.)",
+    2.0
+   ],
+   [
+    "Logs and alarms",
+    "CloudWatch (est.)",
+    15.0
+   ],
+   [
+    "Secrets, keys, images",
+    "Secrets Manager, KMS, ECR (est.)",
+    5.0
+   ]
+  ],
+  "fixed_total_usd": 76.8,
+  "fixed_total_inr": 7298,
+  "spread_extra": [
+   [
+    "Code runs",
+    "1 runner container (2 vCPU, 4 GB) awake 176 h",
+    1816
+   ],
+   [
+    "Database (usage)",
+    "Aurora awake about 0.5 ACU for 176 h",
+    1170
+   ],
+   [
+    "App servers",
+    "1 extra API container (0.5 vCPU, 1 GB) for 176 h",
+    454
+   ]
+  ],
+  "spread_usage_total": 4362,
+  "drive_total_600": 10071,
+  "drive_per_candidate": 16.79,
+  "spread_total_600": 11660,
+  "spread_per_candidate": 19.43,
+  "always_on_total_600": 181790,
+  "always_on_per_candidate": 302.98,
+  "comparison_600_per_month": [
+   [
+    "AI (prompts, scoring, debug prep)",
+    1.48,
+    885,
+    1.48,
+    885
+   ],
+   [
+    "Code runs",
+    3.53,
+    2116,
+    2.06,
+    1238
+   ],
+   [
+    "App servers",
+    0.08,
+    50,
+    0.49,
+    294
+   ],
+   [
+    "Database (usage)",
+    0.04,
+    23,
+    0.53,
+    319
+   ],
+   [
+    "Storage and email",
+    0.04,
+    23,
+    0.06,
+    37
+   ],
+   [
+    "Usage subtotal",
+    5.16,
+    3098,
+    4.62,
+    2773
+   ],
+   [
+    "Monthly fixed, shared across 600",
+    7.12,
+    4275,
+    12.16,
+    7298
+   ],
+   [
+    "Total",
+    12.29,
+    7373,
+    16.79,
+    10071
+   ]
+  ]
  }
 }
