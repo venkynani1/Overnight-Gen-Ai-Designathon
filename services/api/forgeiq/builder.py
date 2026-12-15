@@ -435,6 +435,14 @@ def approve(body: ApproveIn, ctx: Ctx = Depends(role("ADMIN")), db=Depends(get_d
     from .api import AssessmentIn, create_assessment
     from .manage import publish_problem
     spec = normalize_spec(body.spec)
+    # One approve per set of drafts at a time: a second click (or a retry after a slow first one) waits for nothing and
+    # is told the first is still running, instead of failing half-way on duplicate problem names.
+    import hashlib
+
+    from sqlalchemy import text
+    key = int(hashlib.sha256(json.dumps([ctx.user.org_id, spec["title"], [p.get("title") for p in body.problems]], sort_keys=True).encode()).hexdigest()[:15], 16)
+    if db.bind.dialect.name == "postgresql" and not db.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": key}).scalar():
+        raise DomainError(409, "approve_running", "This assessment is already being created. It will appear in Assessments in a minute or two; there is no need to approve again.")
     if len(body.problems) != len(spec["problems"]):
         raise DomainError(422, "bad_drafts", "Draft every problem in the plan before approving.")
     vids, errors = [], []

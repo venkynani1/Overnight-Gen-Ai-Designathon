@@ -71,26 +71,40 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
     if report["errors"]:
         return report
     try:
-        ref = run_suite(cv.reference.code, cv.tests)
+        # Every suite below runs in its own fresh sandbox; they are independent, so they run at the same time
+        # (one after another they took about two minutes per problem).
+        from concurrent.futures import ThreadPoolExecutor
+
+        from .runner import with_request_context
+        rec_codes = []
+        for r in cv.bug_recipes:
+            if r.operator == "cmp_swap":
+                res = mutation.apply_cmp_swap(cv.reference.code, r.params, 0)
+                rec_codes.append(res[0] if res else None)
+            else:
+                rec_codes.append(r.variant_code)
+        # informational only, so at most 3 candidate bugs (each is a sandbox run)
+        fb_cands = mutation.auto_candidates(cv.reference.code, 0)[:3] if ai_debug(cv) else []
+        jobs = [("ref", cv.reference.code, cv.tests), ("starter", cv.starter_code, build)]
+        jobs += [(f"rec{i}", code, debug) for i, code in enumerate(rec_codes) if code is not None]
+        jobs += [(f"fb{i}", code, debug) for i, (_, _, code) in enumerate(fb_cands)]
+        with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+            done = dict(zip([j[0] for j in jobs], pool.map(with_request_context(lambda j: run_suite(j[1], j[2])), jobs)))
+        ref = done["ref"]
         bad = [r["test"].key for r in ref if r["outcome"] != "PASS"]
         report["checks"]["reference"] = {"passed": len(ref) - len(bad), "total": len(ref), "failing": bad}
         if bad:
             err(f"Reference solution fails: {', '.join(bad)}")
-        starter = run_suite(cv.starter_code, build)
+        starter = done["starter"]
         report["checks"]["starter_build_passes"] = sum(r["outcome"] == "PASS" for r in starter)
         if all(r["outcome"] == "PASS" for r in starter):
             err("Starter code already passes every BUILD test.")
         recs = []
-        for r in cv.bug_recipes:
-            if r.operator == "cmp_swap":
-                res = mutation.apply_cmp_swap(cv.reference.code, r.params, 0)
-                code = res[0] if res else None
-            else:
-                code = r.variant_code
+        for i, (r, code) in enumerate(zip(cv.bug_recipes, rec_codes)):
             if code is None:
                 recs.append({"ordinal": r.ordinal, "operator": r.operator, "applies_to_reference": False})
                 continue
-            v = validate_mutant(run_suite(code, debug))
+            v = validate_mutant(done[f"rec{i}"])
             recs.append({"ordinal": r.ordinal, "operator": r.operator, "applies_to_reference": True, "valid": v["valid"],
                          "defect_tests_failing": v["defect_fail"], "public_failing": v["public_failing"],
                          "stable_broken": v["stable_broken"], "mutated_sha": mutation.sha(code)[:12]})
@@ -100,8 +114,7 @@ def validate_version(cv: m.ChallengeVersion) -> dict:
         if ai_debug(cv):
             # No author rule: report whether a deterministic bug exists for the reference as a fallback; the AI plants
             # the bug per candidate at run time, and every planted bug is still checked against these tests.
-            # informational only, so at most 3 tries (each is a sandbox run)
-            fb = next((op for op, _, code in mutation.auto_candidates(cv.reference.code, 0)[:3] if validate_mutant(run_suite(code, debug))["valid"]), None)
+            fb = next((op for i, (op, _, _) in enumerate(fb_cands) if validate_mutant(done[f"fb{i}"])["valid"]), None)
             report["checks"]["debug_bug"] = {"mode": "ai_per_candidate", "deterministic_fallback_for_reference": fb}
         elif not any(x.get("valid") for x in recs):
             err("No bug recipe produces a validated mutant.")

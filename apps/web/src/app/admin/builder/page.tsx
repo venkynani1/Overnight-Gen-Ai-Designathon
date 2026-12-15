@@ -243,6 +243,7 @@ export default function Builder() {
             ) : (
               <div className="flex items-center gap-3">
                 <Button variant="primary" busy={approving} disabled={!allOk} reason="Wait until every problem is drafted without errors" onClick={approve}>Approve and create assessment</Button>
+                {approving && <p className="mt-2 text-xs text-slate-400" role="status">Running every problem's tests, its starter code and its debug bugs in isolated sandboxes. This takes about a minute; please keep this page open.</p>}
                 <span className="text-xs text-slate-500">Each problem is validated again on approval. If any check fails, nothing is published.</span>
               </div>
             )}
