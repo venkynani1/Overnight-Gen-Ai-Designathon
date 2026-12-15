@@ -233,9 +233,10 @@ def _vid(admin, slug):
     return [v for v in next(c for c in admin.get("/api/challenges").json() if c["slug"] == slug)["versions"] if v["status"] == "PUBLISHED"][-1]["id"]
 
 
-def test_multi_problem_attempt_builds_each_problem_then_one_debug_round(admin):
+def test_multi_problem_attempt_runs_one_problem_at_a_time_on_one_timer(admin):
     from conftest import save
     from conftest import reference as ref
+    from datetime import datetime as _dt
     p1, p2 = _vid(admin, "payment-settlement"), _vid(admin, "inventory-ledger")
     aid = _launch(admin, "payment-settlement", problem_version_ids=[p1, p2])
     cand, sid = _join(admin, aid, "multi@example.com")
@@ -243,28 +244,72 @@ def test_multi_problem_attempt_builds_each_problem_then_one_debug_round(admin):
     assert len(mine) == 1 and mine[0]["problem_count"] == 2 and mine[0]["id"] == sid
     st = cand.post(f"/api/sessions/{sid}/start").json()
     g = st["group"]
-    assert g["problem_count"] == 2 and g["round"] == "BUILD" and [p["status"] for p in g["problems"]] == ["ACTIVE", "ACTIVE"]
+    assert [p["status"] for p in g["problems"]] == ["ACTIVE", "READY"] and g["current"] == sid   # only problem 1 is open
     sid2 = g["problems"][1]["id"]
-    st2 = cand.get(f"/api/sessions/{sid2}").json()
-    from datetime import datetime as _dt
-    assert _dt.fromisoformat(st2["deadline_at"]) == _dt.fromisoformat(st["deadline_at"]) and st2["challenge"]["slug"] == "inventory-ledger"
-    # the debug round needs at least one passed problem
-    assert cand.post(f"/api/sessions/{sid}/debug-round").status_code == 409
+    r = cand.post(f"/api/sessions/{sid2}/start")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "in_order"                      # no skipping ahead
+    assert ask(cand, sid2, "Write solve(payload).").status_code == 409
+    deadline = _dt.fromisoformat(st["deadline_at"])
+    assert g["total_s"] == 2700
+    # problem 1: BUILD passes -> its own debug round starts straight away
     save(cand, sid, ref())
     assert run(cand, sid, "CHECK")["all_passed"]
     st = cand.get(f"/api/sessions/{sid}").json()
-    assert st["status"] == "ACTIVE" and st["stage"] == "BUILD" and st["build_passed"]   # frozen, waits for the round
-    r = ask(cand, sid, "Change something.")
-    assert r.status_code == 409 and r.json()["error"]["code"] == "build_submitted"
-    assert ask(cand, sid2, "Write solve(payload) for the ledger.").status_code == 200   # other problems stay open
-    r = cand.post(f"/api/sessions/{sid}/debug-round").json()
-    assert r == {"prepare": [sid], "submit_as_is": [sid2]}
-    assert cand.post(f"/api/sessions/{sid2}/submit", {}).status_code == 200
-    st = cand.post(f"/api/sessions/{sid}/debug/prepare").json()
+    if st["status"] == "TRANSITIONING":
+        st = cand.post(f"/api/sessions/{sid}/debug/prepare").json()
     assert st["stage"] == "DEBUG" and st["status"] == "ACTIVE", st
-    assert st["group"]["round"] == "DEBUG"
-    assert cand.post(f"/api/sessions/{sid}/debug/prepare").json()["stage"] == "DEBUG"   # repeat is harmless
-    assert cand.post(f"/api/sessions/{sid}/submit", {}).status_code == 200
+    # submitting problem 1 opens problem 2 on the same clock
+    r = cand.post(f"/api/sessions/{sid}/submit", {}).json()
+    assert r["next"] == sid2
+    st2 = cand.get(f"/api/sessions/{sid2}").json()
+    assert st2["status"] == "ACTIVE" and st2["stage"] == "BUILD" and st2["challenge"]["slug"] == "inventory-ledger"
+    assert abs((_dt.fromisoformat(st2["deadline_at"]) - deadline).total_seconds()) < 600     # not a fresh 45 minutes
+    # "Finish this problem" without a passing build: submitted as it is, nothing left -> attempt complete
+    r = cand.post(f"/api/sessions/{sid2}/submit", {}).json()
+    assert r["next"] is None
+    rows = {x["session_id"]: x for x in admin.get(f"/api/assessments/{aid}").json()["rows"]}
+    assert {rows[sid]["status"], rows[sid2]["status"]} <= {"COMPLETED", "REVIEW_REQUIRED"}, rows
+    assert rows[sid]["total"] is not None and rows[sid2]["total"] is not None
+
+
+def test_finish_assessment_and_auto_submit_close_every_problem(admin):
+    p1, p2, p3 = _vid(admin, "payment-settlement"), _vid(admin, "inventory-ledger"), _vid(admin, "api-usage-log")
+    # Finish assessment on problem 1: problems 2 and 3 are recorded as not attempted, everything is scored
+    aid = _launch(admin, "payment-settlement", problem_version_ids=[p1, p2, p3])
+    cand, sid = _join(admin, aid, "finish-all@example.com")
+    cand.post(f"/api/sessions/{sid}/start")
+    r = cand.post(f"/api/sessions/{sid}/finish-assessment", {})
+    assert r.status_code == 200 and r.json()["finalized"] == 3, r.text
+    rows = admin.get(f"/api/assessments/{aid}").json()["rows"]
+    assert len(rows) == 3 and all(x["status"] in ("COMPLETED", "REVIEW_REQUIRED") and x["total"] is not None for x in rows), rows
+    # proctoring auto-submit: warnings count across problems and close the whole assessment
+    pro = {"enabled": True, "tab_switch": True, "fullscreen": False, "paste": False, "webcam": False, "microphone": False,
+           "max_warnings": 2, "policy": "auto_submit"}
+    aid = _launch(admin, "payment-settlement", problem_version_ids=[p1, p2, p3], proctoring=pro)
+    cand, sid = _join(admin, aid, "auto-all@example.com")
+    cand.post(f"/api/sessions/{sid}/start", {"consent": True})
+    for _ in range(3):
+        out = cand.post(f"/api/sessions/{sid}/integrity", {"type": "tab_hidden", "meta": {}}).json()
+    assert out["action"] == "submitted", out
+    rows = admin.get(f"/api/assessments/{aid}").json()["rows"]
+    assert all(x["status"] in ("COMPLETED", "REVIEW_REQUIRED") and x["total"] is not None for x in rows), rows
+
+
+def test_time_up_closes_problems_never_reached(admin):
+    from forgeiq import models as m
+    from forgeiq.db import session_scope
+    from datetime import timedelta
+    p1, p2 = _vid(admin, "payment-settlement"), _vid(admin, "inventory-ledger")
+    aid = _launch(admin, "payment-settlement", problem_version_ids=[p1, p2])
+    cand, sid = _join(admin, aid, "timeup@example.com")
+    cand.post(f"/api/sessions/{sid}/start")
+    with session_scope() as db:
+        s = db.get(m.Session, sid)
+        s.deadline_at = s.deadline_at - timedelta(hours=2)   # the assessment's time has run out
+        db.commit()
+    assert cand.get(f"/api/sessions/{sid}").json()["status"] in ("EXPIRED", "SCORING", "COMPLETED", "REVIEW_REQUIRED")
+    rows = admin.get(f"/api/assessments/{aid}").json()["rows"]
+    assert all(x["status"] in ("COMPLETED", "REVIEW_REQUIRED") for x in rows), rows
 
 
 def test_ai_builder_asks_drafts_with_computed_outputs_and_creates_a_multi_problem_assessment(admin):
@@ -339,7 +384,7 @@ def test_problems_can_be_changed_after_creation_for_candidates_who_have_not_star
     mine = waiting.get("/api/my/sessions").json()
     assert mine[0]["id"] == sid2 and mine[0]["problem_count"] == 3
     st = waiting.post(f"/api/sessions/{sid2}/start").json()
-    assert st["challenge"]["slug"] == "inventory-ledger" and [p["status"] for p in st["group"]["problems"]] == ["ACTIVE"] * 3
+    assert st["challenge"]["slug"] == "inventory-ledger" and [p["status"] for p in st["group"]["problems"]] == ["ACTIVE", "READY", "READY"]
     # the candidate already in progress keeps the single problem they started with
     st1 = started.get(f"/api/sessions/{sid1}").json()
     assert st1["challenge"]["slug"] == "payment-settlement" and not st1.get("group")

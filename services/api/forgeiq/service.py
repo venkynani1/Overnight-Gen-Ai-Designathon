@@ -93,6 +93,76 @@ def group_sessions(db, sess: m.Session) -> list[m.Session]:
     return list(db.execute(select(m.Session).where(m.Session.group_id == sess.group_id).order_by(m.Session.problem_index)).scalars())
 
 
+# ------------------------------------------------------------------ multi-problem attempts: one problem at a time
+# One timer for the whole assessment. Problem 1 opens alone; BUILD -> DEBUG for that problem; when it is submitted,
+# finished or its time runs out, the next problem opens on the same clock. Finishing the assessment, an automatic
+# submission (proctoring) or the end of time closes every remaining problem, so an attempt always completes.
+OPEN = ("ACTIVE", "TRANSITIONING", "INTERRUPTED")
+
+
+def group_deadline(sibs: list[m.Session]):
+    return max([x.deadline_at for x in sibs if x.deadline_at], default=None)
+
+
+def _open_problem(db, first: m.Session, x: m.Session, deadline) -> None:
+    from . import idcheck, identity
+    x.language, x.consent_at, x.identity_name, x.identity_photo = first.language, first.consent_at, first.identity_name, first.identity_photo
+    identity.copy_to(first, x)
+    idcheck.copy_to(first, x)
+    start_session(db, x, db.get(m.ChallengeVersion, x.challenge_version_id), (first.runtime_snapshot or {}).get("runtime_label"))
+    x.started_at, x.deadline_at = utcnow(), deadline   # the assessment's clock, not a fresh one per problem
+
+
+def _close_unstarted(db, first: m.Session, x: m.Session, reason: str) -> None:
+    """A problem the candidate never reached: recorded with the starter code, so it scores 0 and the attempt completes."""
+    _open_problem(db, first, x, utcnow())
+    x.status, x.submitted_at, x.final_snapshot_id = "SUBMITTED", utcnow(), x.current_snapshot_id
+    emit(db, x.id, "problem.not_attempted", {"reason": reason})
+
+
+def advance_group(db, sess: m.Session) -> str | None:
+    """After a problem ends, open the next one, or close the rest when time is up. Returns the problem now open."""
+    if not sess.group_id:
+        return None
+    sibs = [lock_session(db, x.id) for x in group_sessions(db, sess)]
+    for x in sibs:
+        expire_if_due(db, x)
+    if any(x.status in OPEN for x in sibs):
+        return next(x.id for x in sibs if x.status in OPEN)
+    waiting = [x for x in sibs if x.status == "READY"]
+    started = [x for x in sibs if x.started_at]
+    if not waiting or not started:
+        return None
+    first, dl = started[0], group_deadline(sibs)
+    if dl and utcnow() < dl - timedelta(seconds=5):
+        _open_problem(db, first, waiting[0], dl)
+        return waiting[0].id
+    for x in waiting:
+        _close_unstarted(db, first, x, "time_up")
+    return None
+
+
+def finish_group(db, sess: m.Session, reason: str, reflection: dict | None = None) -> list[str]:
+    """End the whole attempt now (Finish assessment, automatic submission or time). Returns sessions to score."""
+    sibs = [lock_session(db, x.id) for x in group_sessions(db, sess)]
+    started = [x for x in sibs if x.started_at]
+    first = started[0] if started else sess
+    done = []
+    for x in sibs:
+        if expire_if_due(db, x):
+            done.append(x.id)
+        elif x.status in ("ACTIVE", "TRANSITIONING", "INTERRUPTED"):
+            x.status, x.submitted_at, x.final_snapshot_id = "SUBMITTED", utcnow(), x.current_snapshot_id
+            if reflection and x.id == sess.id:
+                x.reflection = {k: str(v)[:1000] for k, v in reflection.items() if k in ("what_failed", "what_changed", "regression_check")}
+            emit(db, x.id, "session.submitted", {"final_snapshot_id": x.final_snapshot_id, "reason": reason})
+            done.append(x.id)
+        elif x.status == "READY" and first.started_at:
+            _close_unstarted(db, first, x, reason)
+            done.append(x.id)
+    return done
+
+
 def save_code(db, sess: m.Session, content: str, expected_revision: int, origin: str = "MANUAL",
               source_message_id=None, restored_from_id=None) -> m.CodeSnapshot:
     require_active(db, sess)

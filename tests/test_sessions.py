@@ -83,9 +83,9 @@ def test_deadline_freezes_last_server_accepted_code_and_ignores_late_ai_output(a
         final = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == sid, m.ExecutionRun.kind == "FINAL")).scalar_one()
         assert final.snapshot_id == frozen and final.passed_count == 15
         assert db.execute(select(m.TokenLedger).where(m.TokenLedger.session_id == sid, m.TokenLedger.entry_type == "SETTLE")).scalars().all()[-1].consumed_delta > 0
-    res = cand.get(f"/api/sessions/{sid}/result").json()
+    res = admin.get(f"/api/sessions/{sid}/result").json()
     assert res["status"] in ("REVIEW_REQUIRED", "COMPLETED") and res["scorecard"]["components"]["TEST_CASES"]["points"] == 30.0
-    assert tasks.finalize(sid) is None and res["scorecard"]["total"] == cand.get(f"/api/sessions/{sid}/result").json()["scorecard"]["total"]
+    assert tasks.finalize(sid) is None and res["scorecard"]["total"] == admin.get(f"/api/sessions/{sid}/result").json()["scorecard"]["total"]
 
 
 NO_CMP = '''def solve(payload):

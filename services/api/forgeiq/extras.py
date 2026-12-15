@@ -34,8 +34,9 @@ def violation_count(db, sess: m.Session) -> int:
     types = [t for t, key in VIOLATION_TYPES.items() if p.get(key)]
     if not p.get("enabled") or not types:
         return 0
+    ids = [x.id for x in service.group_sessions(db, sess)]   # warnings count across the whole assessment
     return db.execute(select(func.count()).select_from(m.IntegrityEvent).where(
-        m.IntegrityEvent.session_id == sess.id, m.IntegrityEvent.type.in_(types))).scalar()
+        m.IntegrityEvent.session_id.in_(ids), m.IntegrityEvent.type.in_(types))).scalar()
 
 
 def enforce_proctoring(db, sid: str, event_type: str) -> dict:
@@ -49,9 +50,9 @@ def enforce_proctoring(db, sid: str, event_type: str) -> dict:
     out = {"violations": n, "max_warnings": mx, "action": "warned"}
     if n > mx and sess.status == "ACTIVE":
         if p.get("policy") == "auto_submit":
-            service.submit(db, sess, None)
+            done = service.finish_group(db, sess, "proctoring_auto_submit")   # every problem, not just this one
             integrity(db, sid, "proctoring_auto_submit", {"violations": n})
-            out["action"] = "submitted"
+            out["action"], out["finalize"] = "submitted", done
         else:
             out["action"] = "flagged"
     return out

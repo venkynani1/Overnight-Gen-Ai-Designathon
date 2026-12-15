@@ -420,8 +420,13 @@ def group_view(db, sess: m.Session) -> dict | None:
         rnd = "BUILD"
     else:
         rnd = "DONE"
+    cur = next((x for x in sibs if x.status in ("ACTIVE", "TRANSITIONING", "INTERRUPTED")), None)
+    dl = service.group_deadline(sibs)
+    started = min([x.started_at for x in sibs if x.started_at], default=None)
     return {"id": sess.group_id, "problem_index": sess.problem_index, "problem_count": sess.problem_count, "round": rnd,
-            "status": group_status(sibs), "problems": probs}
+            "status": group_status(sibs), "problems": probs, "current": cur.id if cur else None,
+            "deadline_at": dl.isoformat() if dl else None, "started_at": started.isoformat() if started else None,
+            "total_s": int((dl - started).total_seconds()) if dl and started else None}
 
 
 @app.get("/api/sessions/{sid}")
@@ -456,6 +461,8 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
             raise DomainError(409, "archived", "This assessment has been closed by the administrator.")
         if asm.deadline_at is not None and utcnow() > asm.deadline_at:
             raise DomainError(409, "deadline_passed", "The deadline for starting this assessment has passed.")
+        if sess.group_id and any(x.started_at for x in service.group_sessions(db, sess) if x.id != sess.id):
+            raise DomainError(409, "in_order", "Problems open one at a time. This one opens when you submit or finish the current problem.")
         lang = (body.language if body and body.language else None) or (asm.languages or ["python"])[0]
         if lang not in (asm.languages or ["python"]):
             raise DomainError(422, "bad_language", f"Choose one of the languages enabled for this assessment: {', '.join(asm.languages)}.")
@@ -480,13 +487,8 @@ def start(sid: str, body: StartIn | None = None, ctx: Ctx = Depends(role("CANDID
         if not rv.get("ready"):
             raise DomainError(503, "runner_unavailable", "The code execution service is not ready, so the assessment cannot start yet. Your time has not started.")
         service.start_session(db, sess, _cv(db, sess), rv.get("runtime_label"))
-        for x in service.group_sessions(db, sess):   # one sitting: every problem starts now, on the same timer
-            if x.id != sess.id and x.status == "READY":
-                x.language, x.consent_at, x.identity_name, x.identity_photo = sess.language, sess.consent_at, sess.identity_name, sess.identity_photo
-                identity.copy_to(sess, x)
-                idcheck.copy_to(sess, x)
-                service.start_session(db, x, _cv(db, x), rv.get("runtime_label"))
-                x.started_at, x.deadline_at = sess.started_at, sess.deadline_at
+        # Multi-problem: only this (the first) problem opens now. The timer covers the whole assessment; the next
+        # problem opens when this one is submitted or finished (service.advance_group).
     db.commit()
     return session_state(db, sess)
 
@@ -772,13 +774,35 @@ class SubmitIn(BaseModel):
 
 @app.post("/api/sessions/{sid}/submit")
 def submit(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """Submit this problem (from BUILD, \"Finish this problem\", or from DEBUG). In a multi-problem assessment the
+    next problem opens on the same timer; `next` is its id (None when this was the last)."""
     authorize_session(db, ctx, sid)
     sess = service.lock_session(db, sid)
-    service.submit(db, sess, body.reflection)
+    if sess.status == "TRANSITIONING":   # finishing while its debug round is being prepared: submit what passed
+        sess.status, sess.submitted_at, sess.final_snapshot_id = "SUBMITTED", utcnow(), sess.current_snapshot_id
+        emit(db, sess.id, "session.submitted", {"final_snapshot_id": sess.final_snapshot_id})
+    else:
+        service.submit(db, sess, body.reflection)
+    nxt = service.advance_group(db, sess)
     db.commit()
     enqueue("finalize", sid)
+    for x in service.group_sessions(db, sess):   # problems closed as not attempted (time up) are scored too
+        if x.id != sid and x.status in ("SUBMITTED", "EXPIRED"):
+            enqueue("finalize", x.id)
     db.refresh(sess)
-    return {"status": sess.status}
+    return {"status": sess.status, "next": nxt}
+
+
+@app.post("/api/sessions/{sid}/finish-assessment")
+def finish_assessment(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDATE")), db=Depends(get_db)):
+    """End the whole assessment now: the current problem is submitted and any problem not reached is recorded as not
+    attempted, so the attempt is complete and scored."""
+    sess = authorize_session(db, ctx, sid)
+    done = service.finish_group(db, sess, "finished_by_candidate", body.reflection)
+    db.commit()
+    for x in done:
+        enqueue("finalize", x)
+    return {"status": "SUBMITTED", "finalized": len(done)}
 
 
 class IntegrityIn(BaseModel):
@@ -798,8 +822,8 @@ def integrity_event(sid: str, body: IntegrityIn, ctx: Ctx = Depends(role("CANDID
     from .extras import enforce_proctoring
     out = enforce_proctoring(db, sid, body.type)
     db.commit()
-    if out.get("action") == "submitted":
-        enqueue("finalize", sid)
+    for x in out.pop("finalize", []) if out.get("action") == "submitted" else []:
+        enqueue("finalize", x)
     return {"ok": True, **out}
 
 
@@ -901,7 +925,20 @@ def result(sid: str, ctx: Ctx = Depends(current), db=Depends(get_db)):
         out["group"] = {"problems": probs, "problem_count": len(probs),
                         "average": round(sum(totals) / len(probs), 1) if len(totals) == len(probs) else None,
                         "pending": len(totals) < len(probs)}
+    if ctx.user.role == "CANDIDATE":   # candidates see that the assessment is complete, never their scores
+        return _candidate_view(out)
     return out
+
+
+def _candidate_view(out: dict) -> dict:
+    def one(r: dict) -> dict:
+        return {k: r.get(k) for k in ("status", "stage", "submitted_at", "interruption_note", "id", "index", "title")} | {
+            "completed": r.get("status") in ("COMPLETED", "REVIEW_REQUIRED", "REVIEWED") or bool(r.get("scorecard")), "scorecard": None}
+    v = one(out)
+    if out.get("group"):
+        probs = [one(p) for p in out["group"]["problems"]]
+        v["group"] = {"problems": probs, "problem_count": len(probs), "pending": not all(p["completed"] or p["status"] == "INTERRUPTED" for p in probs)}
+    return v
 
 
 def _result_one(db, sess: m.Session) -> dict:

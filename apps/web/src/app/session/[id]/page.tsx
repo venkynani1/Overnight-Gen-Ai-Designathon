@@ -92,8 +92,9 @@ function WorkspaceView() {
   const [running, setRunning] = useState<string | null>(null);
   const [tab, setTab] = useState<"public" | "check" | "output" | "history">("public");
   const setToast = useCallback((t: { tone: "info" | "warn" | "ok"; text: string } | null) => { if (t) pushToast(t.text, t.tone, t.tone === "warn" ? 7000 : 4500); }, []);
-  const [roundOpen, setRoundOpen] = useState(false);
-  const [roundBusy, setRoundBusy] = useState<{ done: number; total: number } | null>(null);
+  const [finishProblemOpen, setFinishProblemOpen] = useState(false);
+  const [moving, setMoving] = useState<{ done: number; next: number | null; count: number } | null>(null);
+  const roundBusy = null as null | { done: number; total: number };
   const [submitOpen, setSubmitOpen] = useState(false);
   const [buildOpen, setBuildOpen] = useState(false);
   const [reflection, setReflection] = useState({ what_failed: "", what_changed: "", regression_check: "" });
@@ -352,22 +353,19 @@ function WorkspaceView() {
     try { await api(`/sessions/${id}/runs`, { body: { kind } }); qc.invalidateQueries({ queryKey: ["runs", id] }); }
     catch (e) { setRunning(null); setNotice({ tone: "error", text: (e as ApiError).message }); }
   };
-  const goto = async (pid: string) => { if (pid === id) return; await save(); router.push(`/session/${pid}`); };
-  const startRound = async () => {
-    setRoundOpen(false);
+  // Multi-problem: one problem at a time. Submitting (or finishing) this one opens the next on the same clock.
+  const nextProblem = async (body: any) => {
+    const r = await api(`/sessions/${id}/submit`, { body });
+    const idx = s?.group?.problem_index ?? 0, count = s?.group?.problem_count ?? 1;
+    setMoving({ done: idx + 1, next: r.next ? idx + 2 : null, count });
+    await new Promise((ok) => setTimeout(ok, 1400));   // a short, readable hand-over between problems
+    router.replace(r.next ? `/session/${r.next}` : `/session/${s?.group?.problems[0].id || id}/result`);
+  };
+  const finishProblem = async () => {
+    setFinishProblemOpen(false);
     if (!(await save())) return;
-    try {
-      const r = await api(`/sessions/${id}/debug-round`, { body: {} });
-      setRoundBusy({ done: 0, total: r.prepare.length });
-      await Promise.all(r.submit_as_is.map((x: string) => api(`/sessions/${x}/submit`, { body: {} }).catch(() => {})));
-      await Promise.all(r.prepare.map(async (x: string) => {
-        try { await api(`/sessions/${x}/debug/prepare`, { body: {} }); } catch { /* resumed by the workspace if cut off */ }
-        setRoundBusy((b) => b && { ...b, done: b.done + 1 });
-      }));
-      setRoundBusy(null);
-      qc.invalidateQueries();
-      if (r.prepare[0] && r.prepare[0] !== id) router.push(`/session/${r.prepare[0]}`); else forceLoad.current = true;
-    } catch (e) { setRoundBusy(null); setNotice({ tone: "error", text: (e as ApiError).message }); qc.invalidateQueries({ queryKey: ["session", id] }); }
+    try { await nextProblem({ reflection: s?.stage === "DEBUG" ? reflection : null }); }
+    catch (e) { setMoving(null); setNotice({ tone: "error", text: (e as ApiError).message }); qc.invalidateQueries({ queryKey: ["session", id] }); }
   };
   const blockedCopy = (kind: "copy" | "cut" | "paste") => {
     if (kind === "paste") api(`/sessions/${id}/integrity`, { body: { type: "paste_blocked", meta: { target: "editor" } } }).catch(() => {});
@@ -381,9 +379,8 @@ function WorkspaceView() {
   const submit = async () => {
     if (!(await save())) return;
     try {
-      if (s?.group) {   // finish every open problem of this sitting
-        const open = s.group.problems.filter((p: any) => p.status === "ACTIVE");
-        await Promise.all(open.map((p: any) => api(`/sessions/${p.id}/submit`, { body: { reflection: p.id === id ? reflection : null } })));
+      if (s?.group) {   // the whole assessment ends: this problem is submitted, any not reached are recorded as not attempted
+        await api(`/sessions/${id}/finish-assessment`, { body: { reflection: s.stage === "DEBUG" ? reflection : null } });
         router.replace(`/session/${s.group.problems[0].id}/result`);
       } else { await api(`/sessions/${id}/submit`, { body: { reflection } }); router.replace(`/session/${id}/result`); }
     }
@@ -429,14 +426,14 @@ function WorkspaceView() {
   const SaveIcon = saveState === "saved" ? Check : saveState === "saving" ? Loader2 : saveState === "offline" ? CloudOff : AlertTriangle;
   const saveText = { saved: "Saved", saving: "Saving…", dirty: "Unsaved changes", offline: "Offline — not saved", conflict: "Conflict" }[saveState];
 
-  const pct = Math.max(0, Math.min(1, remaining / Math.max(1, s.time_limit_s)));
+  const pct = Math.max(0, Math.min(1, remaining / Math.max(1, g?.total_s || s.time_limit_s)));
   const steps = build
     ? [["Prompt", pr.used > 0], ["Code", s.code_origin === "GENERATED" || s.code_revision > 1], ["Tests", !!lastPublic], ["Submit", !!s.build_passed]] as const
     : [["Read the failure", !!lastPublic], ["Fix by hand", s.code_origin === "MANUAL"], ["Tests pass", !!lastPublic?.all_passed], ["Finish", false]] as const;
   const generating = !!(stream || s.active_request_id);
 
   return (
-    <main id="main" className="ws-light flex h-[100dvh] select-none flex-col bg-slate-950 text-slate-100"
+    <main id="main" className={clsx("ws-light flex h-[100dvh] select-none flex-col bg-slate-950 text-slate-100", s.group && (s.group.problem_index > 0) && "problem-enter")}
       onCopyCapture={(e) => { if ((e.target as HTMLElement).id !== "prompt") { e.preventDefault(); blockedCopy("copy"); } }}
       onCutCapture={(e) => { if ((e.target as HTMLElement).id !== "prompt") { e.preventDefault(); blockedCopy("cut"); } }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).id !== "prompt") e.preventDefault(); }}>
@@ -474,31 +471,41 @@ function WorkspaceView() {
               {conn === "offline" ? <WifiOff className="h-3.5 w-3.5" aria-hidden /> : <Wifi className="h-3.5 w-3.5" aria-hidden />}{{ connecting: "Connecting…", polling: "Reconnected (polling)", offline: "Reconnecting…" }[conn]}</span>)}
           <span data-testid="prompt-count" className={clsx("hidden rounded-md border px-2 py-1 text-xs tabular-nums sm:inline", noPrompts ? "border-amber-400/40 bg-amber-400/10 text-amber-100" : "border-slate-700 bg-slate-900 text-slate-300")} title="One accepted request to the assistant uses one prompt, whatever its length. Tests use none.">
             <b className="text-slate-50">{pr.remaining}</b> of {pr.limit} prompts left</span>
-          <span role="timer" aria-label="Time remaining" className={clsx("relative flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 font-mono text-[15px] font-medium tabular-nums",
-            low ? "border-red-400/50 bg-red-500/15 text-red-100" : "border-slate-700 bg-slate-900 text-slate-50")}>
-            <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden className="-rotate-90"><circle cx="11" cy="11" r="8.5" fill="none" stroke="#283265" strokeWidth="3" />
-              <circle cx="11" cy="11" r="8.5" fill="none" stroke={low ? "#ff5a6e" : "#d7f12c"} strokeWidth="3" strokeLinecap="round" strokeDasharray={`${53.4 * pct} 53.4`} className="transition-[stroke-dasharray] duration-1000 ease-linear" /></svg>
-            {clock(remaining)}</span>
-          {g && g.round === "BUILD" && <Button size="sm" disabled={!!roundBusy} onClick={() => setRoundOpen(true)}>Start debug round…</Button>}
+          <span role="timer" aria-label={`Time remaining for the whole assessment: ${clock(remaining)}`}
+            className={clsx("relative flex items-center gap-2.5 rounded-xl border py-1 pl-1.5 pr-3 transition-colors duration-500",
+              low ? "timer-low border-red-400/60 bg-red-500/15" : remaining < 900 ? "border-amber-400/40 bg-amber-400/10" : "border-slate-700 bg-slate-900")}>
+            <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden className="-rotate-90">
+              <circle cx="15" cy="15" r="12" fill="none" stroke="#283265" strokeWidth="3.5" />
+              <circle cx="15" cy="15" r="12" fill="none" stroke={low ? "#ff5a6e" : remaining < 900 ? "#fbbf24" : "#d7f12c"} strokeWidth="3.5" strokeLinecap="round"
+                strokeDasharray={`${75.4 * pct} 75.4`} className="transition-[stroke-dasharray,stroke] duration-1000 ease-linear" /></svg>
+            <span className="flex flex-col leading-none">
+              <span className={clsx("font-mono text-[17px] font-semibold tabular-nums", low ? "text-red-100" : "text-slate-50")}>{clock(remaining)}</span>
+              <span className="mt-0.5 text-[10px] font-medium text-slate-400">{g ? "assessment time left" : "time left"}</span>
+            </span></span>
+          {g && active && <Button size="sm" onClick={() => setFinishProblemOpen(true)}>{s.stage === "DEBUG" ? "Submit problem" : "Finish problem"}…</Button>}
           <Button size="sm" variant="primary" disabled={!active && !g} reason="The session is not active" onClick={() => setSubmitOpen(true)}>Finish<span className="hidden sm:inline">&nbsp;assessment</span>…</Button>
         </span>
         {generating && <span className="ai-sweep absolute inset-x-0 -bottom-px h-px" aria-hidden />}
       </header>
       {g && (
-        <nav aria-label="Problems" className="flex items-center gap-1 overflow-x-auto border-b border-slate-800 bg-slate-900 px-2 text-sm">
-          {g.problems.map((p: any) => {
-            const done = !LIVE.includes(p.status);
-            const here = p.id === id;
-            return (
-              <button key={p.id} onClick={() => goto(p.id)} aria-current={here ? "page" : undefined} disabled={done}
-                className={clsx("relative flex shrink-0 items-center gap-2 px-3 py-2.5 transition-colors", here ? "text-slate-50" : "text-slate-400 hover:text-slate-200", done && "cursor-not-allowed opacity-50")}>
-                <span className={clsx("grid h-5 w-5 place-items-center rounded-md text-[11px] font-semibold", p.build_passed ? "bg-lime text-ink" : here ? "bg-teal-600 !text-white" : "bg-slate-800 text-slate-300")}>{p.build_passed ? <Check className="h-3 w-3" aria-hidden /> : p.index + 1}</span>
-                <span className="max-w-[14rem] truncate">{p.title}</span>
-                <span className="text-[11px] text-slate-500">{p.stage === "DEBUG" ? "debug" : p.status === "TRANSITIONING" ? "preparing" : done ? "submitted" : p.build_passed ? "build passed" : `${p.prompts_used} prompt${p.prompts_used === 1 ? "" : "s"}`}</span>
-                {here && <motion.span layoutId="problem-tab" className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-[linear-gradient(90deg,#7f8dff,#d7f12c)]" />}
-              </button>);
-          })}
-          <span className="ml-auto hidden shrink-0 pr-2 text-[11px] text-slate-500 md:inline">{g.round === "BUILD" ? "Build each problem with prompts, then start the debug round" : g.round === "DEBUG" ? "Debug round: fix each problem by hand" : g.round === "PREPARING" ? "Preparing the debug round…" : ""}</span>
+        <nav aria-label="Problems" className="flex items-center gap-1 overflow-x-auto border-b border-slate-800 bg-slate-900 px-3 py-2 text-sm">
+          <ol className="flex items-center gap-1">
+            {g.problems.map((p: any, i: number) => {
+              const here = p.id === id, done = !here && !LIVE.includes(p.status) && p.status !== "READY", locked = p.status === "READY";
+              return (
+                <li key={p.id} className="flex items-center gap-1" aria-current={here ? "step" : undefined}>
+                  {i > 0 && <span aria-hidden className={clsx("h-px w-6 transition-colors duration-500", done || here ? "bg-teal-400/60" : "bg-slate-700")} />}
+                  <span className={clsx("flex items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors duration-300",
+                    here ? "bg-slate-800 text-slate-50" : done ? "text-slate-300" : "text-slate-500")}>
+                    <span className={clsx("grid h-5 w-5 place-items-center rounded-full text-[11px] font-semibold transition-colors duration-300",
+                      done ? "bg-teal-500 text-white" : here ? "bg-lime text-ink" : "bg-slate-800 text-slate-400")}>
+                      {done ? <Check className="h-3 w-3" aria-hidden /> : locked ? <Lock className="h-2.5 w-2.5" aria-hidden /> : i + 1}</span>
+                    <span className="max-w-[12rem] truncate">{p.title}</span>
+                    <span className="text-[11px] text-slate-500">{here ? (p.stage === "DEBUG" ? "debug" : p.status === "TRANSITIONING" ? "preparing debug" : "build") : done ? "submitted" : "locked"}</span>
+                  </span>
+                </li>);
+            })}
+          </ol>
         </nav>
       )}
 
@@ -627,7 +634,7 @@ function WorkspaceView() {
                   ))}
                 </motion.ul>
               ))}
-              {tab === "check" && (!lastCheck ? <p className="text-slate-500">{build ? (g ? "“Submit BUILD” runs every official BUILD test. If all pass, this problem is frozen; the debug round starts for all problems together." : "“Submit BUILD” runs every official BUILD test. If any fail you keep working; if all pass, your BUILD is frozen and the DEBUG stage opens automatically.") : "Your BUILD submission passed. Use Run Tests while you repair the code, then Finish Assessment."}</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
+              {tab === "check" && (!lastCheck ? <p className="text-slate-500">{build ? (g ? "“Submit BUILD” runs every official BUILD test. If all pass, this problem's DEBUG stage opens straight away; submitting it opens the next problem." : "“Submit BUILD” runs every official BUILD test. If any fail you keep working; if all pass, your BUILD is frozen and the DEBUG stage opens automatically.") : "Your BUILD submission passed. Use Run Tests while you repair the code, then Finish Assessment."}</p> : lastCheck.infra_error ? <Alert tone="warn">{lastCheck.infra_error}</Alert> : (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2"><Badge tone={lastCheck.all_passed ? "signal" : "amber"}>{lastCheck.all_passed ? "✓ all official tests pass" : "✗ not all tests pass — keep working and submit BUILD again"}</Badge><span className="text-xs text-slate-500">code {lastCheck.code_sha} · {when(lastCheck.created_at)}</span></div>
                   <div className="grid max-w-md grid-cols-2 gap-2">
@@ -755,7 +762,7 @@ function WorkspaceView() {
 
       <Dialog open={submitOpen} onClose={() => setSubmitOpen(false)} title="Finish the assessment?">
         <div className="space-y-3 text-sm text-slate-300">
-          {g ? <Alert tone="warn">This is final. The latest saved code of every open problem ({g.problems.filter((p: any) => p.status === "ACTIVE").length} of {g.problem_count}) is evaluated and the assessment closes.{g.round === "BUILD" && " The debug round has not started, so it will be marked as not reached."}</Alert>
+          {g ? <Alert tone="warn">This ends the whole assessment. Your saved code for this problem is submitted{g.problems.some((p: any) => p.status === "READY") ? `, and the ${g.problems.filter((p: any) => p.status === "READY").length} problem(s) you have not reached are recorded as not attempted` : ""}. You cannot come back.</Alert>
             : <Alert tone="warn">This is final. Your current saved code (revision {revRef.current}) will be evaluated and the workspace becomes read-only.{s.stage === "BUILD" && " Your BUILD has not passed yet, so the DEBUG stage will be marked as not reached. Use Submit BUILD first if you want to continue."}</Alert>}
           {s.stage === "DEBUG" && (<>
             <p className="text-xs text-slate-500">Optional reflection. It is shown to evaluators and is <b>not scored</b>.</p>
@@ -768,20 +775,34 @@ function WorkspaceView() {
       </Dialog>
 
       {g && (
-        <Dialog open={roundOpen} onClose={() => setRoundOpen(false)} title="Start the debug round?">
+        <Dialog open={finishProblemOpen} onClose={() => setFinishProblemOpen(false)} title={s.stage === "DEBUG" ? `Submit problem ${g.problem_index + 1}?` : `Finish problem ${g.problem_index + 1}?`}>
           <div className="space-y-3 text-sm text-slate-300">
-            <p>BUILD closes for every problem. Each solution that passed gets one small defect, and you fix it by hand with the assistant switched off.</p>
-            <ul className="space-y-1.5">{g.problems.map((p: any) => (
-              <li key={p.id} className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-                <span className="font-medium text-slate-50">{p.index + 1}. {p.title}</span>
-                <span className={clsx("ml-auto text-xs", p.build_passed ? "text-lime" : "text-amber-300")}>{p.build_passed ? "passed — goes to debug" : "not passed — submitted as it is"}</span>
-              </li>))}</ul>
-            {!g.problems.some((p: any) => p.build_passed) && <Alert tone="warn">No problem has passed Submit BUILD yet, so there is nothing to debug. Pass at least one, or finish the assessment.</Alert>}
-            <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setRoundOpen(false)}>Keep building</Button>
-              <Button variant="primary" disabled={!g.problems.some((p: any) => p.build_passed)} reason="Pass Submit BUILD on at least one problem first" onClick={startRound}>Start debug round</Button></div>
+            {s.stage === "DEBUG"
+              ? <p>Your repaired code is submitted for this problem.</p>
+              : <Alert tone="warn">Your BUILD has not passed every official test, so this problem is submitted as it is and its debug round is skipped. To get the debug round, pass Submit BUILD first.</Alert>}
+            <p>{g.problem_index + 1 < g.problem_count ? `Problem ${g.problem_index + 2} of ${g.problem_count} opens next. The timer keeps running for the whole assessment, and you cannot return to this problem.` : "This is the last problem, so the assessment ends."}</p>
+            {s.stage === "DEBUG" && (<>
+              <p className="text-xs text-slate-500">Optional reflection, shown to evaluators and <b>not scored</b>.</p>
+              <Field label="What was wrong with the code?"><input className={inputCls} value={reflection.what_failed} onChange={(e) => setReflection({ ...reflection, what_failed: e.target.value })} maxLength={1000} /></Field>
+              <Field label="What did you change to fix it?"><input className={inputCls} value={reflection.what_changed} onChange={(e) => setReflection({ ...reflection, what_changed: e.target.value })} maxLength={1000} /></Field>
+            </>)}
+            <div className="flex justify-end gap-2 pt-1"><Button onClick={() => setFinishProblemOpen(false)}>Keep working</Button>
+              <Button variant="primary" onClick={finishProblem}>{g.problem_index + 1 < g.problem_count ? "Submit and go to the next problem" : "Submit and finish"}</Button></div>
           </div>
         </Dialog>
       )}
+      <AnimatePresence>{moving && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-950/85 backdrop-blur-sm" role="status" aria-live="assertive">
+          <div className="flex flex-col items-center text-center">
+            <div className="done-mark grid h-16 w-16 place-items-center rounded-full bg-teal-400/10 ring-1 ring-teal-300/30"><Check className="h-8 w-8 text-teal-300" aria-hidden /></div>
+            <p className="done-rise mt-5 text-xl font-semibold text-slate-50">Problem {moving.done} submitted</p>
+            <p className="done-rise mt-2 text-sm text-slate-400 [animation-delay:150ms]">{moving.next ? `Opening problem ${moving.next} of ${moving.count}…` : "Finishing your assessment…"}</p>
+            <div className="mt-5 flex gap-1.5">{Array.from({ length: moving.count }, (_, i) => (
+              <span key={i} className={clsx("h-1.5 w-8 rounded-full transition-colors duration-700", i < moving.done ? "bg-teal-400" : "bg-slate-700")} />))}</div>
+          </div>
+        </motion.div>)}
+      </AnimatePresence>
     </main>
   );
 }

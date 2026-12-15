@@ -59,6 +59,13 @@
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes hue { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+@keyframes pop { 0% { opacity: 0; transform: scale(0.6); } 60% { opacity: 1; transform: scale(1.06); } 100% { transform: scale(1); } }
+@keyframes slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+.done-mark { animation: pop 520ms cubic-bezier(.2,.8,.2,1) both; }
+.done-rise { animation: rise 480ms cubic-bezier(.2,.8,.2,1) both; }
+.problem-enter { animation: slide-in 420ms cubic-bezier(.2,.8,.2,1) both; }
+@keyframes urgent { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 90, 110, 0.35); } 50% { box-shadow: 0 0 0 6px rgba(255, 90, 110, 0); } }
+.timer-low { animation: urgent 1.6s ease-in-out infinite; }
 
 html, body { height: 100%; }
 html { color-scheme: dark; background: var(--color-ink); }

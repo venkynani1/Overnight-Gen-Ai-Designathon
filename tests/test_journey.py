@@ -74,7 +74,9 @@ def test_full_assessment_journey(admin, evaluator):
     assert cand.get(f"/api/sessions/{sid}").json()["prompts"]["used"] == used == 2      # tests, saves and rejected requests cost nothing
     r = cand.post(f"/api/sessions/{sid}/submit", {"reflection": {"what_failed": "D1", "what_changed": "cutoff comparison", "regression_check": "D2"}})
     assert r.status_code == 200
-    res = cand.get(f"/api/sessions/{sid}/result").json()
+    mine = cand.get(f"/api/sessions/{sid}/result").json()
+    assert mine["scorecard"] is None and "budget" not in mine and mine["completed"] is not None   # candidates never see scores
+    res = evaluator.get(f"/api/sessions/{sid}/result").json()
     comp = res["scorecard"]["components"]
     assert res["status"] == "REVIEW_REQUIRED"  # replay heuristic is never auto-final
     assert comp["TEST_CASES"] == {"points": 30.0, "max": 30.0} and comp["DEBUG_TEST_CASES"] == {"points": 20.0, "max": 20.0}
@@ -110,7 +112,7 @@ def test_full_assessment_journey(admin, evaluator):
     head = [c.value for c in wb["Candidate Summary"][1]]
     d = dict(zip(head, row))
     assert d["Data source"] == "REPLAY" and d["Total (100)"] == new["total"] and d["Test Cases (30)"] == 30 and d["Estimated cost"] == "Cost unavailable"
-    assert d["Tokens used"] == ev["session"]["tokens_used"] == cand.get(f"/api/sessions/{sid}/result").json()["budget"]["consumed"]
+    assert d["Tokens used"] == ev["session"]["tokens_used"] == evaluator.get(f"/api/sessions/{sid}/result").json()["budget"]["consumed"]
     assert isinstance(d["Tokens used"], int) and wb["Candidate Summary"].freeze_panes == "A2" and wb["Candidate Summary"].auto_filter.ref
 
 

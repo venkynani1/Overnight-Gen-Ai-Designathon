@@ -11,7 +11,7 @@ import zlib
 from celery import Celery
 from sqlalchemy import delete, select
 
-from . import ledger, mutation, slots
+from . import ledger, mutation, service, slots
 from . import models as m
 from .config import get_settings
 from .db import session_scope
@@ -152,9 +152,7 @@ def execute_run(run_id: str):
                 sess.build_frozen_snapshot_id = run.snapshot_id
                 sess.build_passed_at = m.now()
                 emit(db, sess.id, "build.passed", {"snapshot_id": run.snapshot_id, "run_id": run.id})
-                if sess.group_id:
-                    pass   # multi-problem: this problem is frozen; the debug round starts for all problems together
-                elif sess.status == "ACTIVE":   # Submit BUILD passed: no extra click, prepare the debug round now
+                if sess.status == "ACTIVE":   # Submit BUILD passed: no extra click, prepare the debug round now
                     sess.status = "TRANSITIONING"
                     emit(db, sess.id, "stage.transitioning", {"run_id": run.id})
                     advance = sess.id
@@ -464,10 +462,14 @@ def validate_mutant(results: list[dict]) -> dict:
 @celery_app.task(name="forgeiq.finalize")
 def finalize(session_id: str):
     """Evaluate the exact frozen final snapshot and produce a provisional scorecard."""
+    closed: list[str] = []
     with session_scope() as db:
         sess = db.execute(select(m.Session).where(m.Session.id == session_id).with_for_update()).scalar_one()
         if sess.status not in ("SUBMITTED", "EXPIRED", "SCORING"):
             return
+        if sess.group_id:   # multi-problem: open the next problem, or (time up) close the ones never reached
+            service.advance_group(db, sess)
+            closed = [x.id for x in service.group_sessions(db, sess) if x.id != sess.id and x.status in ("SUBMITTED", "EXPIRED")]
         sess.status = "SCORING"
         run = db.execute(select(m.ExecutionRun).where(m.ExecutionRun.session_id == session_id, m.ExecutionRun.kind == "FINAL")).scalar_one_or_none()
         if run is None:
@@ -479,6 +481,8 @@ def finalize(session_id: str):
         elif run.status == "INFRA_ERROR":
             run.status = "QUEUED"
         run_id, status = run.id, run.status
+    for x in closed:   # after the lock above is released
+        enqueue("finalize", x)
     if status != "COMPLETED":
         with session_scope() as db:
             run = db.get(m.ExecutionRun, run_id)
