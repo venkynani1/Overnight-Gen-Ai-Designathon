@@ -128,3 +128,7 @@ export function micLevel(stream: MediaStream) {
     close() { try { src.disconnect(); ctx.close(); } catch { /* already closed */ } },
   };
 }
+
+/** Microphone settings for proctoring: the browser's noise suppression and auto gain hide exactly the background
+    noise and voices the check must hear, so they are off. Nothing is recorded; only the level is read. */
+export const PROCTOR_AUDIO: MediaTrackConstraints = { noiseSuppression: false, echoCancellation: false, autoGainControl: false };

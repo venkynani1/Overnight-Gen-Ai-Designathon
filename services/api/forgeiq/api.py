@@ -807,7 +807,7 @@ def finish_assessment(sid: str, body: SubmitIn, ctx: Ctx = Depends(role("CANDIDA
 
 class IntegrityIn(BaseModel):
     type: str = Field(pattern="^(focus_lost|focus_gained|large_paste|reconnect|tab_hidden|fullscreen_exit|camera_off|mic_off|paste_blocked|drop_blocked"
-                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
+                            "|phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|background_noise|monitoring_degraded)|second_screen|fullscreen_return|devtools_suspected|virtual_camera|multiple_tabs$")
     meta: dict = Field(default_factory=dict)
 
 

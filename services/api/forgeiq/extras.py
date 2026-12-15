@@ -23,7 +23,7 @@ VIOLATION_TYPES = {"tab_hidden": "tab_switch", "fullscreen_exit": "fullscreen", 
                    "phone_detected": "webcam", "multiple_faces": "webcam", "face_missing": "webcam",
                    "second_screen": "fullscreen", "multiple_tabs": "tab_switch", "virtual_camera": "webcam"}
 # Recorded for the evaluator but never counted towards the warning limit (too easy to trigger innocently).
-REVIEW_ONLY_TYPES = {"id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
+REVIEW_ONLY_TYPES = {"id_qr_invalid", "id_name_mismatch", "id_face_mismatch", "id_qr_mismatch", "id_check_missing", "identity_mismatch", "identity_unverified", "liveness_failed", "looking_away", "looking_down", "voice_detected", "background_noise", "monitoring_degraded", "device_detected", "devtools_suspected", "prompt_not_typed", "large_edit",
                      "monitoring_silent", "fullscreen_return"}
 
 
@@ -358,7 +358,7 @@ MAX_SNAPSHOTS_PER_SESSION = 400
 
 class SnapshotIn(BaseModel):
     kind: str = Field(pattern="^(periodic|event)$")
-    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|device_detected|camera_off)$")
+    event_type: str | None = Field(default=None, pattern="^(phone_detected|multiple_faces|face_missing|looking_away|looking_down|voice_detected|background_noise|device_detected|camera_off)$")
     image: str = Field(min_length=100, max_length=MAX_SNAPSHOT_CHARS)
     meta: dict = Field(default_factory=dict)
 

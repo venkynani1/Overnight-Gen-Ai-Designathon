@@ -14,17 +14,29 @@ const TICK_MS = 1200, PERIODIC_MS = 60_000, COOLDOWN_MS = 60_000;
 const SLOW_MS = 150, MAX_TICK_MS = 3600;
 const FACE_RECHECK_MS = 600_000;   // identity re-check every 10 minutes, and when a face comes back into view
 // sustained-movement windows; looking down needs longer because candidates look at the keyboard all the time
-const NEED = { face_missing: 6000, multiple_faces: 2500, looking_away: 8000, looking_down: 15000, voice_detected: 5000 };
+const NEED = { face_missing: 6000, multiple_faces: 2500, looking_away: 8000, looking_down: 15000, voice_detected: 5000, background_noise: 8000 };
+const PHONE_SCORE = 0.3;           // a phone in 2 of the last 3 checks at this score (hand-held phones score low)
+const NOISE_LEARN_MS = 8000;       // quiet-room level learnt over the first seconds, so a noisy room is judged against itself
 const LABEL: Record<string, string> = { face_missing: "No face in view", multiple_faces: "Another person in view", phone_detected: "Mobile phone detected",
-  looking_away: "Looking away from the screen", looking_down: "Looking down for a long time", voice_detected: "Sustained talking detected" };
+  looking_away: "Looking away from the screen", looking_down: "Looking down for a long time", voice_detected: "Sustained talking detected", background_noise: "Loud background noise" };
 
 export function startMonitor(o: Opts): () => void {
   let stopped = false;
   const since: Record<string, number> = {}, lastSent: Record<string, number> = {};
-  let phoneHits = 0, lastPeriodic = 0;
+  let phoneHist: number[] = [], lastPeriodic = 0;
   const neutral = new Baseline(8);   // this candidate's own straight-ahead pose, learnt from the first frames
   const mic = o.mic ? (() => { try { return micLevel(o.stream); } catch { return null; } })() : null;
-  let voiceMs = 0, lastTick = performance.now();
+  let voiceMs = 0, noiseMs = 0, lastTick = performance.now();
+  const started = performance.now(), learnt: number[] = [];
+  let quiet = -1;   // the room's normal level, once learnt
+  let blindSince = 0, degradedSent = false;
+  const degraded = (reason: string) => {
+    if (degradedSent) return;
+    degradedSent = true;
+    o.report("monitoring_degraded", { reason });
+    o.onStatus?.("Camera checks are not running on this device — recorded for the evaluator");
+  };
+  if (o.mic && !mic) degraded("microphone_analyser_failed");
 
   const upload = async (kind: "periodic" | "event", event_type: string | null, meta: Record<string, any>) => {
     if (!o.camera || !o.video.videoWidth) return null;
@@ -60,7 +72,7 @@ export function startMonitor(o: Opts): () => void {
     } catch { /* the server notices missing re-checks on its own */ } finally { checking = false; }
   };
   if (o.camera) createAnalyser().then((a) => { if (stopped) a.close(); else { analyser = a; o.onStatus?.("Monitoring active"); } })
-    .catch(() => o.onStatus?.("Monitoring active (photos only)"));
+    .catch((e) => { o.onStatus?.("Monitoring active (photos only)"); degraded(`vision_failed: ${String(e?.message || e).slice(0, 120)}`); });
   const tick = async () => {
     if (stopped) return;
     const t = performance.now(), dt = t - lastTick; lastTick = t;
@@ -70,11 +82,13 @@ export function startMonitor(o: Opts): () => void {
         // In a worker the phone detector runs on every check; on the main thread or a slow laptop, every second
         // check, and always right after a possible phone so two detections in a row still confirm it quickly.
         const fast = analyser.mode === "worker" && nextTick === TICK_MS;
-        const withObjects = fast || checks % 2 === 0 || phoneHits > 0;
+        const withObjects = fast || checks % 2 === 0 || phoneHist.some((x) => x >= PHONE_SCORE);
         checks++;
         const f = await analyser.analyse(o.video, withObjects);
         if (f?.ms !== undefined) nextTick = f.ms > SLOW_MS * 2 ? MAX_TICK_MS : f.ms > SLOW_MS ? TICK_MS * 2 : TICK_MS;
+        if (!f) { blindSince = blindSince || Date.now(); if (Date.now() - blindSince > 30_000) degraded("no_frames_30s"); }
         if (f) {
+          blindSince = 0;
           hold("face_missing", f.faces === 0, { faces: 0 });
           if (faceId) {
             if (f.faces === 0) faceGone = faceGone || Date.now();
@@ -85,7 +99,9 @@ export function startMonitor(o: Opts): () => void {
               else if (Date.now() - lastFaceCheck > FACE_RECHECK_MS) verifyFace(f, "periodic");
             }
           }
-          hold("multiple_faces", f.faces > 1, { faces: f.faces });
+          // another face close up, or another body anywhere in view (the face model only sees faces near the camera)
+          const people = f.people ?? -1;
+          if (people >= 0 || f.faces > 1) hold("multiple_faces", f.faces > 1 || people >= 2, { faces: f.faces, ...(people >= 0 ? { people } : {}) });
           if (f.faces === 1 && f.pose) {
             neutral.add(f.pose);
             const dir = neutral.direction(f.pose), d = neutral.delta(f.pose);
@@ -97,14 +113,28 @@ export function startMonitor(o: Opts): () => void {
             hold("looking_away", f.faces === 1 && f.yaw !== null && Math.abs(f.yaw) > 0.55, { yaw: Math.round((f.yaw || 0) * 100) / 100 });
             hold("looking_down", false, {});
           }
-          if (f.phone >= 0) phoneHits = f.phone >= 0.45 ? phoneHits + 1 : 0;   // -1: detector skipped this check
-          if (phoneHits >= 2) { phoneHits = 0; flag("phone_detected", { score: Math.round(f.phone * 100) / 100 }); }
+          if (f.phone >= 0) {   // -1: detector skipped this check
+            phoneHist = [...phoneHist, f.phone].slice(-3);
+            if (phoneHist.filter((x) => x >= PHONE_SCORE).length >= 2) {
+              flag("phone_detected", { score: Math.round(Math.max(...phoneHist) * 100) / 100 });
+              phoneHist = [];
+            }
+          }
         }
       }
       if (mic) {
         const l = mic.read();
         voiceMs = l > 0.15 ? voiceMs + dt : Math.max(0, voiceMs - dt / 2);   // sustained, not a single cough
         if (voiceMs >= NEED.voice_detected) { voiceMs = 0; flag("voice_detected", { level: Math.round(l * 100) / 100, seconds: NEED.voice_detected / 1000 }); }
+        if (quiet < 0) {
+          learnt.push(l);
+          if (t - started > NOISE_LEARN_MS) { const v = [...learnt].sort((a, b) => a - b); quiet = v[Math.floor(v.length / 2)] || 0; }
+        } else {
+          // well above this room's normal level for 8 s: a TV, people talking nearby, traffic
+          const loud = l > Math.max(0.06, quiet * 3);
+          noiseMs = loud ? noiseMs + dt : Math.max(0, noiseMs - dt / 2);
+          if (noiseMs >= NEED.background_noise) { noiseMs = 0; flag("background_noise", { level: Math.round(l * 100) / 100, room: Math.round(quiet * 100) / 100 }); }
+        }
       }
     } catch { /* skip this frame */ }
     setTimeout(tick, nextTick);

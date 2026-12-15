@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { PROCTOR_AUDIO } from "@/lib/vision";
 import { api, ApiError } from "@/lib/api";
 import { useMe } from "@/components/shell";
 import { Alert, Button, Card, inputCls, ModeBadge, Spinner } from "@/components/ui";
@@ -35,7 +36,7 @@ export default function Preflight() {
   const needsMedia = !!(p?.enabled && (p.webcam || p.microphone || p.identity));
   const enableMedia = async () => {   // only ever called from the candidate's own click, after the disclosure above it
     try {
-      const st = await navigator.mediaDevices.getUserMedia({ video: !!(p.webcam || p.identity), audio: !!p.microphone });
+      const st = await navigator.mediaDevices.getUserMedia({ video: !!(p.webcam || p.identity), audio: !!p.microphone ? PROCTOR_AUDIO : false });
       streamRef.current = st; setMedia("ok");
       if (videoRef.current) { videoRef.current.srcObject = st; videoRef.current.play().catch(() => {}); }
     } catch { setMedia("denied"); }

@@ -5,7 +5,7 @@ import { api, when } from "@/lib/api";
 import { Alert, Badge, Dialog, Spinner } from "./ui";
 
 const LABEL: Record<string, string> = { id_qr_invalid: "Aadhaar QR signature invalid", id_qr_mismatch: "Aadhaar QR differs from card", id_name_mismatch: "Name on ID differs", id_face_mismatch: "ID photo differs from selfie", id_check_missing: "ID check missing", identity_mismatch: "Face did not match", identity_unverified: "Face not re-checked", liveness_failed: "Liveness check incomplete", phone_detected: "Mobile phone", multiple_faces: "Another person", face_missing: "No face", looking_down: "Looking down (long)", looking_away: "Looking away",
-  voice_detected: "Sustained talking", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
+  voice_detected: "Sustained talking", background_noise: "Loud background noise", monitoring_degraded: "Camera checks not running", camera_off: "Camera off", mic_off: "Microphone off", tab_hidden: "Left the tab", fullscreen_exit: "Left full screen",
   large_paste: "Large paste", device_detected: "Other device", second_screen: "Second display", multiple_tabs: "Second tab",
   virtual_camera: "Virtual camera", devtools_suspected: "Developer tools", monitoring_silent: "Monitoring went silent",
   prompt_not_typed: "Prompt not typed", large_edit: "Large code change", focus_lost: "Window lost focus", snapshot_restore: "Restored earlier code" };

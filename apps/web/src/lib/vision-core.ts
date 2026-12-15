@@ -16,6 +16,7 @@ export type Frame = {
   faceBrightness: number | null;
   phone: number;           // best "cell phone" score, 0 if none; -1 when the phone detector was skipped this check
   otherDevice: string | null;
+  people?: number;         // people found by the object detector (any distance); -1 when it was skipped this check
   ms?: number;             // time the analysis took
 };
 
@@ -25,7 +26,9 @@ export const FACE_OPTIONS = {
 };
 export const OBJECT_OPTIONS = {
   baseOptions: { modelAssetPath: "/vision/efficientdet_lite0.tflite", delegate: "CPU" as const }, runningMode: "VIDEO" as const,
-  scoreThreshold: 0.35, maxResults: 5, categoryAllowlist: ["cell phone", "laptop", "book"],
+  // "person" catches people the face model cannot: far behind the candidate, side-on or partly in view.
+  // A phone held in the hand is often labelled "remote" by this model, so both count as a phone.
+  scoreThreshold: 0.3, maxResults: 10, categoryAllowlist: ["cell phone", "remote", "laptop", "book", "person"],
 };
 
 /** Average luminance of the whole frame and of the face box, from a small RGBA copy of the frame. */
@@ -65,9 +68,11 @@ export function faceSummary(fr: FaceLandmarkerResult) {
 }
 
 export function objectSummary(obj: ObjectDetectorResult | null) {
-  if (!obj) return { phone: -1, otherDevice: null };
+  if (!obj) return { phone: -1, otherDevice: null, people: -1 };
   const dets = obj.detections || [];
-  const phone = Math.max(0, ...dets.filter((d) => d.categories[0]?.categoryName === "cell phone").map((d) => d.categories[0].score));
-  const other = dets.find((d) => d.categories[0]?.categoryName !== "cell phone" && d.categories[0].score > 0.5)?.categories[0].categoryName || null;
-  return { phone, otherDevice: other };
+  const name = (d: (typeof dets)[number]) => d.categories[0]?.categoryName, score = (d: (typeof dets)[number]) => d.categories[0]?.score ?? 0;
+  const phone = Math.max(0, ...dets.filter((d) => name(d) === "cell phone").map(score), ...dets.filter((d) => name(d) === "remote").map((d) => score(d) * 0.9));
+  const people = dets.filter((d) => name(d) === "person" && score(d) >= 0.4).length;
+  const other = dets.find((d) => (name(d) === "laptop" || name(d) === "book") && score(d) > 0.5);
+  return { phone, otherDevice: other ? name(other) || null : null, people };
 }

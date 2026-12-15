@@ -37,6 +37,7 @@ SEVERITY = {
     "id_face_mismatch": "medium",
     "id_qr_mismatch": "medium",
     "id_check_missing": "medium",
+    "monitoring_degraded": "medium", "background_noise": "low", "voice_detected": "medium",
 }
 SEVERITY_WEIGHT = {"high": 10, "medium": 3, "low": 1}
 # Lifecycle records kept in the same table; they are not monitoring signals.

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startMonitor } from "@/lib/monitor";
 import { devtoolsSuspected, enterFullscreen, keyCounter, lockEscape, screensExtended, virtualCamera, watchScreens, watchTabs } from "@/lib/guard";
 import { LANGS } from "@/lib/langs";
+import { PROCTOR_AUDIO } from "@/lib/vision";
 import { api, ApiError, clock, fmt, when } from "@/lib/api";
 import { CodeEditor } from "@/components/code-editor";
 import { useMe } from "@/components/shell";
@@ -308,7 +309,7 @@ function WorkspaceView() {
     const cam = !!(proctor?.webcam || proctor?.identity);   // identity re-checks need the camera even without webcam monitoring
     if (!active || !proctor?.enabled || !(cam || proctor.microphone)) return;
     let stream: MediaStream | null = null; let stopped = false;
-    navigator.mediaDevices.getUserMedia({ video: cam, audio: !!proctor.microphone }).then((st) => {
+    navigator.mediaDevices.getUserMedia({ video: cam, audio: !!proctor.microphone ? PROCTOR_AUDIO : false }).then((st) => {
       if (stopped) { st.getTracks().forEach((t) => t.stop()); return; }
       stream = st;
       if (camRef.current && cam) { camRef.current.srcObject = st; camRef.current.play().catch(() => {}); }
