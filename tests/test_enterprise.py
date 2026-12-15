@@ -176,3 +176,15 @@ def test_gmail_smtp_delivery_path(admin, monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", BadLogin)
     r2 = admin.post("/api/assessments", BASE(admin, candidates=[{"email": "smtp2@test.invalid"}], send_email=True)).json()
     assert r2["sessions"][0]["email_status"] == "FAILED" and "rejected the sign-in" in r2["sessions"][0]["email_error"]
+
+
+def test_resend_is_used_only_with_a_sender_on_your_own_domain(monkeypatch):
+    from forgeiq import mailer
+    from forgeiq.config import get_settings
+    s = get_settings()
+    monkeypatch.setattr(s, "resend_api_key", "re_test"); monkeypatch.setattr(s, "smtp_user", "sender@gmail.test")
+    monkeypatch.setattr(s, "smtp_password", "x"); monkeypatch.setattr(s, "smtp_host", "smtp-relay.brevo.com")
+    monkeypatch.setattr(s, "email_from", "HexaIQ <someone@gmail.com>")
+    assert mailer.provider_status()["provider"] == "smtp"            # Gmail sender: Resend would refuse it
+    monkeypatch.setattr(s, "email_from", "HexaIQ <assessments@company.example>")
+    assert mailer.provider_status()["provider"] == "resend"

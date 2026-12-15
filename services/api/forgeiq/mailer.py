@@ -99,9 +99,17 @@ def render(template: m.EmailTemplate | dict, values: dict) -> dict:
     return {"subject": subject, "text": text, "html": page, "unresolved_placeholders": unresolved, "unsubscribe": values.get("unsubscribe_link")}
 
 
+FREE_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "yahoo.co.in", "icloud.com", "rediffmail.com"}
+
+
+def _free_mail(addr: str) -> bool:
+    """Resend refuses to send from public mailbox domains, so such a sender falls through to SMTP."""
+    return addr.rsplit("@", 1)[-1].strip(" >").lower() in FREE_MAIL
+
+
 def provider_status() -> dict:
     s = get_settings()
-    if s.resend_api_key and s.email_from:   # a Resend key wins: cloud servers are often refused by Gmail SMTP
+    if s.resend_api_key and s.email_from and not _free_mail(s.email_from):   # Resend needs a verified domain of your own
         return {"ready": True, "provider": "resend", "from": s.email_from}
     if s.smtp_user and s.smtp_password:
         return {"ready": True, "provider": "smtp", "from": s.email_from or s.smtp_user, "host": s.smtp_host}
